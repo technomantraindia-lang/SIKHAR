@@ -51,6 +51,37 @@ function formatTripLocation(loc) {
   return String(loc);
 }
 
+function getTripCategory(status) {
+  const s = String(status || '').toLowerCase().trim();
+  if (!s) return 'live';
+  if (s.includes('disput')) return 'disputed';
+  if (s.includes('cancel') || s === 'aborted' || s === 'reassigned') return 'cancelled';
+  if (s === 'completed' || s === 'dropped') return 'completed';
+  if (s === 'live' || s === 'accepted' || s === 'arrived' || s === 'started' || s === 'on_trip') return 'live';
+  return 'live';
+}
+
+function getTripSource(trip) {
+  if (trip?.source) return trip.source;
+  if (String(trip?.platform || '').toLowerCase().includes('rapido') || trip?.rapidoOrderId) return 'Rapido';
+  return 'Direct / Sikhar';
+}
+
+function matchesTripSearch(trip, query) {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  return (
+    (trip.id && trip.id.toLowerCase().includes(q)) ||
+    (trip.partnerTripId && trip.partnerTripId.toLowerCase().includes(q)) ||
+    (trip.rapidoOrderId && trip.rapidoOrderId.toLowerCase().includes(q)) ||
+    (trip.driver && trip.driver.toLowerCase().includes(q)) ||
+    (trip.driverPhone && String(trip.driverPhone).toLowerCase().includes(q)) ||
+    (trip.vehicle && trip.vehicle.toLowerCase().includes(q)) ||
+    formatTripLocation(trip.pickupLocation).toLowerCase().includes(q) ||
+    formatTripLocation(trip.dropLocation).toLowerCase().includes(q)
+  );
+}
+
 export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -140,43 +171,28 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
   // Derived Dynamic Counts from allTrips (Always 100% synchronized with tab badges)
   const counts = {
     all: allTrips.length,
-    live: allTrips.filter(t => (t.status || '').toLowerCase() === 'live').length,
-    completed: allTrips.filter(t => (t.status || '').toLowerCase() === 'completed').length,
-    cancelled: allTrips.filter(t => (t.status || '').toLowerCase().includes('cancel')).length,
-    disputed: allTrips.filter(t => (t.status || '').toLowerCase().includes('disput')).length
+    live: allTrips.filter(t => getTripCategory(t.status) === 'live').length,
+    completed: allTrips.filter(t => getTripCategory(t.status) === 'completed').length,
+    cancelled: allTrips.filter(t => getTripCategory(t.status) === 'cancelled').length,
+    disputed: allTrips.filter(t => getTripCategory(t.status) === 'disputed').length
   };
 
   // Distinct vehicle plates for dropdown (Always from allTrips so dropdown never shrinks)
   const availableVehicles = Array.from(new Set(allTrips.map(t => t.vehicle))).filter(Boolean).sort();
 
+  const matchesActiveFilters = (trip, statusKey = statusFilter) => {
+    if (statusKey !== 'all' && getTripCategory(trip.status) !== statusKey) return false;
+    if (sourceFilter !== 'all' && getTripSource(trip).toLowerCase() !== sourceFilter.toLowerCase()) return false;
+    if (vehicleFilter !== 'all' && (trip.vehicle || '').toUpperCase() !== vehicleFilter.toUpperCase()) return false;
+    if (!matchesTripSearch(trip, searchQuery)) return false;
+    return true;
+  };
+
   // Smart Tab Change: resets sub-filters if they would produce 0 items under the newly selected tab
   const handleTabChange = (newStatus) => {
     setStatusFilter(newStatus);
     if (newStatus !== 'all') {
-      const matchingCount = allTrips.filter(trip => {
-        const s = (trip.status || '').toLowerCase();
-        let statusOk = false;
-        if (newStatus === 'live') statusOk = s === 'live';
-        else if (newStatus === 'completed') statusOk = s === 'completed';
-        else if (newStatus === 'cancelled') statusOk = s.includes('cancel');
-        else if (newStatus === 'disputed') statusOk = s.includes('disput');
-        if (!statusOk) return false;
-
-        if (sourceFilter !== 'all' && (trip.source || '').toLowerCase() !== sourceFilter.toLowerCase()) return false;
-        if (vehicleFilter !== 'all' && (trip.vehicle || '').toUpperCase() !== vehicleFilter.toUpperCase()) return false;
-        if (searchQuery.trim() !== '') {
-          const q = searchQuery.toLowerCase().trim();
-          const m =
-            (trip.id && trip.id.toLowerCase().includes(q)) ||
-            (trip.partnerTripId && trip.partnerTripId.toLowerCase().includes(q)) ||
-            (trip.driver && trip.driver.toLowerCase().includes(q)) ||
-            (trip.vehicle && trip.vehicle.toLowerCase().includes(q)) ||
-            (trip.pickupLocation && trip.pickupLocation.toLowerCase().includes(q)) ||
-            (trip.dropLocation && trip.dropLocation.toLowerCase().includes(q));
-          if (!m) return false;
-        }
-        return true;
-      }).length;
+      const matchingCount = allTrips.filter(trip => matchesActiveFilters(trip, newStatus)).length;
 
       // If existing vehicle/source filter causes 0 items in this tab, auto-reset them
       if (matchingCount === 0) {
@@ -188,41 +204,7 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
   };
 
   // Synchronized Filtered Trips
-  const filteredTrips = allTrips.filter(trip => {
-    // 1. Status Filter
-    if (statusFilter !== 'all') {
-      const s = (trip.status || '').toLowerCase();
-      if (statusFilter === 'live' && s !== 'live') return false;
-      if (statusFilter === 'completed' && s !== 'completed') return false;
-      if (statusFilter === 'cancelled' && !s.includes('cancel')) return false;
-      if (statusFilter === 'disputed' && !s.includes('disput')) return false;
-    }
-
-    // 2. Source / Platform Filter
-    if (sourceFilter !== 'all') {
-      if ((trip.source || '').toLowerCase() !== sourceFilter.toLowerCase()) return false;
-    }
-
-    // 3. Vehicle Plate Filter
-    if (vehicleFilter !== 'all') {
-      if ((trip.vehicle || '').toUpperCase() !== vehicleFilter.toUpperCase()) return false;
-    }
-
-    // 4. Search Filter
-    if (searchQuery.trim() !== '') {
-      const q = searchQuery.toLowerCase().trim();
-      const match =
-        (trip.id && trip.id.toLowerCase().includes(q)) ||
-        (trip.partnerTripId && trip.partnerTripId.toLowerCase().includes(q)) ||
-        (trip.driver && trip.driver.toLowerCase().includes(q)) ||
-        (trip.vehicle && trip.vehicle.toLowerCase().includes(q)) ||
-        (trip.pickupLocation && trip.pickupLocation.toLowerCase().includes(q)) ||
-        (trip.dropLocation && trip.dropLocation.toLowerCase().includes(q));
-      if (!match) return false;
-    }
-
-    return true;
-  });
+  const filteredTrips = allTrips.filter(trip => matchesActiveFilters(trip, statusFilter));
 
   // Load Fleet Vehicles for auto-population
   useEffect(() => {
@@ -661,12 +643,14 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
         /* ================= 4A. CARD GRID VIEW ================= */
         <div className="clean-vehicle-grid" style={{ marginBottom: '24px' }}>
           {filteredTrips.map(trip => {
-            const isLive = trip.status === 'Live';
-            const isDisputed = trip.status === 'Disputed';
-            const isCancelled = (trip.status || '').toLowerCase().includes('cancel');
+            const category = getTripCategory(trip.status);
+            const isLive = category === 'live';
+            const isDisputed = category === 'disputed';
+            const isCancelled = category === 'cancelled';
+            const tripSource = getTripSource(trip);
 
             const statusTheme = isLive ? 'green' : isDisputed ? 'red' : isCancelled ? 'amber' : 'cyan';
-            const partnerBadge = trip.source === 'Rapido' ? 'amber' : trip.source === 'Uber' ? 'cyan' : 'purple';
+            const partnerBadge = tripSource === 'Rapido' ? 'amber' : tripSource === 'Uber' ? 'cyan' : 'purple';
 
             return (
               <div
@@ -679,12 +663,12 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
                 <div className="cvc-top-bar">
                   <div className="cvc-plate-pill">
                     <span className="cvc-plate-ind">IND</span>
-                    <span className="cvc-plate-num">{trip.vehicle}</span>
+                    <span className="cvc-plate-num">{trip.vehicle || 'Rapido Fleet'}</span>
                   </div>
 
                   <div className="cvc-badge-group">
                     <span className={`cvc-type-tag ${partnerBadge}`}>
-                      {trip.source}
+                      {tripSource}
                     </span>
                     <span className={`cvc-status-pill ${statusTheme}`}>
                       <span className={`pulse-dot ${statusTheme}`} />
@@ -825,9 +809,12 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
               </thead>
               <tbody>
                 {filteredTrips.map(trip => {
-                  const isLive = trip.status === 'Live';
-                  const isDisputed = trip.status === 'Disputed';
-                  const statusTheme = isLive ? 'green' : isDisputed ? 'red' : 'cyan';
+                  const category = getTripCategory(trip.status);
+                  const isLive = category === 'live';
+                  const isDisputed = category === 'disputed';
+                  const isCancelled = category === 'cancelled';
+                  const tripSource = getTripSource(trip);
+                  const statusTheme = isLive ? 'green' : isDisputed ? 'red' : isCancelled ? 'amber' : 'cyan';
 
                   return (
                     <tr
@@ -841,10 +828,10 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
                           {trip.id}
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginTop: '3px' }}>
-                          <span className={`pill ${trip.source === 'Rapido' ? 'orange' : trip.source === 'Uber' ? 'blue' : 'purple'}`} style={{ fontSize: '9px', padding: '1px 6px' }}>
-                            {trip.source}
+                          <span className={`pill ${tripSource === 'Rapido' ? 'orange' : tripSource === 'Uber' ? 'blue' : 'purple'}`} style={{ fontSize: '9px', padding: '1px 6px' }}>
+                            {tripSource}
                           </span>
-                          <span style={{ fontSize: '10.5px', color: '#64748b' }}>{trip.partnerTripId}</span>
+                          <span style={{ fontSize: '10.5px', color: '#64748b' }}>{trip.partnerTripId || trip.rapidoOrderId}</span>
                         </div>
                       </td>
 
@@ -974,17 +961,17 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '4px' }}>
               <div className="cvc-plate-pill">
                 <span className="cvc-plate-ind">IND</span>
-                <span className="cvc-plate-num">{selectedTrip.vehicle}</span>
+                <span className="cvc-plate-num">{selectedTrip.vehicle || 'Rapido Fleet'}</span>
               </div>
               <h2 style={{ margin: 0, fontSize: '19px', fontWeight: 850 }}>
-                {selectedTrip.id} · {selectedTrip.source}
+                {selectedTrip.id} · {getTripSource(selectedTrip)}
               </h2>
-              <span className={`cvc-status-pill ${selectedTrip.status === 'Live' ? 'green' : selectedTrip.status === 'Disputed' ? 'red' : 'cyan'}`}>
+              <span className={`cvc-status-pill ${getTripCategory(selectedTrip.status) === 'live' ? 'green' : getTripCategory(selectedTrip.status) === 'disputed' ? 'red' : getTripCategory(selectedTrip.status) === 'cancelled' ? 'amber' : 'cyan'}`}>
                 {selectedTrip.status}
               </span>
             </div>
             <div className="sub" style={{ marginBottom: '16px' }}>
-              Partner Booking ID: <strong>{selectedTrip.partnerTripId}</strong> · Logged: {selectedTrip.startTime}
+              Partner Booking ID: <strong>{selectedTrip.partnerTripId || selectedTrip.rapidoOrderId}</strong> · Logged: {selectedTrip.startTime}
             </div>
 
             {/* Top 3 Metric Cards */}
@@ -1139,7 +1126,7 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
                 <button type="button" className="btn secondary" onClick={() => setSelectedTrip(null)}>
                   Close
                 </button>
-                {selectedTrip.status === 'Live' && (
+                {getTripCategory(selectedTrip.status) === 'live' && (
                   <button
                     type="button"
                     className="btn primary"

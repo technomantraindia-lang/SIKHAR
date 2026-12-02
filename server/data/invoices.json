@@ -1,14 +1,38 @@
 {
   "summary": {
-    "totalInvoices": 17,
-    "totalBilled": 16250,
+    "totalInvoices": 18,
+    "totalBilled": 17400,
     "totalCollected": 11350,
-    "totalPending": 4900,
-    "overdueCount": 5,
+    "totalPending": 6050,
+    "overdueCount": 6,
     "paidCount": 12,
     "partialCount": 1
   },
   "invoices": [
+    {
+      "id": "INV-26-179068",
+      "invoiceNumber": "INV-26-179068",
+      "customerName": "Rahul Raj",
+      "customerId": "CUST-26-78962",
+      "driverId": "drv-18",
+      "driverName": "Rahul Raj",
+      "driverPhone": "9755901495",
+      "vehicleRegistration": "DL52GD7374",
+      "vehicleModel": "TATA TIGOR EV XPRESS T",
+      "invoiceDate": "2026-12-01",
+      "dueDate": "2026-12-01",
+      "period": "01 Dec 2026",
+      "baseAmount": 1095.24,
+      "gstPercent": 5,
+      "gstAmount": 54.76,
+      "totalAmount": 1150,
+      "amountPaid": 0,
+      "balanceDue": 1150,
+      "status": "Pending",
+      "paymentMethod": null,
+      "paidDate": null,
+      "notes": "Opening Daily rental invoice."
+    },
     {
       "id": "INV-26-633552",
       "invoiceNumber": "INV-26-633552",

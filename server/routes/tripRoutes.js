@@ -2,6 +2,12 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import {
+  calculateTripKpis,
+  classifyTripStatus,
+  enrichTripRecord,
+  loadDriverAndFleetLookups
+} from '../utils/tripNormalization.js';
 
 const router = express.Router();
 const __filename = fileURLToPath(import.meta.url);
@@ -27,50 +33,30 @@ function saveTripsData(data) {
 
 // Helper to recalculate KPIs
 function updateKpiCounts(data) {
-  const trips = data.trips || [];
-  const liveCount = trips.filter(t => t.status === 'Live').length;
-  const completedCount = trips.filter(t => t.status === 'Completed').length;
-  const cancelledCount = trips.filter(t => (t.status || '').toLowerCase().includes('cancelled')).length;
-  const disputedCount = trips.filter(t => t.status === 'Disputed').length;
-
-  const totalDist = trips.reduce((acc, t) => acc + (Number(t.distanceKm) || 0), 0);
-  const grossRev = trips.reduce((acc, t) => acc + (Number(t.grossFare) || 0), 0);
-  const driverEarn = trips.reduce((acc, t) => acc + (Number(t.driverShare) || 0), 0);
-  const sikharRev = trips.reduce((acc, t) => acc + (Number(t.sikharShare) || 0), 0);
-
-  data.kpis = {
-    totalTrips: trips.length,
-    liveTrips: liveCount,
-    completedTrips: completedCount,
-    cancelledTrips: cancelledCount,
-    disputedTrips: disputedCount,
-    totalDistanceKm: Number(totalDist.toFixed(1)),
-    grossRevenue: Math.round(grossRev),
-    driverEarnings: Math.round(driverEarn),
-    sikharShare: Math.round(sikharRev)
-  };
+  data.kpis = calculateTripKpis(data.trips || []);
 }
 
 // GET /api/trips - List trips with filters & KPIs
 router.get('/', (req, res) => {
   try {
     const data = getTripsData();
+    const lookups = loadDriverAndFleetLookups();
+    const enrichedTrips = (data.trips || []).map(t => enrichTripRecord(t, lookups));
     const { status, source, search, vehicle, driver } = req.query;
 
-    let filtered = [...data.trips];
+    let filtered = [...enrichedTrips];
 
     // Status filter
     if (status && status !== 'all') {
       const s = status.toLowerCase().trim();
-      if (s === 'live') {
-        filtered = filtered.filter(t => (t.status || '').toLowerCase() === 'live');
-      } else if (s === 'completed') {
-        filtered = filtered.filter(t => (t.status || '').toLowerCase() === 'completed');
-      } else if (s.includes('cancel')) {
-        filtered = filtered.filter(t => (t.status || '').toLowerCase().includes('cancel'));
-      } else if (s.includes('disput')) {
-        filtered = filtered.filter(t => (t.status || '').toLowerCase().includes('disput'));
-      }
+      filtered = filtered.filter(t => {
+        const cat = classifyTripStatus(t.status);
+        if (s === 'live') return cat === 'live';
+        if (s === 'completed') return cat === 'completed';
+        if (s.includes('cancel')) return cat === 'cancelled';
+        if (s.includes('disput')) return cat === 'disputed';
+        return (t.status || '').toLowerCase() === s;
+      });
     }
 
     // Source filter (Platform)
@@ -87,27 +73,32 @@ router.get('/', (req, res) => {
     // Driver filter
     if (driver && driver !== 'all') {
       const d = driver.toLowerCase();
-      filtered = filtered.filter(t => (t.driver || '').toLowerCase().includes(d));
+      filtered = filtered.filter(t =>
+        (t.driver || '').toLowerCase().includes(d) ||
+        (t.driverPhone || '').toLowerCase().includes(d)
+      );
     }
 
-    // Text search (Trip ID, Partner ID, Driver, Vehicle, Locations)
+    // Text search (Trip ID, Partner ID, Driver, Phone, Vehicle, Locations)
     if (search && search.trim()) {
       const q = search.trim().toLowerCase();
       filtered = filtered.filter(t =>
         (t.id && t.id.toLowerCase().includes(q)) ||
         (t.partnerTripId && t.partnerTripId.toLowerCase().includes(q)) ||
+        (t.rapidoOrderId && t.rapidoOrderId.toLowerCase().includes(q)) ||
         (t.driver && t.driver.toLowerCase().includes(q)) ||
+        (t.driverPhone && t.driverPhone.toLowerCase().includes(q)) ||
         (t.vehicle && t.vehicle.toLowerCase().includes(q)) ||
-        (t.pickupLocation && t.pickupLocation.toLowerCase().includes(q)) ||
-        (t.dropLocation && t.dropLocation.toLowerCase().includes(q))
+        (t.pickupLocation && String(t.pickupLocation).toLowerCase().includes(q)) ||
+        (t.dropLocation && String(t.dropLocation).toLowerCase().includes(q))
       );
     }
 
-    updateKpiCounts(data);
+    const kpis = calculateTripKpis(enrichedTrips);
 
     res.json({
       success: true,
-      kpis: data.kpis,
+      kpis,
       total: filtered.length,
       trips: filtered
     });
@@ -121,10 +112,11 @@ router.get('/', (req, res) => {
 router.get('/:id', (req, res) => {
   try {
     const data = getTripsData();
-    const trip = data.trips.find(t => t.id === req.params.id);
-    if (!trip) {
+    const rawTrip = data.trips.find(t => t.id === req.params.id);
+    if (!rawTrip) {
       return res.status(404).json({ success: false, message: 'Trip not found' });
     }
+    const trip = enrichTripRecord(rawTrip, loadDriverAndFleetLookups());
     res.json({ success: true, trip });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });

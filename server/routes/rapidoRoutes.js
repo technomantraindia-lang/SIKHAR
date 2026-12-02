@@ -2,6 +2,11 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import {
+  calculateTripKpis,
+  enrichTripRecord,
+  loadDriverAndFleetLookups
+} from '../utils/tripNormalization.js';
 
 const router = express.Router();
 const __filename = fileURLToPath(import.meta.url);
@@ -62,6 +67,8 @@ function handleOrderStatus(req, res, environment = 'production') {
   const orderId = req.params.orderId || req.body?.orderId || req.body?.order_id || `ORD-${Date.now()}`;
   const {
     phone,
+    vehicleNumber,
+    vehicle_number,
     pickupLocation,
     dropLocation,
     estimatedDistance,
@@ -94,20 +101,24 @@ function handleOrderStatus(req, res, environment = 'production') {
     }
 
     const existingTripIndex = tripsData.trips.findIndex(t => t.id === orderId || t.rapidoOrderId === orderId);
+    const existingTrip = existingTripIndex >= 0 ? tripsData.trips[existingTripIndex] : null;
+    const nowIso = new Date().toISOString();
 
-    const tripRecord = {
+    const baseRecord = {
       id: orderId,
       rapidoOrderId: orderId,
+      partnerTripId: orderId,
       platform: 'Rapido / Zaptric Fleet',
+      source: 'Rapido',
       environment,
-      driverPhone: phone || '',
+      driverPhone: phone || existingTrip?.driverPhone || '',
+      vehicleNumber: vehicleNumber || vehicle_number || existingTrip?.vehicleNumber || '',
       status: status || 'accepted',
       pickupLocation: formatLocationString(pickupLocation),
       dropLocation: formatLocationString(dropLocation),
-      pickupCoordinates: (pickupLocation && typeof pickupLocation === 'object') ? pickupLocation : null,
-      dropCoordinates: (dropLocation && typeof dropLocation === 'object') ? dropLocation : null,
+      pickupCoordinates: (pickupLocation && typeof pickupLocation === 'object') ? pickupLocation : (existingTrip?.pickupCoordinates || null),
+      dropCoordinates: (dropLocation && typeof dropLocation === 'object') ? dropLocation : (existingTrip?.dropCoordinates || null),
       estimatedDistance: Number(estimatedDistance) || 0,
-      distanceKm: (Number(estimatedDistance) / 1000).toFixed(2),
       estimatedTimeToDrop: estimatedTimeToDrop || '',
       grossFare: Number(tripFare) || 0,
       tripFare: Number(tripFare) || 0,
@@ -117,18 +128,23 @@ function handleOrderStatus(req, res, environment = 'production') {
       nightCharges: Number(nightCharges) || 0,
       tollCharges: Number(tollCharges) || 0,
       reason: reason || null,
-      updatedAt: new Date().toISOString()
+      createdAt: existingTrip?.createdAt || nowIso,
+      updatedAt: nowIso
     };
+
+    const lookups = loadDriverAndFleetLookups();
+    const enrichedRecord = enrichTripRecord(baseRecord, lookups);
 
     if (existingTripIndex >= 0) {
       tripsData.trips[existingTripIndex] = {
-        ...tripsData.trips[existingTripIndex],
-        ...tripRecord
+        ...existingTrip,
+        ...enrichedRecord
       };
     } else {
-      tripsData.trips.unshift(tripRecord);
+      tripsData.trips.unshift(enrichedRecord);
     }
 
+    tripsData.kpis = calculateTripKpis(tripsData.trips);
     fs.writeFileSync(targetFile, JSON.stringify(tripsData, null, 2), 'utf8');
 
     return res.status(200).json({
