@@ -169,6 +169,7 @@ router.post('/leases', (req, res) => {
   const leaseNumber = `LSE-2026-${(data.leases.length + 1).toString().padStart(4, '0')}`;
 
   const isRevShare = dealType.toLowerCase().includes('revenue');
+  const numericRate = isRevShare ? 0 : (Number(rateAmount) || 0);
 
   const isConfirmed = isDepositConfirmed === true;
   const depStatus = isConfirmed ? 'Held in Escrow' : 'Pending';
@@ -195,7 +196,7 @@ router.post('/leases', (req, res) => {
     vehicleType: vehicleType || '',
     dealType: isRevShare ? 'Revenue Share' : 'Fixed Lease',
     billingFrequency,
-    rateAmount: isRevShare ? 0 : Number(rateAmount) || 0,
+    rateAmount: numericRate,
     rateDisplay: isRevShare ? `Driver ${driverSharePercent}% · Sikhar ${sikharSharePercent}%` : `₹${Number(rateAmount || 1000).toLocaleString('en-IN')} / ${billingFrequency.toLowerCase()}`,
     taxPercent: Number(taxPercent) || 0,
     driverSharePercent: isRevShare ? Number(driverSharePercent) || 0 : null,
@@ -214,24 +215,23 @@ router.post('/leases', (req, res) => {
     status: autoActivate && agreementSigned === true && isConfirmed ? 'Active' : 'Pending Activation',
     invoiceSchedule: isRevShare ? 'Rapido API Settlement Feed Sync' : `${billingFrequency} Debit on Billing Date`,
     lastInvoiceId: null,
+    walletChargeApplied: false,
+    walletChargeStatus: isRevShare ? 'Revenue Share' : 'Not Charged',
+    walletDeducted: 0,
+    walletPending: 0,
     notes: isRevShare ? 'Rapido revenue share agreement.' : 'Fixed commercial fleet lease agreement.'
   };
 
-  data.leases.unshift(newLease);
-  data.summary.totalLeases = data.leases.length;
-  data.summary.activeLeases = data.leases.filter(l => l.status === 'Active').length;
-  data.summary.fixedLeases = data.leases.filter(l => l.dealType === 'Fixed Lease').length;
-  data.summary.revenueShareLeases = data.leases.filter(l => l.dealType === 'Revenue Share').length;
-  data.summary.totalEscrowDeposits = data.leases.filter(l => l.depositStatus === 'Held in Escrow').reduce((sum, l) => sum + (Number(l.depositPaid || l.securityDeposit) || 0), 0);
-  data.summary.pendingEscrowDeposits = data.leases.filter(l => l.depositStatus === 'Pending').reduce((sum, l) => sum + (Number(l.depositPending || l.securityDeposit) || 0), 0);
-
-  writeJson(LEASES_FILE, data);
-
-  // Sync with Drivers & Fleet data if needed
+  // Sync with Drivers & automatically deduct lease cost from Driver Wallet (or record Pending Lease)
   const driversData = readJson(DRIVERS_FILE, { drivers: [] });
   const matchedDriver = newLease.driverId
     ? (driversData.drivers || []).find(d => d.id === newLease.driverId)
-    : (driversData.drivers || []).find(d => d.name?.toLowerCase() === newLease.driverName?.toLowerCase());
+    : (driversData.drivers || []).find(
+        d =>
+          (newLease.driverName && d.name?.toLowerCase() === newLease.driverName.toLowerCase()) ||
+          (newLease.customerPhone && d.phone === newLease.customerPhone)
+      );
+
   if (matchedDriver) {
     matchedDriver.deal = {
       type: newLease.dealType,
@@ -248,6 +248,7 @@ router.post('/leases', (req, res) => {
       leaseId: newLease.id,
       leaseStatus: newLease.status
     };
+
     if (newLease.vehicleRegistration) {
       matchedDriver.vehicle = {
         registration: newLease.vehicleRegistration,
@@ -257,8 +258,132 @@ router.post('/leases', (req, res) => {
       };
       matchedDriver.status = 'On Duty';
     }
+
+    // Automatic Wallet Cost Deduction for Fixed Lease
+    if (!isRevShare && numericRate > 0) {
+      if (!matchedDriver.wallet) {
+        matchedDriver.wallet = {
+          postedBalance: 0,
+          activeHolds: 0,
+          spendableBalance: 0,
+          outstandingDues: 0,
+          pendingLeaseDues: 0,
+          pendingLeases: [],
+          status: 'Zero Balance',
+          recentTransactions: []
+        };
+      }
+
+      const dateStr =
+        new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) +
+        ', ' +
+        new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+      const availableSpendable = Math.max(0, Number(matchedDriver.wallet.spendableBalance) || 0);
+      const currentPosted = Number(matchedDriver.wallet.postedBalance) || 0;
+
+      if (availableSpendable >= numericRate) {
+        const nextSpendable = Math.round((availableSpendable - numericRate) * 100) / 100;
+        const nextPosted = Math.round((currentPosted - numericRate) * 100) / 100;
+        matchedDriver.wallet.spendableBalance = nextSpendable;
+        matchedDriver.wallet.postedBalance = nextPosted;
+        if (Number(matchedDriver.wallet.outstandingDues || 0) > 0) {
+          matchedDriver.wallet.status = 'Pending Lease';
+        } else if (nextSpendable > 500) {
+          matchedDriver.wallet.status = 'Healthy';
+        } else if (nextSpendable > 0) {
+          matchedDriver.wallet.status = 'Low Balance';
+        } else {
+          matchedDriver.wallet.status = 'Zero Balance';
+        }
+
+        const paidTxn = {
+          id: `WTX-LSE-${Date.now().toString().slice(-4)}`,
+          date: dateStr,
+          type: `Lease Rental Auto-Debit (${newLease.leaseNumber})`,
+          amount: `-₹${numericRate.toLocaleString('en-IN')}.00`,
+          method: `${newLease.vehicleRegistration} · Deducted from Wallet`,
+          status: 'Settled'
+        };
+        matchedDriver.wallet.recentTransactions = [
+          paidTxn,
+          ...(matchedDriver.wallet.recentTransactions || [])
+        ];
+        matchedDriver.wallet.lastTopup = `${dateStr} · Lease Paid (-₹${numericRate.toLocaleString('en-IN')})`;
+
+        newLease.walletChargeApplied = true;
+        newLease.walletChargeStatus = 'Paid from Wallet';
+        newLease.walletDeducted = numericRate;
+        newLease.walletPending = 0;
+      } else {
+        const deductedNow = availableSpendable;
+        const shortfall = Math.round((numericRate - deductedNow) * 100) / 100;
+        matchedDriver.wallet.spendableBalance = 0;
+        matchedDriver.wallet.postedBalance = Math.round((currentPosted - numericRate) * 100) / 100;
+        matchedDriver.wallet.outstandingDues = Math.round(((Number(matchedDriver.wallet.outstandingDues) || 0) + shortfall) * 100) / 100;
+        matchedDriver.wallet.pendingLeaseDues = Math.round(((Number(matchedDriver.wallet.pendingLeaseDues) || 0) + shortfall) * 100) / 100;
+        matchedDriver.wallet.status = 'Pending Lease';
+        matchedDriver.wallet.pendingLeases = [
+          {
+            leaseId: newLease.id,
+            leaseNumber: newLease.leaseNumber,
+            vehicleRegistration: newLease.vehicleRegistration,
+            vehicleModel: newLease.vehicleModel,
+            dealType: newLease.dealType,
+            billingFrequency: newLease.billingFrequency,
+            totalAmount: numericRate,
+            paidAmount: deductedNow,
+            pendingAmount: shortfall,
+            status: 'Pending Lease',
+            createdAt: new Date().toISOString()
+          },
+          ...(matchedDriver.wallet.pendingLeases || [])
+        ];
+
+        const newTxns = [];
+        if (deductedNow > 0) {
+          newTxns.push({
+            id: `WTX-LSEP-${Date.now().toString().slice(-4)}`,
+            date: dateStr,
+            type: `Partial Lease Debit (${newLease.leaseNumber})`,
+            amount: `-₹${deductedNow.toLocaleString('en-IN')}.00`,
+            method: `${newLease.vehicleRegistration} · Partial Wallet Balance`,
+            status: 'Partial Debit'
+          });
+        }
+        newTxns.push({
+          id: `WTX-PLSE-${Date.now().toString().slice(-4)}`,
+          date: dateStr,
+          type: `Pending Lease (${newLease.leaseNumber})`,
+          amount: `-₹${shortfall.toLocaleString('en-IN')}.00`,
+          method: `${newLease.vehicleRegistration} · Insufficient Wallet Balance`,
+          status: 'Pending Lease'
+        });
+
+        matchedDriver.wallet.recentTransactions = [
+          ...newTxns,
+          ...(matchedDriver.wallet.recentTransactions || [])
+        ];
+        matchedDriver.wallet.lastTopup = `Pending Lease: ₹${shortfall.toLocaleString('en-IN')} Due (${newLease.leaseNumber})`;
+
+        newLease.walletChargeApplied = true;
+        newLease.walletChargeStatus = 'Pending Lease';
+        newLease.walletDeducted = deductedNow;
+        newLease.walletPending = shortfall;
+      }
+    }
+
     writeJson(DRIVERS_FILE, driversData);
   }
+
+  data.leases.unshift(newLease);
+  data.summary.totalLeases = data.leases.length;
+  data.summary.activeLeases = data.leases.filter(l => l.status === 'Active').length;
+  data.summary.fixedLeases = data.leases.filter(l => l.dealType === 'Fixed Lease').length;
+  data.summary.revenueShareLeases = data.leases.filter(l => l.dealType === 'Revenue Share').length;
+  data.summary.totalEscrowDeposits = data.leases.filter(l => l.depositStatus === 'Held in Escrow').reduce((sum, l) => sum + (Number(l.depositPaid || l.securityDeposit) || 0), 0);
+  data.summary.pendingEscrowDeposits = data.leases.filter(l => l.depositStatus === 'Pending').reduce((sum, l) => sum + (Number(l.depositPending || l.securityDeposit) || 0), 0);
+
+  writeJson(LEASES_FILE, data);
 
   // Update Fleet vehicle status to On Road
   const fleetData = readJson(FLEET_FILE, { vehicles: [] });
@@ -269,16 +394,21 @@ router.post('/leases', (req, res) => {
     writeJson(FLEET_FILE, fleetData);
   }
 
-  // Generate initial invoice if fixed lease
+  // Generate initial invoice synced with wallet deduction status
   if (!isRevShare) {
     const invoicesData = readJson(INVOICES_FILE, { summary: {}, invoices: [] });
     const invId = `INV-26-${Date.now().toString().slice(-6)}`;
     const base = Math.round((newLease.rateAmount / 1.05) * 100) / 100;
     const gst = Math.round((newLease.rateAmount - base) * 100) / 100;
+    const paidFromWallet = Number(newLease.walletDeducted || 0);
+    const remainingDue = Math.max(0, Math.round((newLease.rateAmount - paidFromWallet) * 100) / 100);
+    const invStatus = remainingDue <= 0 ? 'Paid' : paidFromWallet > 0 ? 'Partially Paid' : 'Pending';
 
     const initialInvoice = {
       id: invId,
       invoiceNumber: invId,
+      leaseId: newLease.id,
+      leaseNumber: newLease.leaseNumber,
       customerName: newLease.customerName,
       customerId: newLease.customerId,
       driverId: newLease.driverId,
@@ -293,30 +423,36 @@ router.post('/leases', (req, res) => {
       gstPercent: 5,
       gstAmount: gst,
       totalAmount: newLease.rateAmount,
-      amountPaid: 0,
-      balanceDue: newLease.rateAmount,
-      status: 'Pending',
-      paymentMethod: null,
-      paidDate: null,
-      notes: `Opening ${newLease.billingFrequency} rental invoice.`
+      amountPaid: paidFromWallet,
+      balanceDue: remainingDue,
+      status: invStatus,
+      paymentMethod: paidFromWallet > 0 ? 'Driver Spendable Wallet' : null,
+      paidDate: invStatus === 'Paid' ? new Date().toISOString() : null,
+      notes: `Opening ${newLease.billingFrequency} rental invoice (${newLease.walletChargeStatus}).`
     };
 
     invoicesData.invoices.unshift(initialInvoice);
-    invoicesData.summary.totalInvoices = invoicesData.invoices.length;
-    invoicesData.summary.totalBilled = (invoicesData.summary.totalBilled || 0) + newLease.rateAmount;
-    invoicesData.summary.totalPending = (invoicesData.summary.totalPending || 0) + newLease.rateAmount;
-    invoicesData.summary.overdueCount = (invoicesData.summary.overdueCount || 0) + 1;
+    recalculateInvoiceSummaries(invoicesData);
     writeJson(INVOICES_FILE, invoicesData);
 
     newLease.lastInvoiceId = invId;
     writeJson(LEASES_FILE, data);
   }
 
+  const walletNote =
+    newLease.walletChargeStatus === 'Paid from Wallet'
+      ? ` ₹${Number(newLease.walletDeducted).toLocaleString('en-IN')} automatically deducted from driver wallet.`
+      : newLease.walletChargeStatus === 'Pending Lease'
+      ? ` Wallet balance insufficient — ₹${Number(newLease.walletPending).toLocaleString('en-IN')} recorded as Pending Lease in driver wallet.`
+      : '';
+
   res.status(201).json({
     success: true,
-    message: newLease.status === 'Active'
-      ? `Lease ${newLease.leaseNumber} successfully activated for ${newLease.customerName}.`
-      : `Lease ${newLease.leaseNumber} saved as Pending Activation for ${newLease.customerName}.`,
+    message:
+      (newLease.status === 'Active'
+        ? `Lease ${newLease.leaseNumber} activated for ${newLease.customerName}.`
+        : `Lease ${newLease.leaseNumber} saved as Pending Activation for ${newLease.customerName}.`) +
+      walletNote,
     data: newLease
   });
 });

@@ -189,32 +189,35 @@ router.post('/vehicles', (req, res) => {
       duration: '0d 0h',
       nextAction: newVehicle.status === 'Ready to Deploy' ? 'Put on Road' : 'Commissioning Review',
       actionType: newVehicle.status === 'Ready to Deploy' ? 'PUT_ON_ROAD' : 'NORMAL',
-      odometer: newVehicle.odometer ? `${Number(newVehicle.odometer).toLocaleString('en-IN')} km` : '100 km',
-      battery: newVehicle.battery || (newVehicle.type === 'CNG' ? '100% (CNG Full)' : '100%'),
+      odometer: newVehicle.odometer ? `${Number(newVehicle.odometer).toLocaleString('en-IN')} km` : '0 km',
+      battery: newVehicle.battery || '',
       health: 'Healthy',
       healthStatus: 'good',
-      service: `Next service · ${newVehicle.nextService || '30 Nov 2026'}`,
-      permit: `Valid · ${newVehicle.permitExpiry || '31 Dec 2026'}`,
-      insurance: `Valid · ${newVehicle.insuranceExpiry || '31 Dec 2026'}`,
-      fitness: `Valid · ${newVehicle.fitnessExpiry || '31 Dec 2027'}`,
-      puc: `Valid · ${newVehicle.pucExpiry || '30 Jun 2027'}`,
-      chassis: newVehicle.chassis || `MAT612034NJB${Math.floor(10000 + Math.random() * 90000)}`,
-      lender: newVehicle.lender || 'Signo Financing',
-      monthlyEmi: newVehicle.monthlyEmi ? (newVehicle.monthlyEmi.startsWith('₹') ? newVehicle.monthlyEmi : `₹${newVehicle.monthlyEmi}`) : '₹21,000',
+      service: newVehicle.nextService ? `Next service · ${newVehicle.nextService}` : '',
+      permit: newVehicle.permitExpiry ? `Valid · ${newVehicle.permitExpiry}` : '',
+      insurance: newVehicle.insuranceExpiry ? `Valid · ${newVehicle.insuranceExpiry}` : '',
+      fitness: newVehicle.fitnessExpiry ? `Valid · ${newVehicle.fitnessExpiry}` : '',
+      puc: newVehicle.pucExpiry ? `Valid · ${newVehicle.pucExpiry}` : '',
+      chassis: newVehicle.chassis || '',
+      lender: newVehicle.lender || '',
+      monthlyEmi: newVehicle.monthlyEmi ? (String(newVehicle.monthlyEmi).startsWith('₹') ? newVehicle.monthlyEmi : `₹${newVehicle.monthlyEmi}`) : '',
       challansCount: 0,
       challansAmount: '₹0',
-      dailyRentRate: newVehicle.dailyRentRate ? (newVehicle.dailyRentRate.startsWith('₹') ? newVehicle.dailyRentRate : `₹${newVehicle.dailyRentRate}`) : '₹1,150',
-      notes: newVehicle.notes || 'Vehicle newly inducted into Sikhar fleet asset registry.',
-      assignmentHistory: [
-        {
-          driver: newVehicle.driver && newVehicle.driver !== 'Unassigned' ? newVehicle.driver : 'In Yard Inventory',
-          shiftType: '24-Hour Dedicated',
-          fromDate: '10 Oct 2026',
-          toDate: 'Present',
-          handoverKm: newVehicle.odometer ? `${newVehicle.odometer} km` : '100 km',
-          status: 'Active'
-        }
-      ]
+      dailyRentRate: newVehicle.dailyRentRate ? (String(newVehicle.dailyRentRate).startsWith('₹') ? newVehicle.dailyRentRate : `₹${newVehicle.dailyRentRate}`) : '',
+      notes: newVehicle.notes || '',
+      assignmentHistory:
+        newVehicle.driver && newVehicle.driver !== 'Unassigned'
+          ? [
+              {
+                driver: newVehicle.driver,
+                shiftType: '24-Hour Dedicated',
+                fromDate: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
+                toDate: 'Present',
+                handoverKm: newVehicle.odometer ? `${newVehicle.odometer} km` : '0 km',
+                status: 'Active'
+              }
+            ]
+          : []
     };
 
     data.vehicles.unshift(vehicleRecord);
@@ -279,14 +282,22 @@ router.put('/vehicles/:id', (req, res) => {
       : vehicle.odometer;
 
     const moneyValue = (value, fallback) => {
-      if (value === undefined || value === null || value === '') return fallback;
+      if (value === undefined || value === null) return fallback;
+      if (value === '') return '';
       const clean = String(value).replace(/[^0-9.]/g, '');
-      return clean ? `â‚¹${Number(clean).toLocaleString('en-IN')}` : fallback;
+      return clean ? `₹${Number(clean).toLocaleString('en-IN')}` : '';
     };
-    vehicle.monthlyEmi = moneyValue(input.monthlyEmi, vehicle.monthlyEmi || 'â‚¹21,000');
-    vehicle.dailyRentRate = moneyValue(input.dailyRentRate, vehicle.dailyRentRate || 'â‚¹1,150');
+    if (Object.prototype.hasOwnProperty.call(input, 'monthlyEmi')) {
+      vehicle.monthlyEmi = moneyValue(input.monthlyEmi, vehicle.monthlyEmi || '');
+    }
+    if (Object.prototype.hasOwnProperty.call(input, 'dailyRentRate')) {
+      vehicle.dailyRentRate = moneyValue(input.dailyRentRate, vehicle.dailyRentRate || '');
+    }
 
-    const expiryLabel = (value, fallback) => value ? `Valid Â· ${value}` : fallback;
+    const expiryLabel = (value, fallback) => {
+      if (value === undefined) return fallback;
+      return value ? `Valid · ${value}` : '';
+    };
     if (Object.prototype.hasOwnProperty.call(input, 'permitExpiry')) vehicle.permit = expiryLabel(input.permitExpiry, vehicle.permit);
     if (Object.prototype.hasOwnProperty.call(input, 'insuranceExpiry')) vehicle.insurance = expiryLabel(input.insuranceExpiry, vehicle.insurance);
     if (Object.prototype.hasOwnProperty.call(input, 'fitnessExpiry')) vehicle.fitness = expiryLabel(input.fitnessExpiry, vehicle.fitness);

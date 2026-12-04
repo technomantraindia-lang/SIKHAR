@@ -185,15 +185,15 @@ export default function AllDriversListPage({ onBack, onSelectDriver, onAddDriver
         {/* Live Quick Counters */}
         <div className="hero-stats-capsules">
           <div className="hero-stat-cap">
-            <span className="stat-cap-num">{summary.totalDrivers || 63}</span>
+            <span className="stat-cap-num">{summary.totalDrivers ?? drivers.length}</span>
             <span className="stat-cap-lbl">Total Crew</span>
           </div>
           <div className="hero-stat-cap on-duty">
-            <span className="stat-cap-num text-green">{summary.onDuty || 56}</span>
-            <span className="stat-cap-lbl">On Duty Now</span>
+            <span className="stat-cap-num text-green">{summary.onDuty ?? 0}</span>
+            <span className="stat-cap-lbl">Not Available</span>
           </div>
           <div className="hero-stat-cap wallet-alert">
-            <span className="stat-cap-num text-red">{summary.walletBreached || 14}</span>
+            <span className="stat-cap-num text-red">{summary.walletBreached ?? 0}</span>
             <span className="stat-cap-lbl">Wallet Alerts</span>
           </div>
         </div>

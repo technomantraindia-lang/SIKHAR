@@ -100,46 +100,83 @@ function syncVehicleAssignmentInFleet(driver, previousRegistration = '') {
 router.get('/', (req, res) => {
   const { status, wallet, search } = req.query;
   const data = readDriversData();
-  let list = data.drivers || [];
+  const allDrivers = data.drivers || [];
 
-  // Filter by status (onDuty, onLeave, suspended, ready, unassigned)
+  const isAvailableCrew = (d) =>
+    d.status === 'Ready' ||
+    d.status === 'Standby' ||
+    d.status === 'Unassigned' ||
+    !d.vehicle ||
+    !d.vehicle.registration ||
+    d.vehicle.registration === 'Unassigned';
+
+  const isWalletBreached = (d) =>
+    Boolean(
+      d.wallet &&
+        (d.wallet.status === 'Breached' ||
+          d.wallet.status === 'Pending Lease' ||
+          Number(d.wallet.spendableBalance) < 0 ||
+          Number(d.wallet.outstandingDues) > 0 ||
+          Number(d.wallet.pendingLeaseDues) > 0)
+    );
+
+  const computedSummary = {
+    ...(data.summary || {}),
+    totalDrivers: allDrivers.length,
+    activeContracts: allDrivers.filter(d => d.status !== 'Suspended').length,
+    onDuty: allDrivers.filter(d => d.status === 'On Duty').length,
+    onLeave: allDrivers.filter(d => d.status === 'On Leave').length,
+    suspended: allDrivers.filter(d => d.status === 'Suspended').length,
+    unassigned: allDrivers.filter(isAvailableCrew).length,
+    ready: allDrivers.filter(d => d.status === 'Ready' || d.status === 'Standby' || d.status === 'Unassigned').length,
+    walletBreached: allDrivers.filter(isWalletBreached).length
+  };
+
+  let list = [...allDrivers];
+
+  // Filter by status (onDuty, onLeave, suspended, ready, unassigned, wallet)
   if (status && status !== 'all') {
     const sLower = status.toLowerCase();
     list = list.filter(d => {
       if (sLower === 'duty' || sLower === 'onduty') return d.status === 'On Duty';
       if (sLower === 'leave' || sLower === 'onleave') return d.status === 'On Leave';
       if (sLower === 'suspended') return d.status === 'Suspended';
-      if (sLower === 'ready') return d.status === 'Ready';
-      if (sLower === 'unassigned') return d.status === 'Unassigned' || !d.vehicle;
-      return d.status.toLowerCase() === sLower;
+      if (sLower === 'ready') return d.status === 'Ready' || d.status === 'Standby' || d.status === 'Unassigned';
+      if (sLower === 'unassigned') return isAvailableCrew(d);
+      if (sLower === 'wallet') return isWalletBreached(d);
+      return (d.status || '').toLowerCase() === sLower;
     });
   }
 
   // Filter by wallet status (healthy, low, breached)
   if (wallet && wallet !== 'all') {
     const wLower = wallet.toLowerCase();
-    list = list.filter(d => d.wallet && d.wallet.status.toLowerCase().includes(wLower));
+    list = list.filter(d => {
+      if (wLower === 'breached') return isWalletBreached(d);
+      return d.wallet && String(d.wallet.status || '').toLowerCase().includes(wLower);
+    });
   }
 
   // Search by driver name, phone, driving licence, or vehicle registration
   if (search && search.trim() !== '') {
     const q = search.trim().toLowerCase();
     list = list.filter(d =>
-      d.name.toLowerCase().includes(q) ||
-      d.phone.toLowerCase().includes(q) ||
-      (d.vehicle && d.vehicle.registration.toLowerCase().includes(q)) ||
-      (d.kyc && d.kyc.drivingLicence && d.kyc.drivingLicence.toLowerCase().includes(q)) ||
-      (d.kyc && d.kyc.panCard && d.kyc.panCard.toLowerCase().includes(q))
+      (d.name || '').toLowerCase().includes(q) ||
+      (d.phone || '').toLowerCase().includes(q) ||
+      (d.email || '').toLowerCase().includes(q) ||
+      (d.vehicle?.registration || '').toLowerCase().includes(q) ||
+      (d.kyc?.drivingLicence || '').toLowerCase().includes(q) ||
+      (d.kyc?.panCard || '').toLowerCase().includes(q)
     );
   }
 
   res.json({
     success: true,
     data: {
-      summary: data.summary,
+      summary: computedSummary,
       actionQueue: data.actionQueue,
       drivers: list,
-      totalCount: (data.drivers || []).length,
+      totalCount: allDrivers.length,
       filteredCount: list.length
     }
   });
@@ -354,6 +391,7 @@ router.put('/:id', (req, res) => {
   });
   if (has('panCard')) driver.kyc.panCard = clean(input.panCard).toUpperCase();
   if (has('drivingLicence')) driver.kyc.drivingLicence = clean(input.drivingLicence).toUpperCase();
+  if (has('kycReviewStatus') && clean(input.kycReviewStatus)) driver.kyc.status = clean(input.kycReviewStatus);
   if (has('emergencyContact')) {
     const relation = clean(input.emergencyRelation);
     driver.kyc.emergencyContact = clean(input.emergencyContact) + (relation ? ` (${relation})` : '');
@@ -406,12 +444,18 @@ router.put('/:id', (req, res) => {
     }
   }
 
-  if (Array.isArray(input.documents) && input.documents.length > 0) {
-    const incomingCategories = new Set(input.documents.map(doc => doc.category || doc.type));
-    driver.documents = [
-      ...(driver.documents || []).filter(doc => !incomingCategories.has(doc.category || doc.type)),
-      ...input.documents
-    ];
+  if (Array.isArray(input.documents)) {
+    if (input.replaceDocuments) {
+      const uploadedById = new Map(input.documents.map(doc => [doc.id, doc]));
+      const textOnlyPlaceholders = (driver.documents || []).filter(
+        doc => !doc.fileUrl && !uploadedById.has(doc.id)
+      );
+      driver.documents = [...input.documents, ...textOnlyPlaceholders];
+    } else if (input.documents.length > 0) {
+      const existingById = new Map((driver.documents || []).map(doc => [doc.id, doc]));
+      input.documents.forEach(doc => existingById.set(doc.id, doc));
+      driver.documents = Array.from(existingById.values());
+    }
   }
 
   data.summary = data.summary || {};
@@ -504,39 +548,93 @@ router.post('/:id/wallet/topup', (req, res) => {
   };
 
   const outstanding = Number(driver.wallet.outstandingDues) || 0;
+  const pendingList = Array.isArray(driver.wallet.pendingLeases) ? [...driver.wallet.pendingLeases] : [];
+  const totalLeaseDues = pendingList.reduce((sum, item) => sum + (Number(item.pendingAmount) || 0), 0);
+  const effectiveOutstanding = Math.max(outstanding, totalLeaseDues);
 
-  if (outstanding > 0) {
-    if (numAmount >= outstanding) {
-      const leftover = numAmount - outstanding;
+  const settlePendingLeasesFifo = (paymentAmt) => {
+    if (!pendingList.length || paymentAmt <= 0) return;
+    let remainingPay = paymentAmt;
+    const settledUpdates = new Map();
+    const nextPending = [];
+
+    for (const item of pendingList) {
+      const due = Number(item.pendingAmount) || 0;
+      if (due <= 0) continue;
+      if (remainingPay <= 0) {
+        nextPending.push(item);
+        continue;
+      }
+      const applied = Math.min(remainingPay, due);
+      remainingPay = Math.round((remainingPay - applied) * 100) / 100;
+      const newPending = Math.round((due - applied) * 100) / 100;
+      const newPaid = Math.round(((Number(item.paidAmount) || 0) + applied) * 100) / 100;
+      settledUpdates.set(item.leaseId || item.leaseNumber, { newPaid, newPending });
+      if (newPending > 0) {
+        nextPending.push({ ...item, paidAmount: newPaid, pendingAmount: newPending });
+      }
+    }
+
+    driver.wallet.pendingLeases = nextPending;
+    driver.wallet.pendingLeaseDues = nextPending.reduce((sum, item) => sum + (Number(item.pendingAmount) || 0), 0);
+
+    try {
+      if (settledUpdates.size > 0 && fs.existsSync(LEASES_FILE)) {
+        const leasesJson = JSON.parse(fs.readFileSync(LEASES_FILE, 'utf8'));
+        let changed = false;
+        (leasesJson.leases || []).forEach((lease) => {
+          const upd = settledUpdates.get(lease.id) || settledUpdates.get(lease.leaseNumber);
+          if (upd) {
+            lease.walletDeducted = upd.newPaid;
+            lease.walletPending = upd.newPending;
+            lease.walletChargeStatus = upd.newPending <= 0 ? 'Paid from Wallet' : 'Pending Lease';
+            changed = true;
+          }
+        });
+        if (changed) {
+          fs.writeFileSync(LEASES_FILE, JSON.stringify(leasesJson, null, 2), 'utf8');
+        }
+      }
+    } catch (syncErr) {
+      console.error('Failed syncing settled pending leases:', syncErr);
+    }
+  };
+
+  if (effectiveOutstanding > 0) {
+    if (numAmount >= effectiveOutstanding) {
+      const leftover = numAmount - effectiveOutstanding;
+      settlePendingLeasesFifo(effectiveOutstanding);
       driver.wallet.outstandingDues = 0;
+      driver.wallet.pendingLeaseDues = 0;
       driver.wallet.postedBalance = (driver.wallet.postedBalance || 0) + numAmount;
       driver.wallet.spendableBalance = leftover;
-      driver.wallet.status = leftover > 500 ? 'Healthy' : 'Low Balance';
+      driver.wallet.status = leftover > 500 ? 'Healthy' : (leftover > 0 ? 'Low Balance' : 'Zero Balance');
 
       const clearTxn = {
         id: `WTX-CLR-${Date.now().toString().slice(-4)}`,
         date: dateStr,
-        type: 'Outstanding Rental Clearance',
-        amount: `-₹${outstanding.toLocaleString('en-IN')}.00`,
+        type: pendingList.length > 0 ? 'Pending Lease Clearance' : 'Outstanding Rental Clearance',
+        amount: `-₹${effectiveOutstanding.toLocaleString('en-IN')}.00`,
         method: 'Auto-Settled & Cleared from Top-Up',
         status: 'Cleared & Settled'
       };
 
       driver.wallet.recentTransactions = [clearTxn, newTopupTxn, ...(driver.wallet.recentTransactions || [])];
-      driver.wallet.lastTopup = `${dateStr} · ₹${numAmount.toLocaleString('en-IN')} (Cleared ₹${outstanding} Outstanding)`;
+      driver.wallet.lastTopup = `${dateStr} · ₹${numAmount.toLocaleString('en-IN')} (Cleared ₹${effectiveOutstanding} Pending Dues)`;
     } else {
       // Partial clearance
-      driver.wallet.outstandingDues = outstanding - numAmount;
+      settlePendingLeasesFifo(numAmount);
+      driver.wallet.outstandingDues = Math.round((effectiveOutstanding - numAmount) * 100) / 100;
       driver.wallet.postedBalance = (driver.wallet.postedBalance || 0) + numAmount;
       driver.wallet.spendableBalance = 0;
-      driver.wallet.status = 'Pending Payment';
+      driver.wallet.status = (driver.wallet.pendingLeases || []).length > 0 ? 'Pending Lease' : 'Pending Payment';
 
       const partialTxn = {
         id: `WTX-PART-${Date.now().toString().slice(-4)}`,
         date: dateStr,
-        type: 'Partial Outstanding Clearance',
+        type: pendingList.length > 0 ? 'Partial Pending Lease Clearance' : 'Partial Outstanding Clearance',
         amount: `-₹${numAmount.toLocaleString('en-IN')}.00`,
-        method: `Remaining Due: ₹${driver.wallet.outstandingDues.toLocaleString('en-IN')}`,
+        method: `Remaining Pending Lease: ₹${driver.wallet.outstandingDues.toLocaleString('en-IN')}`,
         status: 'Partial Clearance'
       };
 
@@ -559,8 +657,8 @@ router.post('/:id/wallet/topup', (req, res) => {
 
   res.json({
     success: true,
-    message: outstanding > 0 
-      ? `₹${numAmount.toLocaleString('en-IN')} credited. Outstanding vehicle rent of ₹${Math.min(numAmount, outstanding).toLocaleString('en-IN')} was settled.`
+    message: effectiveOutstanding > 0
+      ? `₹${numAmount.toLocaleString('en-IN')} credited. Pending lease dues of ₹${Math.min(numAmount, effectiveOutstanding).toLocaleString('en-IN')} settled.`
       : `₹${numAmount.toLocaleString('en-IN')} successfully credited to ${driver.name}'s wallet.`,
     data: driver
   });
@@ -587,6 +685,7 @@ router.post('/', (req, res) => {
     aadhaar = '',
     panCard = '',
     policeVerification = 'Pending Review',
+    kycReviewStatus = 'Submitted',
     leaseAssigned = false,
     rentalModel = '',
     agreedRate = '',
@@ -617,7 +716,11 @@ router.post('/', (req, res) => {
   }
 
   const data = readDriversData();
-  const newId = `drv-${(data.drivers.length + 1).toString().padStart(2, '0')}`;
+  const maxDriverNum = (data.drivers || []).reduce((max, d) => {
+    const num = parseInt(String(d.id || '').replace(/[^0-9]/g, ''), 10);
+    return Number.isFinite(num) && num > max ? num : max;
+  }, 0);
+  const newId = `drv-${(maxDriverNum + 1).toString().padStart(2, '0')}`;
   const hasLease = leaseAssigned === true;
 
   const assignedVehicle = vehicleRegistration && vehicleRegistration.trim() !== '' ? {
@@ -715,6 +818,7 @@ router.post('/', (req, res) => {
       dlExpiry: dlExpiry.trim(),
       dlCategory: dlCategory.trim(),
       dlStatus: 'Valid',
+      status: String(kycReviewStatus || 'Submitted').trim() || 'Submitted',
       policeVerification: policeVerification.trim(),
       emergencyContact: emergencyContact.trim() ? `${emergencyContact.trim()}${emergencyRelation ? ` (${emergencyRelation})` : ''}` : '',
       reference: referenceName.trim() ? {
@@ -789,10 +893,12 @@ router.post('/', (req, res) => {
         uploadedAt: d.uploadedAt || new Date().toISOString(),
         uploadedBy: d.uploadedBy || 'Admin Authority',
         fileUrl: d.fileUrl || '',
+        fileName: d.fileName || '',
+        mimeType: d.mimeType || '',
         fileSize: d.fileSize || '',
         status: d.status || 'Verified',
         notes: d.notes || '',
-        source: d.source || 'Driver onboarding OCR upload',
+        source: d.source || 'Admin upload',
         extractedData: d.extractedData || undefined
       }));
     })(),
@@ -1288,10 +1394,10 @@ router.delete('/:id', (req, res) => {
 // POST /api/drivers/:id/documents - Admin adds a new document to a driver
 router.post('/:id/documents', (req, res) => {
   const { id } = req.params;
-  const { type, title, docNumber, issueDate, expiryDate, fileUrl, notes, verified = true } = req.body;
+  const { type = 'other', title, docNumber, issueDate, expiryDate, fileUrl, fileName, fileSize, mimeType, notes, verified = true } = req.body;
 
-  if (!type || !docNumber) {
-    return res.status(400).json({ success: false, message: 'Document type and document number are required.' });
+  if (!docNumber && !fileUrl) {
+    return res.status(400).json({ success: false, message: 'Document number or uploaded file is required.' });
   }
 
   const data = readDriversData();
@@ -1305,22 +1411,27 @@ router.post('/:id/documents', (req, res) => {
     driver.documents = [];
   }
 
+  const typeStr = String(type || 'other');
+  const resolvedDocNumber = String(docNumber || '').trim();
   const newDoc = {
     id: `doc-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-    type,
-    category: type.toLowerCase().includes('aadhaar') ? 'aadhaar' :
-              type.toLowerCase().includes('licence') || type.toLowerCase().includes('dl') ? 'dl' :
-              type.toLowerCase().includes('pan') ? 'pan' :
-              type.toLowerCase().includes('police') ? 'police' :
-              type.toLowerCase().includes('agreement') ? 'agreement' : 'other',
-    title: title || `${type} Document`,
-    docNumber: String(docNumber).trim(),
+    type: typeStr,
+    category: typeStr.toLowerCase().includes('aadhaar') ? 'aadhaar' :
+              typeStr.toLowerCase().includes('licence') || typeStr.toLowerCase() === 'dl' ? 'dl' :
+              typeStr.toLowerCase().includes('pan') ? 'pan' :
+              typeStr.toLowerCase().includes('police') ? 'police' :
+              typeStr.toLowerCase().includes('agreement') ? 'agreement' : 'other',
+    title: title || fileName || `${typeStr} Document`,
+    docNumber: resolvedDocNumber,
     issueDate: issueDate || new Date().toISOString().split('T')[0],
-    expiryDate: expiryDate || '2032-12-31',
+    expiryDate: expiryDate || 'Lifetime / Valid',
     verified: Boolean(verified),
     uploadedAt: new Date().toISOString(),
     uploadedBy: 'Admin Authority',
     fileUrl: fileUrl || '',
+    fileName: fileName || '',
+    fileSize: fileSize || '',
+    mimeType: mimeType || '',
     notes: notes || '',
     status: verified ? 'Verified' : 'Pending Review'
   };

@@ -102,6 +102,7 @@ export default function DriverSidebar({
           flexShrink: 0,
           position: 'sticky',
           top: 0,
+          alignSelf: 'flex-start',
           height: '100vh',
           overflowY: 'auto',
           overflowX: 'hidden',

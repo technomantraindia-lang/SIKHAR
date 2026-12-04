@@ -11,12 +11,10 @@ import {
   ChevronRight,
   Plus,
   RefreshCw,
-  Award,
   Trash2
 } from '../common/Icons';
 import { fetchDriversApi, deleteDriverApi } from '../../services/api';
 import DriverDetailPage from './DriverDetailPage';
-import FleetLiveLocationMap from './FleetLiveLocationMap';
 import AddDriverPage from './AddDriverPage';
 import AllDriversListPage from './AllDriversListPage';
 
@@ -29,6 +27,8 @@ export default function DriverControlTower({ onNavigate }) {
   });
   const [activeFilter, setActiveFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 10;
 
   // Persisted view states across browser refreshes
   const [selectedDriverId, setSelectedDriverId] = useState(() => {
@@ -64,7 +64,9 @@ export default function DriverControlTower({ onNavigate }) {
   const loadDrivers = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await fetchDriversApi(activeFilter, 'all', searchQuery);
+      const statusParam = activeFilter === 'wallet' ? 'all' : activeFilter;
+      const walletParam = activeFilter === 'wallet' ? 'breached' : 'all';
+      const res = await fetchDriversApi(statusParam, walletParam, searchQuery);
       setData(res);
     } catch (err) {
       console.error('Failed to load drivers:', err);
@@ -84,16 +86,21 @@ export default function DriverControlTower({ onNavigate }) {
   };
 
   const handleSelectDriver = (id, tab = 'overview') => {
+    setEditingDriver(null);
+    setShowAllDriversPage(false);
+    setShowAddPage(false);
     setSelectedDriverId(id);
     setSelectedDriverTab(tab || 'overview');
     try {
       localStorage.setItem('sikhar_driver_selected_id', id);
+      localStorage.removeItem('sikhar_driver_view_mode');
     } catch {
       // ignore
     }
   };
 
   const handleBackToTower = () => {
+    setEditingDriver(null);
     setSelectedDriverId(null);
     setSelectedDriverTab('overview');
     setShowAllDriversPage(false);
@@ -123,21 +130,14 @@ export default function DriverControlTower({ onNavigate }) {
     }
   };
 
-  const handleOpenAllDrivers = () => {
-    setShowAllDriversPage(true);
-    try {
-      localStorage.setItem('sikhar_driver_view_mode', 'all');
-    } catch {
-      // ignore
-    }
-  };
-
   const handleOpenAddDriver = () => {
     setEditingDriver(null);
+    setSelectedDriverId(null);
     setShowAllDriversPage(false);
     setShowAddPage(true);
     try {
       localStorage.setItem('sikhar_driver_view_mode', 'add');
+      localStorage.removeItem('sikhar_driver_selected_id');
     } catch {
       // ignore
     }
@@ -156,7 +156,26 @@ export default function DriverControlTower({ onNavigate }) {
     }
   };
 
-  const { summary = {}, actionQueue = [], drivers = [] } = data;
+  const { summary = {}, drivers = [] } = data;
+
+  const selectFilter = (nextFilter) => {
+    setActiveFilter(nextFilter);
+    setCurrentPage(1);
+  };
+
+  const totalFilteredDrivers = drivers.length;
+  const totalPages = Math.max(1, Math.ceil(totalFilteredDrivers / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const startIndex = (safePage - 1) * PAGE_SIZE;
+  const paginatedDrivers = drivers.slice(startIndex, startIndex + PAGE_SIZE);
+
+  const getDriverStatusDisplay = (status) => {
+    if (status === 'On Duty') return { label: 'Not Available', cls: 'status-orange' };
+    if (status === 'Ready' || status === 'Standby' || status === 'Unassigned') return { label: 'Available', cls: 'status-green' };
+    if (status === 'On Leave') return { label: 'On Leave', cls: 'status-orange' };
+    if (status === 'Suspended') return { label: 'Suspended', cls: 'status-red' };
+    return { label: status || 'Available', cls: 'status-blue' };
+  };
 
   // Dedicated Full Driver Page View
   if (selectedDriverId) {
@@ -193,12 +212,23 @@ export default function DriverControlTower({ onNavigate }) {
         onDriverUpdated={(updatedDriver) => {
           setEditingDriver(null);
           setShowAddPage(false);
+          try {
+            localStorage.removeItem('sikhar_driver_view_mode');
+          } catch {
+            // ignore
+          }
           handleSelectDriver(updatedDriver.id);
           triggerToast(`Driver ${updatedDriver.name} profile updated successfully!`);
           loadDrivers();
         }}
         onDriverCreated={(newDriver) => {
+          setEditingDriver(null);
           setShowAddPage(false);
+          try {
+            localStorage.removeItem('sikhar_driver_view_mode');
+          } catch {
+            // ignore
+          }
           handleSelectDriver(newDriver.id);
           triggerToast(`Driver ${newDriver.name} successfully onboarded!`);
           loadDrivers();
@@ -206,6 +236,10 @@ export default function DriverControlTower({ onNavigate }) {
       />
     );
   }
+
+  const totalDriversCount = summary.totalDrivers ?? 0;
+  const onDutyCount = summary.onDuty ?? 0;
+  const onDutyPct = totalDriversCount > 0 ? ((onDutyCount / totalDriversCount) * 100).toFixed(1) : '0.0';
 
   return (
     <div className="driver-control-tower-viewport">
@@ -225,7 +259,7 @@ export default function DriverControlTower({ onNavigate }) {
           </div>
           <h1 className="driver-banner-title">Driver Operations & Performance Centre</h1>
           <p className="driver-banner-sub">
-            Monitor 63 commercial drivers, shift attendance, 3-pocket wallet health, and RTO licence compliance.
+            Monitor {totalDriversCount} commercial drivers, shift availability, smart wallet health, and licence compliance.
           </p>
         </div>
 
@@ -234,9 +268,9 @@ export default function DriverControlTower({ onNavigate }) {
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} />
             <span>Sync</span>
           </button>
-          <button className="btn-driver-primary" onClick={() => setShowAddPage(true)}>
+          <button className="btn-driver-primary" onClick={handleOpenAddDriver}>
             <Plus size={16} />
-            <span>+ Add Driver</span>
+            <span>Add Driver</span>
           </button>
         </div>
       </div>
@@ -245,7 +279,7 @@ export default function DriverControlTower({ onNavigate }) {
       <div className="driver-kpi-grid">
         <div 
           className={`driver-kpi-card ${activeFilter === 'all' ? 'is-selected' : ''}`}
-          onClick={() => setActiveFilter('all')}
+          onClick={() => selectFilter('all')}
         >
           <div className="driver-kpi-top">
             <span className="driver-kpi-label">TOTAL DRIVERS</span>
@@ -253,31 +287,31 @@ export default function DriverControlTower({ onNavigate }) {
               <Users size={16} />
             </div>
           </div>
-          <div className="driver-kpi-num">{summary.totalDrivers || 63}</div>
+          <div className="driver-kpi-num">{totalDriversCount}</div>
           <div className="driver-kpi-foot">
-            <span className="text-muted">57 active contracts</span>
+            <span className="text-muted">{summary.activeContracts ?? 0} active profiles</span>
           </div>
         </div>
 
         <div 
           className={`driver-kpi-card ${activeFilter === 'duty' ? 'is-selected' : ''}`}
-          onClick={() => setActiveFilter('duty')}
+          onClick={() => selectFilter(activeFilter === 'duty' ? 'all' : 'duty')}
         >
           <div className="driver-kpi-top">
-            <span className="driver-kpi-label">ON DUTY</span>
-            <div className="driver-kpi-icon-box green">
+            <span className="driver-kpi-label">NOT AVAILABLE</span>
+            <div className="driver-kpi-icon-box orange">
               <UserCheck size={16} />
             </div>
           </div>
-          <div className="driver-kpi-num text-green">{summary.onDuty || 56}</div>
-          <div className="driver-kpi-foot text-green">
-            <span>88.9% on-road shift active</span>
+          <div className="driver-kpi-num text-orange">{onDutyCount}</div>
+          <div className="driver-kpi-foot text-muted">
+            <span>{onDutyPct}% currently on duty</span>
           </div>
         </div>
 
         <div 
           className={`driver-kpi-card ${activeFilter === 'leave' ? 'is-selected' : ''}`}
-          onClick={() => setActiveFilter('leave')}
+          onClick={() => selectFilter(activeFilter === 'leave' ? 'all' : 'leave')}
         >
           <div className="driver-kpi-top">
             <span className="driver-kpi-label">ON LEAVE</span>
@@ -285,7 +319,7 @@ export default function DriverControlTower({ onNavigate }) {
               <Clock size={16} />
             </div>
           </div>
-          <div className="driver-kpi-num text-orange">{summary.onLeave || 3}</div>
+          <div className="driver-kpi-num text-orange">{summary.onLeave ?? 0}</div>
           <div className="driver-kpi-foot text-muted">
             <span>Approved family leave</span>
           </div>
@@ -293,7 +327,7 @@ export default function DriverControlTower({ onNavigate }) {
 
         <div 
           className={`driver-kpi-card ${activeFilter === 'suspended' ? 'is-selected' : ''}`}
-          onClick={() => setActiveFilter('suspended')}
+          onClick={() => selectFilter(activeFilter === 'suspended' ? 'all' : 'suspended')}
         >
           <div className="driver-kpi-top">
             <span className="driver-kpi-label">SUSPENDED</span>
@@ -301,7 +335,7 @@ export default function DriverControlTower({ onNavigate }) {
               <AlertTriangle size={16} />
             </div>
           </div>
-          <div className="driver-kpi-num text-red">{summary.suspended || 1}</div>
+          <div className="driver-kpi-num text-red">{summary.suspended ?? 0}</div>
           <div className="driver-kpi-foot text-red">
             <span>Incident / breach block</span>
           </div>
@@ -309,23 +343,23 @@ export default function DriverControlTower({ onNavigate }) {
 
         <div 
           className={`driver-kpi-card ${activeFilter === 'unassigned' ? 'is-selected' : ''}`}
-          onClick={() => setActiveFilter('unassigned')}
+          onClick={() => selectFilter(activeFilter === 'unassigned' ? 'all' : 'unassigned')}
         >
           <div className="driver-kpi-top">
-            <span className="driver-kpi-label">STANDBY CREW</span>
-            <div className="driver-kpi-icon-box purple">
+            <span className="driver-kpi-label">AVAILABLE CREW</span>
+            <div className="driver-kpi-icon-box green">
               <Car size={16} />
             </div>
           </div>
-          <div className="driver-kpi-num text-purple">{summary.unassigned || 1}</div>
-          <div className="driver-kpi-foot text-muted">
-            <span>Ready for car handover</span>
+          <div className="driver-kpi-num text-green">{summary.unassigned ?? 0}</div>
+          <div className="driver-kpi-foot text-green">
+            <span>Ready for assignment</span>
           </div>
         </div>
 
         <div 
           className={`driver-kpi-card ${activeFilter === 'wallet' ? 'is-selected' : ''}`}
-          onClick={() => setActiveFilter('wallet')}
+          onClick={() => selectFilter(activeFilter === 'wallet' ? 'all' : 'wallet')}
         >
           <div className="driver-kpi-top">
             <span className="driver-kpi-label">WALLET BREACHED</span>
@@ -333,7 +367,7 @@ export default function DriverControlTower({ onNavigate }) {
               <CreditCard size={16} />
             </div>
           </div>
-          <div className="driver-kpi-num text-red">{summary.walletBreached || 14}</div>
+          <div className="driver-kpi-num text-red">{summary.walletBreached ?? 0}</div>
           <div className="driver-kpi-foot text-red">
             <span>Negative balance dues</span>
           </div>
@@ -348,62 +382,51 @@ export default function DriverControlTower({ onNavigate }) {
           <div className="driver-table-header-row">
             <div className="driver-header-title-box">
               <div className="driver-title-badge-row">
-                <h2 className="driver-section-heading">Live Driver Directory & Shifts</h2>
+                <h2 className="driver-section-heading">Live Driver Directory</h2>
                 <span className="live-pulsing-green-dot ml-2"></span>
               </div>
               <p className="driver-section-sub">
-                Click any driver row to inspect their 360° profile, 3-pocket wallet, and agreement.
+                Click any driver row to inspect their profile, KYC, and smart wallet.
               </p>
             </div>
 
-            <div className="driver-header-actions-group">
-              <button
-                type="button"
-                className="btn-see-all-drivers-main"
-                onClick={handleOpenAllDrivers}
-                title="Open dedicated page with all commercial drivers list"
-              >
-                <Users size={15} />
-                <span>See All Drivers List ({summary.totalDrivers || 63})</span>
-                <ChevronRight size={15} className="btn-arrow" />
-              </button>
-
-              {/* Filter Tabs */}
-              <div className="driver-filter-pills">
-                {[
-                  { id: 'all', label: `All (${summary.totalDrivers || 63})` },
-                  { id: 'duty', label: `On Duty (${summary.onDuty || 56})` },
-                  { id: 'leave', label: `On Leave (${summary.onLeave || 3})` },
-                  { id: 'suspended', label: `Suspended (${summary.suspended || 1})` },
-                  { id: 'unassigned', label: `Standby (${summary.unassigned || 1})` }
-                ].map((tab) => (
+            <div className="driver-header-actions-group" style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+              {/* Compact Search Bar */}
+              <div className="driver-search-bar-wrap">
+                <Search size={15} className="driver-search-icon" />
+                <input
+                  type="text"
+                  placeholder="Search driver or phone..."
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  className="driver-search-input"
+                />
+                {searchQuery && (
                   <button
-                    key={tab.id}
-                    className={`driver-filter-pill-btn ${activeFilter === tab.id ? 'is-active' : ''}`}
-                    onClick={() => setActiveFilter(tab.id)}
+                    className="driver-clear-search-btn"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setCurrentPage(1);
+                    }}
                   >
-                    {tab.label}
+                    Clear
                   </button>
-                ))}
+                )}
               </div>
-            </div>
-          </div>
 
-          {/* Search Bar */}
-          <div className="driver-search-bar-wrap">
-            <Search size={16} className="driver-search-icon" />
-            <input
-              type="text"
-              placeholder="Search driver by name, phone, driving licence, or assigned vehicle..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="driver-search-input"
-            />
-            {searchQuery && (
-              <button className="driver-clear-search-btn" onClick={() => setSearchQuery('')}>
-                Clear
-              </button>
-            )}
+              {activeFilter !== 'all' && (
+                <button
+                  type="button"
+                  className="driver-filter-pill-btn"
+                  onClick={() => selectFilter('all')}
+                >
+                  Show All Drivers
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Driver Directory Table */}
@@ -412,20 +435,18 @@ export default function DriverControlTower({ onNavigate }) {
               <thead>
                 <tr>
                   <th>Driver Profile</th>
-                  <th>Assigned Car</th>
-                  <th>Duty Status</th>
-                  <th>Today Gross</th>
-                  <th>Trips</th>
+                  <th>Driver Status</th>
                   <th>3-Pocket Wallet</th>
                   <th>DL Expiry</th>
                   <th></th>
                 </tr>
               </thead>
               <tbody>
-                {drivers.map((drv) => {
+                {paginatedDrivers.map((drv) => {
                   const initials = drv.name
                     ? drv.name.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase()
                     : 'DR';
+                  const statusInfo = getDriverStatusDisplay(drv.status);
 
                   return (
                     <tr
@@ -442,63 +463,19 @@ export default function DriverControlTower({ onNavigate }) {
                           <div className="driver-profile-text">
                             <strong className="driver-name">{drv.name}</strong>
                             <span className="driver-phone">
-                              <Phone size={11} className="inline mr-1" />
-                              {drv.phone}
+                              <Phone size={11} className="inline" />
+                              <span>{drv.phone}</span>
                             </span>
                           </div>
                         </div>
                       </td>
 
-                      {/* Vehicle Column */}
+                      {/* Driver Availability Status */}
                       <td>
-                        {drv.vehicle && drv.vehicle.registration && drv.vehicle.registration !== 'Unassigned' ? (
-                          <div className="driver-vehicle-cell">
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                              <span className="driver-car-plate">{drv.vehicle.registration}</span>
-                              <span className="badge-assigned-signed" title="Car assigned as active commercial rent">
-                                ✓ ASSIGNED
-                              </span>
-                            </div>
-                            <span className="driver-car-sub">
-                              {drv.vehicle.model || 'Fleet Car'} • {drv.deal?.rate || '₹1,000 / day'}
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="driver-vehicle-cell">
-                            <span className="badge-not-assigned" title="No vehicle assigned to this driver">
-                              ⚠️ NOT ASSIGNED
-                            </span>
-                            <span className="driver-car-sub" style={{ color: '#94a3b8' }}>Standby Crew (No Car)</span>
-                          </div>
-                        )}
-                      </td>
-
-                      {/* Duty Status */}
-                      <td>
-                        <span
-                          className={`driver-status-badge ${
-                            drv.status === 'On Duty'
-                              ? 'status-green'
-                              : drv.status === 'On Leave'
-                              ? 'status-orange'
-                              : drv.status === 'Suspended'
-                              ? 'status-red'
-                              : 'status-blue'
-                          }`}
-                        >
+                        <span className={`driver-status-badge ${statusInfo.cls}`}>
                           <span className="status-bullet"></span>
-                          <span>{drv.status}</span>
+                          <span>{statusInfo.label}</span>
                         </span>
-                      </td>
-
-                      {/* Today Gross */}
-                      <td>
-                        <strong className="text-navy">{drv.todayGross}</strong>
-                      </td>
-
-                      {/* Trips */}
-                      <td>
-                        <span className="driver-trips-badge">{drv.todayTrips} trips</span>
                       </td>
 
                       {/* Wallet Balance */}
@@ -531,7 +508,7 @@ export default function DriverControlTower({ onNavigate }) {
 
                       {/* DL Expiry */}
                       <td>
-                        <span className="driver-dl-expiry">{drv.kyc?.dlExpiry}</span>
+                        <span className="driver-dl-expiry">{drv.kyc?.dlExpiry || '—'}</span>
                       </td>
 
                       {/* Actions */}
@@ -564,9 +541,9 @@ export default function DriverControlTower({ onNavigate }) {
                   );
                 })}
 
-                {drivers.length === 0 && !loading && (
+                {paginatedDrivers.length === 0 && !loading && (
                   <tr>
-                    <td colSpan="8" className="driver-empty-state">
+                    <td colSpan="5" className="driver-empty-state">
                       <div className="empty-wrap">
                         <Users size={32} className="text-muted mb-2" />
                         <p>No drivers matched the active filters.</p>
@@ -580,140 +557,34 @@ export default function DriverControlTower({ onNavigate }) {
 
           <div className="driver-table-footer">
             <span className="driver-footer-muted">
-              Showing <strong>{drivers.length}</strong> of <strong>{summary.totalDrivers || 63}</strong> commercial drivers
+              Showing <strong>{totalFilteredDrivers === 0 ? 0 : startIndex + 1}–{Math.min(startIndex + PAGE_SIZE, totalFilteredDrivers)}</strong> of <strong>{totalFilteredDrivers}</strong> drivers
             </span>
-          </div>
-        </div>
 
-        {/* Right Column (35%): Action Queue, Shift Chart, & Top Performers */}
-        <div className="driver-right-column">
-          
-          {/* Card 1: Action Required Queue */}
-          <div className="driver-side-panel">
-            <div className="driver-side-panel-header">
-              <h3 className="driver-side-title">DRIVER ACTION REQUIRED</h3>
-              <span className="badge-tag red">12 Pending</span>
-            </div>
-
-            <div className="driver-action-queue-list">
-              {actionQueue.map((act) => (
-                <div key={act.id} className="driver-action-item">
-                  <div className="action-item-left">
-                    <span className={`action-indicator ${act.severity}`}></span>
-                    <div className="action-text-wrap">
-                      <strong className="action-item-title">{act.title}</strong>
-                      <span className="action-item-sub">{act.desc}</span>
-                    </div>
-                  </div>
-                  <span className={`action-count-pill ${act.severity}`}>
-                    {act.count} ›
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            <div className="driver-side-notice-box">
-              <span>ⓘ Drivers remain permanently linked to active lease agreements; actions resolve specific operational and wallet hold alerts.</span>
-            </div>
-          </div>
-
-          {/* Card 2: Shift & Attendance Breakdown */}
-          <div className="driver-side-panel">
-            <div className="driver-side-panel-header">
-              <h3 className="driver-side-title">SHIFT & ATTENDANCE STATUS</h3>
-              <span className="badge-tag blue">Today</span>
-            </div>
-
-            <div className="attendance-metric-grid">
-              <div className="att-box good">
-                <span className="att-label">ON DUTY</span>
-                <strong className="att-val">{summary.onDuty || 56}</strong>
-              </div>
-              <div className="att-box warn">
-                <span className="att-label">ON LEAVE</span>
-                <strong className="att-val">{summary.onLeave || 3}</strong>
-              </div>
-              <div className="att-box bad">
-                <span className="att-label">SUSPENDED</span>
-                <strong className="att-val">{summary.suspended || 1}</strong>
-              </div>
-              <div className="att-box purple">
-                <span className="att-label">STANDBY</span>
-                <strong className="att-val">{summary.unassigned || 1}</strong>
-              </div>
-            </div>
-
-            <div className="attendance-progress-bar-wrap">
-              <div className="att-progress-bar">
-                <div className="att-seg bg-green" style={{ width: '88.9%' }} title="On Duty: 88.9%"></div>
-                <div className="att-seg bg-orange" style={{ width: '4.8%' }} title="On Leave: 4.8%"></div>
-                <div className="att-seg bg-red" style={{ width: '1.6%' }} title="Suspended: 1.6%"></div>
-                <div className="att-seg bg-purple" style={{ width: '4.7%' }} title="Standby: 4.7%"></div>
-              </div>
-              <div className="att-progress-legend">
-                <span>🟢 56 On Duty</span>
-                <span>🟠 3 Leave</span>
-                <span>🔴 1 Blocked</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Card 3: Top Fleet Earners of the Day */}
-          <div className="driver-side-panel">
-            <div className="driver-side-panel-header">
-              <h3 className="driver-side-title">TOP EARNERS · TODAY</h3>
-              <span className="badge-tag green">★ High Fleet Stars</span>
-            </div>
-
-            <div className="top-performers-list">
-              {[
-                { rank: '1', name: 'Vicky', car: 'DL52GD6534', fare: '₹1,900', trips: '14 trips', color: 'gold' },
-                { rank: '2', name: 'Suraj Mishra', car: 'DL1Z08899', fare: '₹1,780', trips: '13 trips', color: 'silver' },
-                { rank: '3', name: 'Raj Kumar', car: 'DL52GD6605', fare: '₹1,650', trips: '12 trips', color: 'bronze' }
-              ].map((p) => (
-                <div
-                  key={p.rank}
-                  className="top-performer-row"
-                  onClick={() => {
-                    const match = drivers.find((d) => d.name.toLowerCase() === p.name.toLowerCase());
-                    if (match) handleSelectDriver(match.id);
-                    else if (drivers.length > 0) handleSelectDriver(drivers[0].id);
-                  }}
-                  title={`View ${p.name}'s Profile`}
+            {totalPages > 1 && (
+              <div className="driver-pagination-controls">
+                <button
+                  type="button"
+                  className="driver-page-btn"
+                  disabled={safePage <= 1}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                 >
-                  <div className={`performer-medal ${p.color}`}>
-                    <Award size={14} />
-                  </div>
-                  <div className="performer-info">
-                    <strong className="performer-name">{p.name}</strong>
-                    <span className="performer-car">{p.car} • {p.trips}</span>
-                  </div>
-                  <strong className="performer-fare">{p.fare}</strong>
-                </div>
-              ))}
-            </div>
+                  ← Previous
+                </button>
+                <span className="driver-page-indicator">
+                  Page <strong>{safePage}</strong> of <strong>{totalPages}</strong>
+                </span>
+                <button
+                  type="button"
+                  className="driver-page-btn"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                >
+                  Next →
+                </button>
+              </div>
+            )}
           </div>
-
         </div>
-
-      </div>
-
-      {/* 4. Real-time Fleet Live Location Interactive Leaflet Map Section (matching user reference) */}
-      <div className="driver-map-section-wrapper">
-        <FleetLiveLocationMap
-          onSelectVehicle={(veh) => {
-            const matched = drivers.find(
-              (d) =>
-                d.name?.toLowerCase() === veh.driver?.toLowerCase() ||
-                (d.vehicle && d.vehicle.registration === veh.reg)
-            );
-            if (matched) {
-              handleSelectDriver(matched.id);
-            } else if (drivers.length > 0) {
-              handleSelectDriver(drivers[0].id);
-            }
-          }}
-        />
       </div>
     </div>
   );

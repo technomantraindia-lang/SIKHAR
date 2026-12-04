@@ -102,6 +102,7 @@ export default function DriverPortalShell({ user, onLogout }) {
     <div className="driver-portal-layout" style={{
       minHeight: '100vh',
       display: 'flex',
+      alignItems: 'flex-start',
       background: '#f8fafc',
       fontFamily: 'Inter, system-ui, -apple-system, sans-serif'
     }}>

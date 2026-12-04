@@ -63,6 +63,8 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [dealFilter, setDealFilter] = useState('all');
+  const [currentPage, setCurrentPage] = useState(1);
+  const LEASE_PAGE_SIZE = 10;
 
   // Selected lease for agreement document inspection modal
   const [inspectLease, setInspectLease] = useState(null);
@@ -550,9 +552,10 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
 
       const res = await createLeaseApi(payload);
       showToast(
-        isDepositConfirmed
-          ? `✅ Lease activated successfully with escrow deposit secured!`
-          : `✅ Lease activated! Security deposit of ₹${Number(securityDeposit).toLocaleString('en-IN')} recorded as Pending Dues.`
+        res?.message ||
+          (isDepositConfirmed
+            ? 'Lease activated successfully!'
+            : `Lease activated! Security deposit of ₹${Number(securityDeposit).toLocaleString('en-IN')} recorded as Pending Dues.`)
       );
       setActiveTab('active');
       clearLeaseDraft();
@@ -656,7 +659,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
             }}
           >
             {activeTab === 'new' ? <FileText size={15} /> : <Plus size={15} />}
-            <span>{activeTab === 'new' ? 'View Active Leases' : '+ New Lease Order'}</span>
+            <span>{activeTab === 'new' ? 'View Active Leases' : 'New Lease Order'}</span>
           </button>
           <button
             className="btn secondary"
@@ -669,46 +672,8 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
         </div>
       </div>
 
-      {/* Sub-Navigation Section Tabs */}
-      <div className="sikhar-vehicle-subnav-bar">
-        <button
-          className={`vehicle-subnav-pill ${activeTab === 'active' ? 'is-active' : ''}`}
-          onClick={() => setActiveTab('active')}
-        >
-          <FileText size={16} />
-          <span>Active &amp; Historical Leases</span>
-          <span className="subnav-pill-count">{leases.length}</span>
-        </button>
-
-        <button
-          className={`vehicle-subnav-pill ${activeTab === 'new' ? 'is-active' : ''}`}
-          onClick={() => setActiveTab('new')}
-        >
-          <Plus size={15} />
-          <span>5-Stage Lease Activation Protocol</span>
-          <span className="subnav-pill-badge-active">PDF Flow 1</span>
-        </button>
-
-        <button
-          className={`vehicle-subnav-pill ${activeTab === 'revshare' ? 'is-active' : ''}`}
-          onClick={() => setActiveTab('revshare')}
-        >
-          <TrendingUp size={16} />
-          <span>Rapido Revenue Share Control</span>
-          <span className="subnav-pill-count">75 / 25%</span>
-        </button>
-
-        <button
-          className="vehicle-subnav-pill"
-          onClick={() => onNavigate && onNavigate('invoices')}
-        >
-          <Receipt size={16} />
-          <span>Go to Invoices &amp; Billing →</span>
-        </button>
-      </div>
-
       {/* Metric Highlight Cards */}
-      <div className="assignment-stats-strip">
+      <div className="assignment-stats-strip four-col">
         <div className="assignment-stat-card">
           <div className="stat-card-top">
             <span className="stat-card-label">TOTAL LEASE ORDERS</span>
@@ -773,9 +738,12 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
               <Search size={15} color="#64748b" />
               <input
                 type="text"
-                placeholder="Search by customer name, phone, lease number (LSE-2026...), or plate..."
+                placeholder="Search by customer, phone, lease ID, or plate..."
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setCurrentPage(1);
+                }}
                 className="clean-search-input"
               />
             </div>
@@ -784,19 +752,28 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
               <div className="pill-filter-group">
                 <button
                   className={`pill-filter-btn ${statusFilter === 'all' ? 'active' : ''}`}
-                  onClick={() => setStatusFilter('all')}
+                  onClick={() => {
+                    setStatusFilter('all');
+                    setCurrentPage(1);
+                  }}
                 >
                   All ({leases.length})
                 </button>
                 <button
                   className={`pill-filter-btn ${statusFilter === 'active' ? 'active' : ''}`}
-                  onClick={() => setStatusFilter('active')}
+                  onClick={() => {
+                    setStatusFilter('active');
+                    setCurrentPage(1);
+                  }}
                 >
                   Active ({leases.filter(l => l.status === 'Active').length})
                 </button>
                 <button
                   className={`pill-filter-btn ${statusFilter === 'pending' ? 'active' : ''}`}
-                  onClick={() => setStatusFilter('pending')}
+                  onClick={() => {
+                    setStatusFilter('pending');
+                    setCurrentPage(1);
+                  }}
                 >
                   Pending ({leases.filter(l => l.status?.toLowerCase().includes('pending')).length})
                 </button>
@@ -805,19 +782,28 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
               <div className="pill-filter-group">
                 <button
                   className={`pill-filter-btn ${dealFilter === 'all' ? 'active' : ''}`}
-                  onClick={() => setDealFilter('all')}
+                  onClick={() => {
+                    setDealFilter('all');
+                    setCurrentPage(1);
+                  }}
                 >
                   All Deals
                 </button>
                 <button
                   className={`pill-filter-btn ${dealFilter === 'fixed' ? 'active' : ''}`}
-                  onClick={() => setDealFilter('fixed')}
+                  onClick={() => {
+                    setDealFilter('fixed');
+                    setCurrentPage(1);
+                  }}
                 >
                   Fixed Lease
                 </button>
                 <button
                   className={`pill-filter-btn ${dealFilter === 'revenue' ? 'active' : ''}`}
-                  onClick={() => setDealFilter('revenue')}
+                  onClick={() => {
+                    setDealFilter('revenue');
+                    setCurrentPage(1);
+                  }}
                 >
                   Revenue Share
                 </button>
@@ -832,7 +818,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                 }}
               >
                 <Plus size={14} />
-                <span>+ Create Lease</span>
+                <span>Create Lease</span>
               </button>
             </div>
           </div>
@@ -861,143 +847,205 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                 Reset Filters
               </button>
             </div>
-          ) : (
-            <div className="table-wrapper">
-              <table className="enterprise-table">
-                <thead>
-                  <tr>
-                    <th>Order &amp; Lease ID</th>
-                    <th>Customer &amp; Driver</th>
-                    <th>Assigned Vehicle</th>
-                    <th>Deal Model</th>
-                    <th>Billing Rate / Share</th>
-                    <th>Security Deposit</th>
-                    <th>Agreement &amp; Status</th>
-                    <th style={{ textAlign: 'right', paddingRight: '20px' }}>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredLeases.map((l) => (
-                    <tr key={l.id} className="interactive-table-row">
-                      <td>
-                        <strong className="mono-text" style={{ color: '#1868f0', fontSize: '13px' }}>
-                          {l.id}
-                        </strong>
-                        <div className="sub-cell-text">{l.leaseNumber}</div>
-                      </td>
-                      <td>
-                        <strong style={{ color: '#0f172a' }}>{l.customerName}</strong>
-                        <div className="sub-cell-text">📱 {l.customerPhone}</div>
-                        {l.driverName && l.driverName !== l.customerName && (
-                          <div className="sub-cell-text" style={{ color: '#64748b' }}>
-                            Driver: {l.driverName}
+          ) : (() => {
+            const totalLeasesCount = filteredLeases.length;
+            const totalLeasePages = Math.max(1, Math.ceil(totalLeasesCount / LEASE_PAGE_SIZE));
+            const safeLeasePage = Math.min(currentPage, totalLeasePages);
+            const leaseStartIdx = (safeLeasePage - 1) * LEASE_PAGE_SIZE;
+            const paginatedLeases = filteredLeases.slice(leaseStartIdx, leaseStartIdx + LEASE_PAGE_SIZE);
+
+            return (
+              <div className="table-wrapper">
+                <table className="enterprise-table clean-leases-table">
+                  <thead>
+                    <tr>
+                      <th>Lease &amp; Driver</th>
+                      <th>Vehicle</th>
+                      <th>Deal &amp; Rate</th>
+                      <th>Deposit &amp; Wallet</th>
+                      <th>Status</th>
+                      <th style={{ textAlign: 'right' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {paginatedLeases.map((l) => (
+                      <tr key={l.id} className="interactive-table-row">
+                        <td>
+                          <div style={{ fontWeight: 700, color: '#0f172a' }}>{l.customerName}</div>
+                          <div className="sub-cell-text">
+                            <span className="mono-text" style={{ color: '#2563eb' }}>{l.leaseNumber}</span> · {l.customerPhone}
                           </div>
-                        )}
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <span className="veh-reg-badge primary">{l.vehicleRegistration}</span>
-                          <span className={`fuel-type-pill ${(l.vehicleType || 'cng').toLowerCase()}`}>
-                            {l.vehicleType || 'CNG'}
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                            <span className="veh-reg-badge primary">{l.vehicleRegistration}</span>
+                            {l.vehicleType && (
+                              <span className={`fuel-type-pill ${(l.vehicleType || 'cng').toLowerCase()}`}>
+                                {l.vehicleType}
+                              </span>
+                            )}
+                          </div>
+                          <div className="sub-cell-text">{l.vehicleModel}</div>
+                        </td>
+                        <td>
+                          <span className={`pill ${l.dealType === 'Revenue Share' ? 'purple' : 'blue'}`}>
+                            {l.dealType}
                           </span>
-                        </div>
-                        <div className="sub-cell-text">{l.vehicleModel}</div>
-                      </td>
-                      <td>
-                        <span className={`pill ${l.dealType === 'Revenue Share' ? 'purple' : 'blue'}`}>
-                          {l.dealType}
-                        </span>
-                        <div className="sub-cell-text">{l.billingFrequency} Schedule</div>
-                      </td>
-                      <td>
-                        <strong style={{ color: '#0f172a', fontSize: '13px' }}>
-                          {l.rateDisplay || (l.rateAmount ? `₹${l.rateAmount} / day` : 'Custom')}
-                        </strong>
-                        <div className="sub-cell-text">GST {l.taxPercent || 5}% Applicable</div>
-                      </td>
-                      <td>
-                        <strong style={{ color: l.depositStatus === 'Pending' ? '#d97706' : '#047857' }}>
-                          ₹{Number(l.securityDeposit || 0).toLocaleString('en-IN')}
-                        </strong>
-                        <div className="sub-cell-text" style={{ color: l.depositStatus === 'Pending' ? '#b45309' : '#059669', fontWeight: '600' }}>
-                          {l.depositStatus === 'Pending' ? '⏳ Pending Deposit Dues' : `✓ ${l.depositStatus || 'Held in Escrow'}`}
-                        </div>
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                          <span className={`status-pill ${l.status === 'Active' ? 'good' : 'warn'}`}>
-                            {l.status}
-                          </span>
-                          <span className="sub-cell-text" style={{ fontSize: '11px' }}>
-                            {l.agreementSigned ? '✓ Signed (v1.0)' : 'Pending Signature'}
-                          </span>
-                        </div>
-                      </td>
-                      <td style={{ textAlign: 'right', paddingRight: '20px' }}>
-                        <div className="table-actions-cluster">
-                          {l.depositStatus === 'Pending' && (
-                            <button
-                              className="btn-action-pill"
-                              style={{ background: '#fef3c7', borderColor: '#fde68a', color: '#b45309' }}
-                              onClick={() => {
-                                const ref = prompt(`Confirm escrow deposit of ₹${Number(l.securityDeposit || 75000).toLocaleString('en-IN')} for ${l.customerName}? Enter Bank UTR / Reference:`, `UTR-ESC-${Date.now().toString().slice(-6)}`);
-                                if (ref) handleConfirmLeaseDeposit(l.id, l.securityDeposit, ref);
-                              }}
-                              title="Collect / confirm pending security deposit in escrow"
-                            >
-                              <Shield size={12} />
-                              <span>Confirm Deposit</span>
-                            </button>
+                          <div style={{ fontWeight: 700, color: '#0f172a', fontSize: '12.5px', marginTop: '4px' }}>
+                            {l.rateDisplay || (l.rateAmount ? `₹${l.rateAmount} / day` : 'Custom')}
+                          </div>
+                        </td>
+                        <td>
+                          <strong style={{ color: l.depositStatus === 'Pending' ? '#d97706' : '#047857' }}>
+                            ₹{Number(l.securityDeposit || 0).toLocaleString('en-IN')}
+                          </strong>
+                          <div className="sub-cell-text" style={{ color: l.depositStatus === 'Pending' ? '#b45309' : '#059669', fontWeight: '600' }}>
+                            {l.depositStatus === 'Pending' ? 'Pending Deposit' : `✓ ${l.depositStatus || 'Held in Escrow'}`}
+                          </div>
+                          {l.walletChargeStatus === 'Paid from Wallet' && (
+                            <span style={{
+                              display: 'inline-block',
+                              marginTop: '4px',
+                              padding: '2px 7px',
+                              borderRadius: '999px',
+                              background: '#dcfce7',
+                              color: '#166534',
+                              fontSize: '10.5px',
+                              fontWeight: 700
+                            }}>
+                              Paid from Wallet
+                            </span>
                           )}
-                          {l.status?.toLowerCase().includes('pending') && (
+                          {l.walletChargeStatus === 'Pending Lease' && (
+                            <span style={{
+                              display: 'inline-block',
+                              marginTop: '4px',
+                              padding: '2px 7px',
+                              borderRadius: '999px',
+                              background: '#fef3c7',
+                              color: '#b45309',
+                              fontSize: '10.5px',
+                              fontWeight: 700
+                            }}>
+                              Pending Lease (₹{Number(l.walletPending || l.rateAmount || 0).toLocaleString('en-IN')})
+                            </span>
+                          )}
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'flex-start' }}>
+                            <span className={`status-pill ${l.status === 'Active' ? 'good' : 'warn'}`}>
+                              {l.status}
+                            </span>
+                            <span className="sub-cell-text" style={{ fontSize: '11px' }}>
+                              {l.agreementSigned ? '✓ Signed (v1.0)' : 'Pending Signature'}
+                            </span>
+                          </div>
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          <div className="table-actions-cluster">
+                            {l.depositStatus === 'Pending' && (
+                              <button
+                                className="btn-action-pill"
+                                style={{ background: '#fef3c7', borderColor: '#fde68a', color: '#b45309' }}
+                                onClick={() => {
+                                  const ref = prompt(`Confirm escrow deposit of ₹${Number(l.securityDeposit || 75000).toLocaleString('en-IN')} for ${l.customerName}? Enter Bank UTR / Reference:`, `UTR-ESC-${Date.now().toString().slice(-6)}`);
+                                  if (ref) handleConfirmLeaseDeposit(l.id, l.securityDeposit, ref);
+                                }}
+                                title="Confirm pending security deposit in escrow"
+                              >
+                                <Shield size={12} />
+                                <span>Deposit</span>
+                              </button>
+                            )}
+                            {l.status?.toLowerCase().includes('pending') && (
+                              <button
+                                className="btn-action-pill primary-wallet"
+                                style={{ background: '#059669', borderColor: '#059669' }}
+                                onClick={() => handleDirectActivateLease(l.id)}
+                                title="Activate this pending lease"
+                              >
+                                <CheckCircle2 size={12} />
+                                <span>Activate</span>
+                              </button>
+                            )}
+                            <button
+                              className="btn-action-pill outline-collect"
+                              onClick={() => setInspectLease(l)}
+                              title="Inspect agreement details"
+                            >
+                              <Eye size={12} />
+                              <span>View</span>
+                            </button>
                             <button
                               className="btn-action-pill primary-wallet"
-                              style={{ background: '#059669', borderColor: '#059669' }}
-                              onClick={() => handleDirectActivateLease(l.id)}
-                              title="Activate this pending lease"
+                              onClick={() => {
+                                try {
+                                  localStorage.setItem('sikhar_invoice_target_lease_id', l.id);
+                                } catch {
+                                  // ignore
+                                }
+                                if (onNavigate) onNavigate('generate-invoice');
+                              }}
+                              title="Generate a rental invoice for this lease"
                             >
-                              <CheckCircle2 size={12} />
-                              <span>Activate</span>
+                              <FileText size={12} />
+                              <span>+ Invoice</span>
                             </button>
-                          )}
-                          <button
-                            className="btn-action-pill outline-collect"
-                            onClick={() => setInspectLease(l)}
-                            title="Inspect formal agreement details"
-                          >
-                            <Eye size={12} />
-                            <span>View</span>
-                          </button>
-                          <button
-                            className="btn-action-pill"
-                            style={{ background: '#2563eb', borderColor: '#2563eb', color: '#fff', fontWeight: '600' }}
-                            onClick={() => {
-                              try {
-                                localStorage.setItem('sikhar_invoice_target_lease_id', l.id);
-                              } catch (e) {}
-                              if (onNavigate) onNavigate('generate-invoice');
-                            }}
-                            title="Generate a rental invoice for this lease"
-                          >
-                            <FileText size={12} />
-                            <span>+ Invoice</span>
-                          </button>
-                          <button
-                            className="btn-action-pill primary-wallet"
-                            onClick={() => onNavigate && onNavigate('invoices')}
-                            title="View invoices for this lease"
-                          >
-                            <Receipt size={12} />
-                            <span>Invoices</span>
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    flexWrap: 'wrap',
+                    gap: '10px',
+                    padding: '12px 16px',
+                    borderTop: '1px solid #e2e8f0',
+                    background: '#f8fafc',
+                    fontSize: '12.5px',
+                    color: '#475569'
+                  }}
+                >
+                  <span>
+                    Showing <strong>{leaseStartIdx + 1}–{Math.min(leaseStartIdx + LEASE_PAGE_SIZE, totalLeasesCount)}</strong> of{' '}
+                    <strong>{totalLeasesCount}</strong> leases
+                  </span>
+
+                  {totalLeasePages > 1 && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <button
+                        type="button"
+                        className="btn-action-pill outline-collect"
+                        disabled={safeLeasePage <= 1}
+                        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                        style={{ opacity: safeLeasePage <= 1 ? 0.5 : 1 }}
+                      >
+                        ← Previous
+                      </button>
+                      <span>
+                        Page <strong>{safeLeasePage}</strong> of <strong>{totalLeasePages}</strong>
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-action-pill outline-collect"
+                        disabled={safeLeasePage >= totalLeasePages}
+                        onClick={() => setCurrentPage((p) => Math.min(totalLeasePages, p + 1))}
+                        style={{ opacity: safeLeasePage >= totalLeasePages ? 0.5 : 1 }}
+                      >
+                        Next →
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       ) : activeTab === 'new' ? (
         /* ========================================================

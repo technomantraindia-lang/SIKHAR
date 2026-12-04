@@ -74,7 +74,9 @@ export default function DriverWalletView({ driverUser, onRefresh, refreshing }) 
   const spendableBalance = Number(wallet.spendableBalance || 0);
   const postedBalance = Number(wallet.postedBalance || spendableBalance);
   const activeHolds = Number(wallet.activeHolds || 0);
-  const isHealthy = spendableBalance >= Number(wallet.lowBalanceThreshold || 500);
+  const pendingLeases = Array.isArray(wallet.pendingLeases) ? wallet.pendingLeases : [];
+  const totalPendingLeaseDue = Number(wallet.pendingLeaseDues || wallet.outstandingDues || 0);
+  const isHealthy = totalPendingLeaseDue <= 0 && spendableBalance >= Number(wallet.lowBalanceThreshold || 500);
 
   return (
     <div className="driver-wallet-page">
@@ -146,6 +148,64 @@ export default function DriverWalletView({ driverUser, onRefresh, refreshing }) 
         </div>
         <span className="driver-wallet-policy-tag">Driver view</span>
       </section>
+
+      {totalPendingLeaseDue > 0 && (
+        <section
+          style={{
+            background: '#fffbeb',
+            border: '1px solid #fde68a',
+            borderRadius: '12px',
+            padding: '14px 18px',
+            marginBottom: '18px'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+            <div>
+              <strong style={{ color: '#92400e', fontSize: '14px' }}>
+                Pending Lease Dues: {formatMoney(totalPendingLeaseDue)}
+              </strong>
+              <p style={{ margin: '2px 0 0', fontSize: '12.5px', color: '#b45309' }}>
+                Your wallet did not have sufficient balance when the lease was created. Top up at the hub terminal to settle.
+              </p>
+            </div>
+            <span style={{
+              background: '#fef3c7',
+              color: '#92400e',
+              padding: '4px 10px',
+              borderRadius: '999px',
+              fontSize: '11.5px',
+              fontWeight: 700
+            }}>
+              Pending Lease
+            </span>
+          </div>
+          {pendingLeases.length > 0 && (
+            <div style={{ display: 'grid', gap: '6px', marginTop: '10px' }}>
+              {pendingLeases.map((pl) => (
+                <div
+                  key={pl.leaseId || pl.leaseNumber}
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    background: '#ffffff',
+                    border: '1px solid #fed7aa',
+                    borderRadius: '8px',
+                    padding: '7px 12px',
+                    fontSize: '12.5px'
+                  }}
+                >
+                  <span>
+                    <strong>{pl.leaseNumber || pl.leaseId}</strong>
+                    {pl.vehicleRegistration ? ` · ${pl.vehicleRegistration}` : ''}
+                  </span>
+                  <strong style={{ color: '#dc2626' }}>{formatMoney(pl.pendingAmount)} pending</strong>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       <div className="driver-wallet-main-grid">
         <section className="driver-wallet-panel driver-wallet-billing-panel">

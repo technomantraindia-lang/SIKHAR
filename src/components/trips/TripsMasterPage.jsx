@@ -24,11 +24,7 @@ import {
   Truck,
   TrendingUp,
   RefreshCw,
-  AlertTriangle,
-  Zap,
-  Gauge,
-  Grid,
-  List
+  AlertTriangle
 } from '../common/Icons';
 import {
   fetchTripsApi,
@@ -86,7 +82,8 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [allTrips, setAllTrips] = useState([]);
-  const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'table'
+  const [currentPage, setCurrentPage] = useState(1);
+  const TRIPS_PAGE_SIZE = 10;
   const [kpis, setKpis] = useState({
     totalTrips: 0,
     liveTrips: 0,
@@ -191,6 +188,7 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
   // Smart Tab Change: resets sub-filters if they would produce 0 items under the newly selected tab
   const handleTabChange = (newStatus) => {
     setStatusFilter(newStatus);
+    setCurrentPage(1);
     if (newStatus !== 'all') {
       const matchingCount = allTrips.filter(trip => matchesActiveFilters(trip, newStatus)).length;
 
@@ -469,7 +467,7 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
           2. SCENIC STATS STRIP (MATCHING VEHICLE MASTER DESIGN)
           ======================================================== */}
       <div className="vm-summary-strip" style={{ marginBottom: '16px' }}>
-        <div className="vm-stat-pill" onClick={() => setStatusFilter('all')} style={{ cursor: 'pointer' }}>
+        <div className="vm-stat-pill" onClick={() => { setStatusFilter('all'); setCurrentPage(1); }} style={{ cursor: 'pointer' }}>
           <span className="vm-stat-label">Total Commercial Trips:</span>
           <strong className="vm-stat-value">{kpis.totalTrips || 0}</strong>
           <span className="vm-stat-sub">({kpis.completedTrips || 0} Done)</span>
@@ -477,7 +475,7 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
 
         <div className="vm-stat-divider" />
 
-        <div className="vm-stat-pill" onClick={() => setStatusFilter('live')} style={{ cursor: 'pointer' }}>
+        <div className="vm-stat-pill" onClick={() => { setStatusFilter('live'); setCurrentPage(1); }} style={{ cursor: 'pointer' }}>
           <span className="pulse-dot green" />
           <span className="vm-stat-label">Live on Road:</span>
           <strong className="vm-stat-value green">{kpis.liveTrips || 0}</strong>
@@ -537,20 +535,39 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
         </div>
 
         {/* Search & Secondary Filter Line */}
-        <div className="vm-search-filter-row">
-          <div className="vm-search-input-wrap">
+        <div
+          className="vm-search-filter-row"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '10px',
+            marginTop: '10px'
+          }}
+        >
+          <div
+            className="vm-search-input-wrap"
+            style={{ width: '280px', maxWidth: '100%', flex: '0 0 auto' }}
+          >
             <Search size={15} color="#94a3b8" />
             <input
               type="text"
-              placeholder="Search by Trip ID, Partner Ref, Driver, Vehicle Plate, or Location..."
+              placeholder="Search trip, driver, or plate..."
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setCurrentPage(1);
+              }}
               style={{ border: 'none', background: 'transparent', outline: 'none', width: '100%', fontSize: '12.5px', color: '#0f172a' }}
             />
             {searchQuery && (
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
+                onClick={() => {
+                  setSearchQuery('');
+                  setCurrentPage(1);
+                }}
                 style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#94a3b8', display: 'flex' }}
               >
                 <X size={14} />
@@ -558,13 +575,16 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
             )}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             {/* Platform Filter */}
             <select
               className="search"
               style={{ height: '36px', fontSize: '12px', padding: '0 10px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#ffffff', fontWeight: 600, color: '#334155' }}
               value={sourceFilter}
-              onChange={(e) => setSourceFilter(e.target.value)}
+              onChange={(e) => {
+                setSourceFilter(e.target.value);
+                setCurrentPage(1);
+              }}
             >
               <option value="all">All Platforms</option>
               <option value="Rapido">Rapido</option>
@@ -578,47 +598,28 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
               className="search"
               style={{ height: '36px', fontSize: '12px', padding: '0 10px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#ffffff', fontWeight: 600, color: '#334155' }}
               value={vehicleFilter}
-              onChange={(e) => setVehicleFilter(e.target.value)}
+              onChange={(e) => {
+                setVehicleFilter(e.target.value);
+                setCurrentPage(1);
+              }}
             >
               <option value="all">All Vehicles</option>
               {availableVehicles.map(v => (
                 <option key={v} value={v}>{v}</option>
               ))}
             </select>
-
-            {/* View Mode Switcher */}
-            <div className="vm-view-toggle">
-              <button
-                type="button"
-                className={`vm-view-btn ${viewMode === 'grid' ? 'active' : ''}`}
-                onClick={() => setViewMode('grid')}
-                title="Card Grid View"
-              >
-                <Grid size={13} />
-                <span>Cards</span>
-              </button>
-              <button
-                type="button"
-                className={`vm-view-btn ${viewMode === 'table' ? 'active' : ''}`}
-                onClick={() => setViewMode('table')}
-                title="Table View"
-              >
-                <List size={13} />
-                <span>Table</span>
-              </button>
-            </div>
           </div>
         </div>
       </div>
 
       {/* ========================================================
-          4. MAIN VIEW CONTENT (GRID OR TABLE)
+          4. MAIN TABLE VIEW ONLY (10 ROWS PER PAGE)
           ======================================================== */}
       {loading ? (
         <div className="vm-empty-state-box">
           <RefreshCw size={24} className="spinning" style={{ margin: '0 auto 10px', color: '#1769ff' }} />
-          <h4>Synchronizing Live Trip Telemetry...</h4>
-          <p>Connecting to Sikhar IoT telemetry hub and partner settlement feeds.</p>
+          <h4>Loading Trips...</h4>
+          <p>Fetching trip records.</p>
         </div>
       ) : filteredTrips.length === 0 ? (
         <div className="vm-empty-state-box">
@@ -634,317 +635,195 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
             type="button"
             className="btn primary small"
             style={{ marginTop: '12px' }}
-            onClick={() => { setStatusFilter('all'); setSourceFilter('all'); setVehicleFilter('all'); setSearchQuery(''); }}
+            onClick={() => {
+              setStatusFilter('all');
+              setSourceFilter('all');
+              setVehicleFilter('all');
+              setSearchQuery('');
+              setCurrentPage(1);
+            }}
           >
             Reset All Filters (Show All {allTrips.length} Trips)
           </button>
         </div>
-      ) : viewMode === 'grid' ? (
-        /* ================= 4A. CARD GRID VIEW ================= */
-        <div className="clean-vehicle-grid" style={{ marginBottom: '24px' }}>
-          {filteredTrips.map(trip => {
-            const category = getTripCategory(trip.status);
-            const isLive = category === 'live';
-            const isDisputed = category === 'disputed';
-            const isCancelled = category === 'cancelled';
-            const tripSource = getTripSource(trip);
+      ) : (() => {
+        const totalFilteredTrips = filteredTrips.length;
+        const totalTripPages = Math.max(1, Math.ceil(totalFilteredTrips / TRIPS_PAGE_SIZE));
+        const safeTripPage = Math.min(currentPage, totalTripPages);
+        const tripStartIdx = (safeTripPage - 1) * TRIPS_PAGE_SIZE;
+        const paginatedTrips = filteredTrips.slice(tripStartIdx, tripStartIdx + TRIPS_PAGE_SIZE);
 
-            const statusTheme = isLive ? 'green' : isDisputed ? 'red' : isCancelled ? 'amber' : 'cyan';
-            const partnerBadge = tripSource === 'Rapido' ? 'amber' : tripSource === 'Uber' ? 'cyan' : 'purple';
+        return (
+          <div className="terminal-panel fleet-table-panel" style={{ marginTop: '0', marginBottom: '24px' }}>
+            <div className="table-responsive">
+              <table className="terminal-data-table vehicle-master-table trips-clean-table">
+                <thead>
+                  <tr>
+                    <th>Trip &amp; Source</th>
+                    <th>Vehicle &amp; Driver</th>
+                    <th>Route (Pickup → Drop)</th>
+                    <th>Distance</th>
+                    <th>Fare &amp; Split</th>
+                    <th>Status</th>
+                    <th style={{ textAlign: 'right' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {paginatedTrips.map(trip => {
+                    const category = getTripCategory(trip.status);
+                    const isLive = category === 'live';
+                    const isDisputed = category === 'disputed';
+                    const isCancelled = category === 'cancelled';
+                    const tripSource = getTripSource(trip);
+                    const statusTheme = isLive ? 'green' : isDisputed ? 'red' : isCancelled ? 'amber' : 'cyan';
 
-            return (
-              <div
-                key={trip.id}
-                className="clean-vehicle-card"
-                onClick={() => setSelectedTrip(trip)}
-                style={{ cursor: 'pointer', borderTop: isLive ? '3px solid #16a34a' : isDisputed ? '3px solid #ef3340' : '1px solid #e2e8f0' }}
-              >
-                {/* 1. Top Card Bar: HSRP Plate & Status Badges */}
-                <div className="cvc-top-bar">
-                  <div className="cvc-plate-pill">
-                    <span className="cvc-plate-ind">IND</span>
-                    <span className="cvc-plate-num">{trip.vehicle || 'Rapido Fleet'}</span>
-                  </div>
+                    return (
+                      <tr
+                        key={trip.id}
+                        style={{ cursor: 'pointer' }}
+                        onClick={() => setSelectedTrip(trip)}
+                      >
+                        {/* Trip ID & Source */}
+                        <td>
+                          <div style={{ fontWeight: 800, color: '#1769ff', fontSize: '12px' }}>
+                            {trip.id}
+                          </div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginTop: '3px', flexWrap: 'wrap' }}>
+                            <span className={`pill ${tripSource === 'Rapido' ? 'orange' : tripSource === 'Uber' ? 'blue' : 'purple'}`} style={{ fontSize: '9.5px', padding: '1px 6px' }}>
+                              {tripSource}
+                            </span>
+                          </div>
+                        </td>
 
-                  <div className="cvc-badge-group">
-                    <span className={`cvc-type-tag ${partnerBadge}`}>
-                      {tripSource}
-                    </span>
-                    <span className={`cvc-status-pill ${statusTheme}`}>
-                      <span className={`pulse-dot ${statusTheme}`} />
-                      {trip.status}
-                    </span>
-                  </div>
-                </div>
+                        {/* Vehicle & Driver */}
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginBottom: '3px' }}>
+                            <div className="cvc-plate-pill" style={{ display: 'inline-flex' }}>
+                              <span className="cvc-plate-ind" style={{ fontSize: '8px', padding: '1px 3px' }}>IND</span>
+                              <span className="cvc-plate-num" style={{ fontSize: '11px' }}>{trip.vehicle}</span>
+                            </div>
+                          </div>
+                          <div style={{ fontWeight: 700, color: '#0f172a', fontSize: '12.5px' }}>{trip.driver}</div>
+                          <div style={{ fontSize: '10.5px', color: '#64748b' }}>{trip.driverPhone}</div>
+                        </td>
 
-                {/* 2. Route & Location Details */}
-                <div className="cvc-title-block">
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <div style={{ fontSize: '11px', fontWeight: 800, color: '#1769ff', letterSpacing: '0.4px' }}>
-                      {trip.id}
-                    </div>
-                    <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>
-                      Ref: {trip.partnerTripId}
-                    </div>
-                  </div>
+                        {/* Route */}
+                        <td style={{ maxWidth: '240px' }}>
+                          <div style={{ fontSize: '11.5px', fontWeight: 650, color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            <span style={{ color: '#16a34a', marginRight: '4px' }}>●</span>
+                            {formatTripLocation(trip.pickupLocation)}
+                          </div>
+                          <div style={{ fontSize: '11px', color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: '2px' }}>
+                            <span style={{ color: '#ef3340', marginRight: '4px' }}>●</span>
+                            {formatTripLocation(trip.dropLocation)}
+                          </div>
+                        </td>
 
-                  <div style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px', fontSize: '12px' }}>
-                      <span style={{ color: '#16a34a', fontSize: '10px', marginTop: '2px' }}>●</span>
-                      <span style={{ fontWeight: 650, color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {formatTripLocation(trip.pickupLocation)}
-                      </span>
-                    </div>
+                        {/* Distance & Duration */}
+                        <td>
+                          <div style={{ fontWeight: 750, color: '#0f172a' }}>{trip.distanceKm} km</div>
+                          <div style={{ fontSize: '11px', color: '#64748b' }}>{trip.duration}</div>
+                        </td>
 
-                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: '6px', fontSize: '12px' }}>
-                      <span style={{ color: '#ef3340', fontSize: '10px', marginTop: '2px' }}>●</span>
-                      <span style={{ color: '#475569', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {formatTripLocation(trip.dropLocation)}
-                      </span>
-                    </div>
-                  </div>
-                </div>
+                        {/* Fare & Split */}
+                        <td>
+                          <div style={{ fontWeight: 800, color: '#0f172a' }}>
+                            ₹{trip.grossFare}
+                          </div>
+                          <div style={{ fontSize: '10.5px', color: '#16a34a', fontWeight: 700 }}>
+                            D: ₹{trip.driverShare} · S: ₹{trip.sikharShare}
+                          </div>
+                        </td>
 
-                {/* 3. Fare & Revenue Share Split Box */}
-                <div className="cvc-energy-box" style={{ background: '#f8fafc', padding: '10px 12px' }}>
-                  <div className="cvc-energy-row">
-                    <div className="cvc-energy-label">
-                      <Receipt size={13} color="#0f172a" />
-                      <span>Gross Fare (Net: ₹{trip.netFare})</span>
-                    </div>
-                    <strong className="cvc-energy-pct" style={{ color: '#0f172a', fontSize: '14px' }}>
-                      ₹{trip.grossFare}
-                    </strong>
-                  </div>
-
-                  {/* Revenue Share Visual Split Progress Bar */}
-                  <div className="cvc-meter-track" style={{ height: '6px', display: 'flex', background: '#e2e8f0', borderRadius: '999px', overflow: 'hidden', margin: '4px 0' }}>
-                    <div
-                      title="Driver Entitlement: 75%"
-                      style={{
-                        width: trip.splitType?.includes('Fixed') ? '100%' : '75%',
-                        background: '#16a34a',
-                        height: '100%'
-                      }}
-                    />
-                    {!trip.splitType?.includes('Fixed') && (
-                      <div
-                        title="Sikhar Share: 25%"
-                        style={{
-                          width: '25%',
-                          background: '#1769ff',
-                          height: '100%'
-                        }}
-                      />
-                    )}
-                  </div>
-
-                  <div className="cvc-range-sub" style={{ fontSize: '11px', fontWeight: 650 }}>
-                    <span style={{ color: '#16a34a' }}>
-                      Driver: ₹{trip.driverShare}
-                    </span>
-                    <span style={{ color: '#1769ff' }}>
-                      Sikhar: ₹{trip.sikharShare}
-                    </span>
-                  </div>
-                </div>
-
-                {/* 4. Driver & Telematics Strip */}
-                <div className="cvc-driver-box">
-                  <div className="cvc-driver-left">
-                    <div className="cvc-driver-icon">
-                      <Users size={14} color="#64748b" />
-                    </div>
-                    <div className="cvc-driver-meta">
-                      <span className="cvc-driver-name">{trip.driver}</span>
-                      <span className="cvc-driver-sub">{trip.driverPhone}</span>
-                    </div>
-                  </div>
-
-                  <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', gap: '2px' }}>
-                    <span style={{ fontSize: '11px', fontWeight: 750, color: '#0f172a' }}>
-                      {trip.distanceKm} km · {trip.duration}
-                    </span>
-                    <span style={{ fontSize: '10.5px', color: '#64748b' }}>
-                      ⚡ {trip.telematics?.batteryConsumed || '—'}
-                    </span>
-                  </div>
-                </div>
-
-                {/* 5. Clean Card Footer */}
-                <div className="cvc-card-footer">
-                  <div className="cvc-next-info">
-                    <span className="cvc-next-title">Shift:</span>
-                    <span className="cvc-next-desc" title={trip.startTime}>
-                      {trip.startTime}
-                    </span>
-                  </div>
-
-                  <div className="cvc-link-arrow">
-                    <span>View 360° Audit</span>
-                    <ChevronRight size={14} />
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        /* ================= 4B. EXECUTIVE TABLE VIEW ================= */
-        <div className="terminal-panel fleet-table-panel" style={{ marginTop: '0', marginBottom: '24px' }}>
-          <div className="table-responsive">
-            <table className="terminal-data-table vehicle-master-table">
-              <thead>
-                <tr>
-                  <th>Trip ID &amp; Source</th>
-                  <th>Vehicle Asset</th>
-                  <th>Assigned Driver</th>
-                  <th>Route (Pickup → Drop)</th>
-                  <th>Distance &amp; Time</th>
-                  <th>Fare &amp; Split</th>
-                  <th>Telematics</th>
-                  <th>Status</th>
-                  <th style={{ textAlign: 'right' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredTrips.map(trip => {
-                  const category = getTripCategory(trip.status);
-                  const isLive = category === 'live';
-                  const isDisputed = category === 'disputed';
-                  const isCancelled = category === 'cancelled';
-                  const tripSource = getTripSource(trip);
-                  const statusTheme = isLive ? 'green' : isDisputed ? 'red' : isCancelled ? 'amber' : 'cyan';
-
-                  return (
-                    <tr
-                      key={trip.id}
-                      style={{ cursor: 'pointer' }}
-                      onClick={() => setSelectedTrip(trip)}
-                    >
-                      {/* Trip ID */}
-                      <td>
-                        <div style={{ fontWeight: 800, color: '#1769ff', fontSize: '12px' }}>
-                          {trip.id}
-                        </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginTop: '3px' }}>
-                          <span className={`pill ${tripSource === 'Rapido' ? 'orange' : tripSource === 'Uber' ? 'blue' : 'purple'}`} style={{ fontSize: '9px', padding: '1px 6px' }}>
-                            {tripSource}
+                        {/* Status */}
+                        <td>
+                          <span className={`cvc-status-pill ${statusTheme}`}>
+                            <span className={`pulse-dot ${statusTheme}`} />
+                            {trip.status}
                           </span>
-                          <span style={{ fontSize: '10.5px', color: '#64748b' }}>{trip.partnerTripId || trip.rapidoOrderId}</span>
-                        </div>
-                      </td>
+                        </td>
 
-                      {/* Vehicle */}
-                      <td>
-                        <div className="cvc-plate-pill" style={{ display: 'inline-flex', marginBottom: '2px' }}>
-                          <span className="cvc-plate-ind" style={{ fontSize: '8px', padding: '1px 3px' }}>IND</span>
-                          <span className="cvc-plate-num" style={{ fontSize: '11px' }}>{trip.vehicle}</span>
-                        </div>
-                        <div style={{ fontSize: '10.5px', color: '#64748b' }}>{trip.vehicleModel}</div>
-                      </td>
-
-                      {/* Driver */}
-                      <td>
-                        <div style={{ fontWeight: 700, color: '#0f172a' }}>{trip.driver}</div>
-                        <div style={{ fontSize: '10.5px', color: '#64748b', display: 'flex', alignItems: 'center', gap: '3px' }}>
-                          <Phone size={10} /> {trip.driverPhone}
-                        </div>
-                      </td>
-
-                      {/* Route */}
-                      <td style={{ maxWidth: '280px' }}>
-                        <div style={{ fontSize: '11.5px', fontWeight: 650, color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          <span style={{ color: '#16a34a', marginRight: '4px' }}>●</span>
-                          {formatTripLocation(trip.pickupLocation)}
-                        </div>
-                        <div style={{ fontSize: '11px', color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', marginTop: '2px' }}>
-                          <span style={{ color: '#ef3340', marginRight: '4px' }}>●</span>
-                          {formatTripLocation(trip.dropLocation)}
-                        </div>
-                      </td>
-
-                      {/* Distance & Time */}
-                      <td>
-                        <div style={{ fontWeight: 750, color: '#0f172a' }}>{trip.distanceKm} km</div>
-                        <div style={{ fontSize: '11px', color: '#64748b' }}>{trip.duration}</div>
-                      </td>
-
-                      {/* Fare & Split */}
-                      <td>
-                        <div style={{ fontWeight: 800, color: '#0f172a' }}>
-                          ₹{trip.grossFare} <small style={{ color: '#64748b', fontWeight: 600 }}>(Net: ₹{trip.netFare})</small>
-                        </div>
-                        <div style={{ fontSize: '10.5px', color: '#16a34a', fontWeight: 700 }}>
-                          D: ₹{trip.driverShare} · S: ₹{trip.sikharShare}
-                        </div>
-                      </td>
-
-                      {/* Telematics */}
-                      <td>
-                        <div style={{ fontSize: '11px', fontWeight: 650, color: '#0f172a' }}>
-                          ⚡ {trip.telematics?.batteryConsumed || '—'}
-                        </div>
-                        <div style={{ fontSize: '10.5px', color: '#64748b' }}>
-                          {trip.telematics?.avgSpeed || '—'}
-                        </div>
-                      </td>
-
-                      {/* Status */}
-                      <td>
-                        <span className={`cvc-status-pill ${statusTheme}`}>
-                          <span className={`pulse-dot ${statusTheme}`} />
-                          {trip.status}
-                        </span>
-                      </td>
-
-                      {/* Actions */}
-                      <td style={{ textAlign: 'right' }}>
-                        <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
-                          <button
-                            type="button"
-                            className="btn small secondary"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedTrip(trip);
-                            }}
-                          >
-                            Audit
-                          </button>
-                          {isLive ? (
-                            <button
-                              type="button"
-                              className="btn small green"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleUpdateStatus(trip.id, 'Completed');
-                              }}
-                            >
-                              Complete
-                            </button>
-                          ) : (
+                        {/* Actions */}
+                        <td style={{ textAlign: 'right' }}>
+                          <div style={{ display: 'inline-flex', gap: '6px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
                             <button
                               type="button"
                               className="btn small secondary"
-                              style={{ color: '#ef3340' }}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                openEscalateModal(trip);
+                                setSelectedTrip(trip);
                               }}
                             >
-                              Dispute
+                              Audit
                             </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                            {isLive ? (
+                              <button
+                                type="button"
+                                className="btn small green"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleUpdateStatus(trip.id, 'Completed');
+                                }}
+                              >
+                                Complete
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn small secondary"
+                                style={{ color: '#ef3340' }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openEscalateModal(trip);
+                                }}
+                              >
+                                Dispute
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="fleet-table-footer">
+              <span>
+                Showing <strong>{tripStartIdx + 1}–{Math.min(tripStartIdx + TRIPS_PAGE_SIZE, totalFilteredTrips)}</strong> of{' '}
+                <strong>{totalFilteredTrips}</strong> trips
+              </span>
+
+              {totalTripPages > 1 && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <button
+                    type="button"
+                    className="table-action-btn"
+                    disabled={safeTripPage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    style={{ opacity: safeTripPage <= 1 ? 0.5 : 1 }}
+                  >
+                    ← Previous
+                  </button>
+                  <span style={{ fontSize: '12.5px', color: '#475569' }}>
+                    Page <strong>{safeTripPage}</strong> of <strong>{totalTripPages}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    className="table-action-btn"
+                    disabled={safeTripPage >= totalTripPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalTripPages, p + 1))}
+                    style={{ opacity: safeTripPage >= totalTripPages ? 0.5 : 1 }}
+                  >
+                    Next →
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ========================================================
           5. TRIP DETAIL 360° AUDIT MODAL
