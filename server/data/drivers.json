@@ -5,12 +5,12 @@
     "onDuty": 1,
     "onLeave": 0,
     "suspended": 1,
-    "unassigned": 1,
+    "unassigned": 2,
     "walletBreached": 14,
     "lowPerformance": 6,
     "attendanceMarked": 58,
     "pendingHandover": 2,
-    "ready": 1
+    "ready": 2
   },
   "actionQueue": [
     {
@@ -64,13 +64,18 @@
       "city": "",
       "photo": "",
       "mobileVerified": true,
-      "status": "Ready",
+      "status": "On Duty",
       "rating": 5,
       "shift": "",
       "shiftType": "",
       "coDriver": null,
       "location": "",
-      "vehicle": null,
+      "vehicle": {
+        "registration": "QB1105104011",
+        "model": "QA WagonR CNG",
+        "type": "CNG",
+        "status": "Assigned 1:1"
+      },
       "todayGross": "₹0",
       "todayTrips": 0,
       "wallet": {
@@ -226,7 +231,22 @@
           "source": "Admin upload"
         }
       ],
-      "deal": null,
+      "deal": {
+        "type": "Revenue Share",
+        "rate": "Driver 75% · Sikhar 25%",
+        "deposit": "₹1,200 (Secured in Escrow)",
+        "frequency": "Daily",
+        "taxRule": "GST 5%",
+        "startDate": "2026-12-07",
+        "endDate": "2026-12-08",
+        "contractMonths": 0,
+        "agreementVersion": "v1.0 (Executed)",
+        "agreementSigned": true,
+        "depositReceipt": "tested789",
+        "depositStatus": "Held in Escrow",
+        "leaseId": "ORD-26-942713",
+        "leaseStatus": "Active"
+      },
       "attendance": {
         "presentDays": 1,
         "leaveDays": 0,
@@ -238,15 +258,15 @@
       "name": "Rohit Yadav",
       "phone": "+91 98101 99887",
       "city": "Sikhar Central Hub",
-      "status": "Ready",
+      "status": "On Duty",
       "rating": 4.6,
       "shift": "Shift Starting 06:00 PM",
       "location": "Sikhar Hub Yard, Sec 32, Gurgaon",
       "vehicle": {
-        "registration": "HR55BC2211",
-        "model": "WagonR H3 CNG",
-        "type": "CNG",
-        "status": "Ready to Deploy"
+        "registration": "DL3CAB1234",
+        "model": "TATA TIAGO EV",
+        "type": "EV",
+        "status": "Assigned 1:1"
       },
       "todayGross": "₹0",
       "todayTrips": 0,
@@ -289,11 +309,19 @@
         "panVerified": true
       },
       "deal": {
-        "type": "Fixed Daily Rental",
-        "rate": "₹1,000 / day",
-        "deposit": "₹75,000 (Secured)",
-        "startDate": "01 Jun 2026",
-        "contractMonths": 12
+        "type": "Revenue Share",
+        "rate": "Driver 75% · Sikhar 25%",
+        "deposit": "₹1,000 (Secured in Escrow)",
+        "frequency": "Daily",
+        "taxRule": "",
+        "startDate": "2026-12-07T13:44:29.290Z",
+        "contractMonths": 0,
+        "agreementVersion": "v1.0 (Executed)",
+        "agreementSigned": true,
+        "depositReceipt": "41258",
+        "depositStatus": "Held in Escrow",
+        "leaseId": "ORD-26-069290",
+        "leaseStatus": "Active"
       },
       "attendance": {
         "presentDays": 27,
@@ -366,26 +394,35 @@
       "name": "Vikram Singh",
       "phone": "+91 98101 44556",
       "city": "Noida Hub",
-      "status": "Suspended",
+      "status": "On Duty",
       "rating": 4.8,
       "shift": "06:30 AM - 06:30 PM (Active)",
       "location": "Sector 62, Noida, UP",
       "vehicle": {
-        "registration": "UP16HT7788",
-        "model": "Tigor EV Fleet",
+        "registration": "DL1Z08899",
+        "model": "TATA TIGOR EV XPRESS T",
         "type": "EV",
-        "status": "On Road"
+        "status": "Assigned 1:1"
       },
       "todayGross": "₹1,420",
       "todayTrips": 10,
       "wallet": {
-        "postedBalance": 1250,
+        "postedBalance": 250,
         "activeHolds": 400,
-        "spendableBalance": 850,
-        "status": "Healthy",
+        "spendableBalance": -150,
+        "status": "Breached",
         "autoTopup": true,
         "lastTopup": "18 Aug 2026 · ₹1,200",
         "recentTransactions": [
+          {
+            "id": "WTX-DED-18383",
+            "date": "07 Dec 2026, 07:45 PM",
+            "type": "Settlement for INV-26-029360",
+            "amount": "-₹1,000.00",
+            "method": "Other Adjustment (DED-873439)",
+            "status": "Deducted",
+            "balanceAfter": "₹-150.00"
+          },
           {
             "id": "WTX-601",
             "date": "18 Aug 2026, 01:20 PM",
@@ -394,7 +431,8 @@
             "method": "Tata Power EZ",
             "status": "Hold Active"
           }
-        ]
+        ],
+        "outstandingDues": 150
       },
       "kyc": {
         "aadhaar": "XXXX-XXXX-7788",
@@ -409,11 +447,20 @@
         "panVerified": true
       },
       "deal": {
-        "type": "Fixed Daily Rental",
-        "rate": "₹1,100 / day",
-        "deposit": "₹75,000 (Secured)",
-        "startDate": "18 Mar 2026",
-        "contractMonths": 12
+        "type": "Revenue Share",
+        "rate": "Driver 75% · Sikhar 25%",
+        "deposit": "₹20,000 (Secured in Escrow)",
+        "frequency": "Daily",
+        "taxRule": "GST 5%",
+        "startDate": "2026-12-07",
+        "endDate": "2026-12-10",
+        "contractMonths": 0,
+        "agreementVersion": "v1.0 (Executed)",
+        "agreementSigned": true,
+        "depositReceipt": null,
+        "depositStatus": "Pending",
+        "leaseId": "ORD-26-008188",
+        "leaseStatus": "Pending Activation"
       },
       "attendance": {
         "presentDays": 26,

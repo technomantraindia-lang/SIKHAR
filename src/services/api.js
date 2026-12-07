@@ -435,6 +435,24 @@ export async function topupDriverWalletApi(id, amount, method = 'Admin Credit Vo
   }
 }
 
+export async function deductDriverWalletApi(id, { amount, category = 'Lease / Rental Charge', reason = '', reference = '', invoiceId = '' }) {
+  try {
+    const response = await fetch(`${API_BASE}/drivers/${encodeURIComponent(id)}/wallet/deduct`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ amount, category, reason, reference, invoiceId })
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.message || 'Failed to deduct from driver wallet.');
+    }
+    return data;
+  } catch (err) {
+    console.error('Deduct wallet error:', err);
+    throw err;
+  }
+}
+
 export async function fetchWalletHealthApi(status = 'all', search = '') {
   try {
     const url = new URL(`${window.location.origin}${API_BASE}/drivers/wallet-health`);
@@ -857,6 +875,24 @@ export async function activateLeaseApi(id) {
     return data;
   } catch (err) {
     console.error('Activate lease error:', err);
+    throw err;
+  }
+}
+
+export async function endLeaseApi(id, reason = 'Ended by Administrator') {
+  try {
+    const response = await fetch(`${API_BASE}/rentals/leases/${encodeURIComponent(id)}/end`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason })
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.message || 'Failed to end lease.');
+    }
+    return data;
+  } catch (err) {
+    console.error('End lease error:', err);
     throw err;
   }
 }

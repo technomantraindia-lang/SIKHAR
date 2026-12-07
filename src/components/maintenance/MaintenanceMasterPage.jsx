@@ -9,8 +9,6 @@ import {
   ChevronRight,
   Receipt,
   RefreshCw,
-  Grid,
-  List,
   Award,
   CreditCard,
   Scan
@@ -33,7 +31,6 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
   const [_error, setError] = useState(null);
   const [allJobCards, setAllJobCards] = useState([]);
   const [stages, setStages] = useState([]);
-  const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'table'
   const [selectedStageFilter, setSelectedStageFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [vehicleFilter, setVehicleFilter] = useState('all');
@@ -403,25 +400,9 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
           <h1 className="executive-greeting" style={{ marginTop: '4px' }}>
             Maintenance Control Center
           </h1>
-          <div className="executive-subline">
-            End-to-end 10-stage vehicle maintenance lifecycle · Workshop authorization · 3-way bill audit · Controlled release
-          </div>
         </div>
 
         <div className="command-actions-row">
-          <button
-            type="button"
-            className="btn secondary"
-            onClick={() => {
-              loadMaintenance();
-              showToast('Maintenance pipeline synchronized with active workshop job cards.');
-            }}
-            title="Refresh maintenance records"
-          >
-            <RefreshCw size={14} className={loading ? 'spinning' : ''} />
-            <span>Sync Pipeline</span>
-          </button>
-
           <button
             type="button"
             className="btn primary"
@@ -434,156 +415,14 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
       </div>
 
       {/* ========================================================
-          2. 10-STAGE PIPELINE HERO CHEVRON TRACKER (BLUEPRINT PG 7)
+          2. CLEAN COMPACT FILTERS & SMALL SEARCH BAR
           ======================================================== */}
-      <div
-        className="maint-hero"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(5, 1fr)',
-          gap: '12px',
-          marginBottom: '20px'
-        }}
-      >
-        {(stages.length > 0 ? stages : [
-          { index: 1, key: 'service-due', name: 'Service Due', desc: 'Identify requirement' },
-          { index: 2, key: 'job-card', name: 'Job Card', desc: 'Scope & approval' },
-          { index: 3, key: 'workshop', name: 'Workshop Check-in', desc: 'Condition & keys' },
-          { index: 4, key: 'estimate', name: 'Estimate & Approval', desc: 'Approve parts/labour' },
-          { index: 5, key: 'work', name: 'Work In Progress', desc: 'Execute repair' },
-          { index: 6, key: 'qc', name: 'QC & Test Drive', desc: 'Quality road test' },
-          { index: 7, key: 'bill', name: 'Final Bill Match', desc: '3-way invoice audit' },
-          { index: 8, key: 'payment', name: 'Vendor Payment', desc: 'Record UTR & pay' },
-          { index: 9, key: 'closure', name: 'Job Card Closure', desc: 'Next service calc' },
-          { index: 10, key: 'ready', name: 'Ready to Deploy', desc: 'Cleared for road' }
-        ]).map((stage) => {
-          const isActive = selectedStageFilter === stage.key;
-          const stageCount = allJobCards.filter(c => c.stageIndex === stage.index).length;
-
-          return (
-            <div
-              key={stage.index}
-              className={`maint-stage ${isActive ? 'active' : ''}`}
-              onClick={() => handleTabChange(stage.key)}
-              title={`Click to view vehicles at Stage ${stage.index}: ${stage.name}`}
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'space-between',
-                padding: '14px 16px',
-                borderRadius: '12px',
-                background: isActive ? '#eff6ff' : '#ffffff',
-                border: isActive ? '1.5px solid #1769ff' : '1px solid #e2e8f0',
-                minHeight: '102px',
-                cursor: 'pointer',
-                boxShadow: isActive ? '0 4px 14px rgba(23, 105, 255, 0.12)' : '0 1px 3px rgba(0,0,0,0.03)',
-                transition: 'all 0.18s ease'
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '6px' }}>
-                <div
-                  className="stage-no"
-                  style={{
-                    width: '26px',
-                    height: '26px',
-                    borderRadius: '50%',
-                    display: 'grid',
-                    placeItems: 'center',
-                    background: isActive ? '#1769ff' : '#eff6ff',
-                    color: isActive ? '#ffffff' : '#1769ff',
-                    fontWeight: 850,
-                    fontSize: '11.5px',
-                    border: isActive ? '1px solid #1769ff' : '1px solid #bfdbfe'
-                  }}
-                >
-                  {stage.index}
-                </div>
-                {stageCount > 0 && (
-                  <span className="pill blue" style={{ fontSize: '9.5px', padding: '1px 6px' }}>
-                    {stageCount}
-                  </span>
-                )}
-              </div>
-              <div
-                className="stage-title"
-                style={{
-                  fontWeight: 800,
-                  fontSize: '12.5px',
-                  color: isActive ? '#1769ff' : '#0f172a',
-                  lineHeight: 1.3
-                }}
-              >
-                {stage.name}
-              </div>
-              <div
-                className="stage-desc"
-                style={{
-                  fontSize: '11px',
-                  color: '#64748b',
-                  marginTop: '4px',
-                  lineHeight: 1.35
-                }}
-              >
-                {stage.desc}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* ========================================================
-          3. SCENIC STATS STRIP (MATCHING SIKHAR DESIGN SYSTEM)
-          ======================================================== */}
-      <div className="vm-summary-strip" style={{ marginBottom: '16px' }}>
-        <div className="vm-stat-pill" onClick={() => handleTabChange('service-due')} style={{ cursor: 'pointer' }}>
-          <span className="pulse-dot amber" />
-          <span className="vm-stat-label">Service Due:</span>
-          <strong className="vm-stat-value amber">{counts.serviceDue}</strong>
-          <span className="vm-stat-sub">(Threshold Triggered)</span>
-        </div>
-
-        <div className="vm-stat-divider" />
-
-        <div className="vm-stat-pill" onClick={() => handleTabChange('workshop')} style={{ cursor: 'pointer' }}>
-          <span className="pulse-dot cyan" />
-          <span className="vm-stat-label">In Workshop:</span>
-          <strong className="vm-stat-value cyan">{counts.workshop}</strong>
-          <span className="vm-stat-sub">(Active Repairs)</span>
-        </div>
-
-        <div className="vm-stat-divider" />
-
-        <div className="vm-stat-pill" onClick={() => handleTabChange('qc')} style={{ cursor: 'pointer' }}>
-          <span className="vm-stat-label">QC &amp; Road Test:</span>
-          <strong className="vm-stat-value">{counts.qc}</strong>
-          <span className="vm-stat-sub">Awaiting Audit</span>
-        </div>
-
-        <div className="vm-stat-divider" />
-
-        <div className="vm-stat-pill" onClick={() => handleTabChange('billing')} style={{ cursor: 'pointer' }}>
-          <span className="pulse-dot red" />
-          <span className="vm-stat-label">Bills &amp; Payables:</span>
-          <strong className="vm-stat-value red">{counts.billing}</strong>
-          <span className="vm-stat-sub">(Pending Verification)</span>
-        </div>
-
-        <div className="vm-stat-divider" />
-
-        <div className="vm-stat-pill" onClick={() => handleTabChange('ready')} style={{ cursor: 'pointer' }}>
-          <span className="pulse-dot green" />
-          <span className="vm-stat-label">Ready to Deploy:</span>
-          <strong className="vm-stat-value green">{counts.ready}</strong>
-          <span className="vm-stat-sub">(Cleared for Road)</span>
-        </div>
-      </div>
-
-      {/* ========================================================
-          4. MODERN SEGMENTED TOOLBAR (MATCHING VEHICLES & TRIPS)
-          ======================================================== */}
-      <div className="vm-toolbar-container">
-        {/* Status Segmented Tabs */}
-        <div className="vm-status-segmented-bar">
+      <div className="vm-toolbar-container" style={{ padding: '12px 14px', gap: '10px', marginBottom: '16px' }}>
+        {/* Compact Status Filter Pills */}
+        <div
+          className="vm-status-segmented-bar"
+          style={{ paddingBottom: '10px', gap: '6px', flexWrap: 'wrap' }}
+        >
           {[
             { id: 'all', label: 'All Jobs', count: counts.all },
             { id: 'service-due', label: 'Service Due', count: counts.serviceDue, isWarn: true },
@@ -591,31 +430,44 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
             { id: 'qc', label: 'QC & Completion', count: counts.qc },
             { id: 'billing', label: 'Bills & Payments', count: counts.billing },
             { id: 'ready', label: 'Ready to Deploy', count: counts.ready, isLive: true }
-          ].map(tab => (
-            <button
-              key={tab.id}
-              type="button"
-              className={`vm-status-tab ${selectedStageFilter === tab.id ? 'active' : ''}`}
-              onClick={() => handleTabChange(tab.id)}
-            >
-              {tab.isLive && <span className="pulse-dot green" />}
-              {tab.isWarn && tab.count > 0 && <span className="pulse-dot amber" />}
-              <span>{tab.label}</span>
-              <span className="vm-tab-count">{tab.count}</span>
-            </button>
-          ))}
+          ].map(tab => {
+            const isActive = selectedStageFilter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                className={`vm-status-tab ${isActive ? 'active' : ''}`}
+                style={{
+                  padding: '5px 10px',
+                  fontSize: '12px',
+                  gap: '6px',
+                  minHeight: '30px',
+                  borderRadius: '8px'
+                }}
+                onClick={() => handleTabChange(tab.id)}
+              >
+                {tab.isLive && <span className="pulse-dot green" />}
+                {tab.isWarn && tab.count > 0 && <span className="pulse-dot amber" />}
+                <span>{tab.label}</span>
+                <span className="vm-tab-count" style={{ fontSize: '11px', padding: '1px 6px' }}>{tab.count}</span>
+              </button>
+            );
+          })}
         </div>
 
-        {/* Search & Secondary Filter Line */}
-        <div className="vm-search-filter-row">
-          <div className="vm-search-input-wrap">
-            <Search size={15} color="#94a3b8" />
+        {/* Compact Search & Vehicle Filter Row */}
+        <div className="vm-search-filter-row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <div
+            className="vm-search-input-wrap"
+            style={{ flex: '0 1 320px', minWidth: '220px', maxWidth: '320px', padding: '6px 11px', height: '36px' }}
+          >
+            <Search size={14} color="#94a3b8" style={{ flexShrink: 0 }} />
             <input
               type="text"
-              placeholder="Search by Job Card ID, Vehicle Plate, Driver, Workshop or Complaint..."
+              placeholder="Search job ID, plate, driver..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              style={{ border: 'none', background: 'transparent', outline: 'none', width: '100%', fontSize: '12.5px', color: '#0f172a' }}
+              style={{ border: 'none', background: 'transparent', outline: 'none', width: '100%', fontSize: '12px', color: '#0f172a' }}
             />
             {searchQuery && (
               <button
@@ -623,7 +475,7 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
                 onClick={() => setSearchQuery('')}
                 style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#94a3b8', display: 'flex' }}
               >
-                <X size={14} />
+                <X size={13} />
               </button>
             )}
           </div>
@@ -641,34 +493,12 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
                 <option key={v} value={v}>{v}</option>
               ))}
             </select>
-
-            {/* View Mode Switcher */}
-            <div className="vm-view-toggle">
-              <button
-                type="button"
-                className={`vm-view-btn ${viewMode === 'grid' ? 'active' : ''}`}
-                onClick={() => setViewMode('grid')}
-                title="Card Grid View"
-              >
-                <Grid size={13} />
-                <span>Cards</span>
-              </button>
-              <button
-                type="button"
-                className={`vm-view-btn ${viewMode === 'table' ? 'active' : ''}`}
-                onClick={() => setViewMode('table')}
-                title="Table View"
-              >
-                <List size={13} />
-                <span>Table</span>
-              </button>
-            </div>
           </div>
         </div>
       </div>
 
       {/* ========================================================
-          5. MAIN JOBS CONTENT (CARDS OR TABLE)
+          3. MAIN JOBS TABLE (TABLE ONLY)
           ======================================================== */}
       {loading ? (
         <div className="vm-empty-state-box">
@@ -695,136 +525,8 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
             Reset All Filters (Show All {allJobCards.length} Jobs)
           </button>
         </div>
-      ) : viewMode === 'grid' ? (
-        /* ================= 5A. CARD GRID VIEW ================= */
-        <div className="clean-vehicle-grid" style={{ marginBottom: '24px' }}>
-          {filteredJobs.map(job => {
-            const isReady = job.stageIndex === 10 || job.status === 'Ready to Deploy';
-            const isDue = job.stageIndex === 1;
-            const _isWip = job.stageIndex >= 3 && job.stageIndex <= 6;
-            const isBilling = job.stageIndex >= 7 && job.stageIndex <= 8;
-
-            const statusTheme = isReady ? 'green' : isDue ? 'amber' : isBilling ? 'red' : 'cyan';
-
-            return (
-              <div
-                key={job.id}
-                className="clean-vehicle-card"
-                onClick={() => setSelectedJobCard(job)}
-                style={{ cursor: 'pointer', borderTop: isReady ? '3px solid #16a34a' : isDue ? '3px solid #f59a23' : '3px solid #1769ff' }}
-              >
-                {/* 1. Top Card Bar: HSRP Plate & Stage Badge */}
-                <div className="cvc-top-bar">
-                  <div className="cvc-plate-pill">
-                    <span className="cvc-plate-ind">IND</span>
-                    <span className="cvc-plate-num">{job.vehicle}</span>
-                  </div>
-
-                  <div className="cvc-badge-group">
-                    <span className="pill blue" style={{ fontSize: '10px' }}>
-                      Stage {job.stageIndex}/10
-                    </span>
-                    <span className={`cvc-status-pill ${statusTheme}`}>
-                      <span className={`pulse-dot ${statusTheme}`} />
-                      {job.stageName}
-                    </span>
-                  </div>
-                </div>
-
-                {/* 2. Job Card ID & Scope */}
-                <div className="cvc-title-block">
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <div style={{ fontSize: '12px', fontWeight: 800, color: '#1769ff' }}>
-                      {job.id}
-                    </div>
-                    <span className={`pill ${job.priority === 'Critical' ? 'red' : job.priority === 'High' ? 'orange' : 'blue'}`} style={{ fontSize: '9px', padding: '1px 6px' }}>
-                      {job.priority} Priority
-                    </span>
-                  </div>
-
-                  <div style={{ fontSize: '13px', fontWeight: 750, color: '#0f172a', marginTop: '4px' }}>
-                    {job.serviceType}
-                  </div>
-
-                  <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '4px', lineHeight: 1.4, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                    {job.complaint}
-                  </div>
-                </div>
-
-                {/* 3. Workshop & Estimate Box */}
-                <div className="cvc-energy-box" style={{ background: '#f8fafc', padding: '10px 12px' }}>
-                  <div className="cvc-energy-row">
-                    <div className="cvc-energy-label">
-                      <Wrench size={13} color="#0f172a" />
-                      <span>{job.workshop}</span>
-                    </div>
-                    <strong className="cvc-energy-pct" style={{ fontSize: '12px' }}>
-                      {job.odometer}
-                    </strong>
-                  </div>
-
-                  <div className="cvc-meter-track" style={{ height: '6px', margin: '4px 0' }}>
-                    <div
-                      className="cvc-meter-bar"
-                      style={{
-                        width: `${job.stageIndex * 10}%`,
-                        background: isReady ? '#16a34a' : '#1769ff'
-                      }}
-                    />
-                  </div>
-
-                  <div className="cvc-range-sub" style={{ fontSize: '11px', fontWeight: 650 }}>
-                    <span>Progress: {job.stageIndex * 10}% Complete</span>
-                    <span style={{ color: job.estimate ? '#0f172a' : '#64748b' }}>
-                      {job.estimate ? `Est: ₹${job.estimate.total}` : 'Est. Pending'}
-                    </span>
-                  </div>
-                </div>
-
-                {/* 4. Driver Assignment Strip */}
-                <div className="cvc-driver-box">
-                  <div className="cvc-driver-left">
-                    <div className="cvc-driver-icon">
-                      <Users size={14} color="#64748b" />
-                    </div>
-                    <div className="cvc-driver-meta">
-                      <span className="cvc-driver-name">{job.driver}</span>
-                      <span className="cvc-driver-sub">{job.driverPhone}</span>
-                    </div>
-                  </div>
-
-                  <span className="cvc-assignment-badge assigned" title="Driver assignment is permanently preserved during maintenance">
-                    Driver Preserved
-                  </span>
-                </div>
-
-                {/* 5. Clean Card Footer with Direct Action Buttons */}
-                <div className="cvc-card-footer" style={{ borderTop: '1px solid #edf1f6', paddingTop: '10px', marginTop: '8px' }}>
-                  <div className="cvc-next-info">
-                    <span className="cvc-next-title">Next Gate:</span>
-                    <span className="cvc-next-desc" style={{ color: '#1769ff', fontWeight: 700 }}>
-                      {job.stageIndex === 1 ? 'Create Job Card' :
-                       job.stageIndex === 2 ? 'Check in at Workshop' :
-                       job.stageIndex === 3 ? 'Approve Estimate' :
-                       job.stageIndex === 4 || job.stageIndex === 5 ? 'Perform QC & Test Drive' :
-                       job.stageIndex === 6 ? 'Verify Final Bill' :
-                       job.stageIndex === 7 ? 'Record Vendor Payment' :
-                       job.stageIndex === 8 || job.stageIndex === 9 ? 'Close & Release Vehicle' :
-                       'Operating Normally on Road'}
-                    </span>
-                  </div>
-
-                  <div className="cvc-link-arrow">
-                    <span>Manage Stage</span>
-                    <ChevronRight size={14} />
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
       ) : (
-        /* ================= 5B. EXECUTIVE TABLE VIEW ================= */
+        /* ================= EXECUTIVE TABLE VIEW ================= */
         <div className="terminal-panel fleet-table-panel" style={{ marginTop: '0', marginBottom: '24px' }}>
           <div className="table-responsive">
             <table className="terminal-data-table vehicle-master-table">

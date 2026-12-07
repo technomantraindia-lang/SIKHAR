@@ -17524,9 +17524,28 @@
 
 .assignment-stats-strip.four-col {
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
 }
 
-@media (max-width: 1200px) {
+.assignment-stats-strip.four-col .assignment-stat-card {
+  padding: 13px 15px;
+  border-radius: 12px;
+}
+
+.assignment-stats-strip.four-col .stat-card-val {
+  font-size: 22px;
+  margin-bottom: 4px;
+}
+
+.assignment-stats-strip.four-col .stat-card-label {
+  font-size: 10.5px;
+}
+
+.assignment-stats-strip.four-col .stat-card-subline {
+  font-size: 11px;
+}
+
+@media (max-width: 960px) {
   .assignment-stats-strip.four-col {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -17642,6 +17661,11 @@
   flex: 1;
   max-width: 480px;
   transition: all 0.15s ease;
+}
+
+.controls-search-wrap svg {
+  position: static;
+  flex-shrink: 0;
 }
 
 .controls-search-wrap:focus-within {

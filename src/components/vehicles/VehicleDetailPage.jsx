@@ -243,7 +243,7 @@ export default function VehicleDetailPage({
                 {vehicle.model}
               </h1>
               <div className="executive-subline">
-                Hub: <strong>{baseHub}</strong>
+                Hub: <strong>{hubLabel}</strong>
               </div>
             </div>
           </div>
@@ -392,76 +392,133 @@ export default function VehicleDetailPage({
       <div className="vd-tab-content-area">
         {/* TAB 1: CLEAN VEHICLE DETAILS & COMPLIANCE */}
         {activeTab === 'overview' && (
-          <div className="vd-tab-grid">
+          <div className="vd-tab-grid" style={{ alignItems: 'stretch' }}>
             {/* Vehicle Information */}
-            <div className="terminal-panel vd-panel">
-              <div className="panel-title-row">
-                <h3>Vehicle Information</h3>
+            <div className="terminal-panel vd-panel" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: '12px', borderBottom: '1px solid #f1f5f9' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <div style={{ width: '34px', height: '34px', borderRadius: '9px', background: '#eff6ff', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <Car size={17} />
+                  </div>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>Vehicle Information</h3>
+                    <div style={{ fontSize: '12px', color: '#64748b' }}>Registration, chassis, hub &amp; assignment details</div>
+                  </div>
+                </div>
                 <button
                   type="button"
                   className="btn secondary"
-                  style={{ padding: '4px 10px', fontSize: '12px' }}
+                  style={{ padding: '5px 12px', fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
                   onClick={() => onEdit?.(vehicle)}
                 >
-                  Edit
+                  <Edit size={12} />
+                  <span>Edit</span>
                 </button>
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
-                {detailRows.map((item) => (
-                  <div
-                    key={item.label}
-                    style={{
-                      gridColumn: item.fullWidth ? '1 / -1' : undefined,
-                      background: '#f8fafc',
-                      border: '1px solid #e2e8f0',
-                      borderRadius: '8px',
-                      padding: '10px 12px'
-                    }}
-                  >
-                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: '3px' }}>
-                      {item.label}
+                {detailRows.map((item, idx) => {
+                  const nonFullItems = detailRows.filter((r) => !r.fullWidth);
+                  const isOddLastItem =
+                    !item.fullWidth &&
+                    nonFullItems.length % 2 === 1 &&
+                    nonFullItems[nonFullItems.length - 1]?.label === item.label;
+                  return (
+                    <div
+                      key={`${item.label}-${idx}`}
+                      style={{
+                        gridColumn: item.fullWidth || isOddLastItem ? '1 / -1' : undefined,
+                        background: '#f8fafc',
+                        border: '1px solid #e2e8f0',
+                        borderRadius: '10px',
+                        padding: '11px 14px'
+                      }}
+                    >
+                      <div style={{ fontSize: '10.5px', fontWeight: 750, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '4px' }}>
+                        {item.label}
+                      </div>
+                      <div style={{
+                        fontSize: '13.5px',
+                        fontWeight: 700,
+                        color: item.label === 'Driver Status'
+                          ? (isDriverAssigned ? '#059669' : '#d97706')
+                          : '#0f172a',
+                        fontFamily: item.mono ? 'monospace' : undefined,
+                        wordBreak: 'break-word'
+                      }}>
+                        {item.value}
+                      </div>
                     </div>
-                    <div style={{
-                      fontSize: '13.5px',
-                      fontWeight: 700,
-                      color: '#0f172a',
-                      fontFamily: item.mono ? 'monospace' : undefined,
-                      wordBreak: 'break-word'
-                    }}>
-                      {item.value}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
             {/* RTO Compliance & Statutory Dates */}
-            <div className="terminal-panel vd-panel">
-              <div className="panel-title-row">
-                <h3>RTO Compliance &amp; Expiry Dates</h3>
-                <Shield size={16} color="#16a34a" />
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
-                {complianceRows.map((item) => (
-                  <div
-                    key={item.label}
-                    style={{
-                      background: '#f8fafc',
-                      border: '1px solid #e2e8f0',
-                      borderRadius: '8px',
-                      padding: '12px'
-                    }}
-                  >
-                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: '4px' }}>
-                      {item.label}
+            <div className="terminal-panel vd-panel" style={{ display: 'flex', flexDirection: 'column', gap: '16px', justifyContent: 'space-between' }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: '12px', borderBottom: '1px solid #f1f5f9', marginBottom: '16px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <div style={{ width: '34px', height: '34px', borderRadius: '9px', background: '#ecfdf5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <Shield size={17} />
                     </div>
-                    <div style={{ fontSize: '13.5px', fontWeight: 700, color: '#0f172a' }}>
-                      {item.value}
+                    <div>
+                      <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>RTO Compliance &amp; Expiry Dates</h3>
+                      <div style={{ fontSize: '12px', color: '#64748b' }}>Permit, insurance, fitness &amp; PUC validity</div>
                     </div>
                   </div>
-                ))}
+                  <span style={{ background: '#dcfce7', color: '#166534', fontSize: '11px', fontWeight: 700, padding: '4px 10px', borderRadius: '999px' }}>
+                    Statutory Records
+                  </span>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
+                  {complianceRows.map((item) => {
+                    const isMissing = !item.value || item.value === 'Not added';
+                    return (
+                      <div
+                        key={item.label}
+                        style={{
+                          background: isMissing ? '#f8fafc' : '#f0fdf4',
+                          border: `1px solid ${isMissing ? '#e2e8f0' : '#bbf7d0'}`,
+                          borderRadius: '10px',
+                          padding: '13px 14px'
+                        }}
+                      >
+                        <div style={{ fontSize: '10.5px', fontWeight: 750, color: isMissing ? '#64748b' : '#166534', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '5px' }}>
+                          {item.label}
+                        </div>
+                        <div style={{ fontSize: '13.5px', fontWeight: 700, color: isMissing ? '#64748b' : '#0f172a' }}>
+                          {item.value}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div style={{
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                borderRadius: '10px',
+                padding: '12px 14px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '10px',
+                fontSize: '12.5px',
+                color: '#475569'
+              }}>
+                <span>Need to update RTO expiry dates or vehicle details?</span>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  style={{ padding: '5px 12px', fontSize: '12px' }}
+                  onClick={() => onEdit?.(vehicle)}
+                >
+                  Update Compliance Dates →
+                </button>
               </div>
             </div>
           </div>

@@ -8,7 +8,7 @@ import dashboardRoutes from './routes/dashboardRoutes.js';
 import fleetRoutes from './routes/fleetRoutes.js';
 import driverRoutes from './routes/driverRoutes.js';
 import assignmentRoutes from './routes/assignmentRoutes.js';
-import rentalRoutes from './routes/rentalRoutes.js';
+import rentalRoutes, { reconcileExpiredLeases } from './routes/rentalRoutes.js';
 import escalationRoutes from './routes/escalationRoutes.js';
 import tripRoutes from './routes/tripRoutes.js';
 import maintenanceRoutes from './routes/maintenanceRoutes.js';
@@ -115,6 +115,14 @@ const server = app.listen(PORT, '0.0.0.0', async () => {
   try {
     const dbResult = await testDbConnection();
     if (dbResult.success && process.env.SKIP_OPERATIONAL_HYDRATION !== 'true') await hydrateOperationalDomains();
+    reconcileExpiredLeases();
+    setInterval(() => {
+      try {
+        reconcileExpiredLeases();
+      } catch (err) {
+        console.error('Periodic lease expiry check error:', err);
+      }
+    }, 15 * 60 * 1000).unref();
   } catch (err) {
     console.error('DB test error on startup:', err);
   }

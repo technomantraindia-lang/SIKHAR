@@ -8,6 +8,63 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DATA_FILE = path.join(__dirname, '../data/drivers.json');
 const LEASES_FILE = path.join(__dirname, '../data/leases.json');
+const INVOICES_FILE = path.join(__dirname, '../data/invoices.json');
+
+function readJsonSafe(filePath, fallback) {
+  try {
+    if (!fs.existsSync(filePath)) return fallback;
+    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  } catch (err) {
+    console.warn(`Failed reading ${filePath}:`, err.message);
+    return fallback;
+  }
+}
+
+function writeJsonSafe(filePath, data) {
+  try {
+    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
+    return true;
+  } catch (err) {
+    console.error(`Failed writing ${filePath}:`, err);
+    return false;
+  }
+}
+
+function normalizePhone10(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+}
+
+function matchesDriverRecord(driver, rec) {
+  if (!driver || !rec) return false;
+  const dPhone = normalizePhone10(driver.phone);
+  const rPhone = normalizePhone10(rec.driverPhone || rec.customerPhone || rec.phone);
+  if (dPhone && rPhone) {
+    return dPhone === rPhone;
+  }
+  if (rec.driverId && driver.id && rec.driverId === driver.id) {
+    return true;
+  }
+  const dName = String(driver.name || '').trim().toLowerCase();
+  const rName = String(rec.driverName || rec.customerName || rec.name || '').trim().toLowerCase();
+  return Boolean(dName && rName && dName === rName);
+}
+
+function recalculateInvoicesSummary(invoicesData) {
+  const invs = invoicesData.invoices || [];
+  invoicesData.summary = invoicesData.summary || {};
+  invoicesData.summary.totalInvoices = invs.length;
+  invoicesData.summary.totalBilled = Math.round(invs.reduce((sum, i) => sum + (Number(i.totalAmount) || 0), 0) * 100) / 100;
+  invoicesData.summary.totalCollected = Math.round(invs.reduce((sum, i) => sum + (Number(i.amountPaid) || 0), 0) * 100) / 100;
+  invoicesData.summary.totalPending = Math.round(invs.reduce((sum, i) => {
+    if (i.status === 'Waived') return sum;
+    const due = Number(i.balanceDue !== undefined ? i.balanceDue : (i.totalAmount - (i.amountPaid || 0)));
+    return sum + Math.max(0, due);
+  }, 0) * 100) / 100;
+  invoicesData.summary.paidCount = invs.filter(i => i.status === 'Paid').length;
+  invoicesData.summary.overdueCount = invs.filter(i => i.status !== 'Paid' && i.status !== 'Waived').length;
+  invoicesData.summary.partialCount = invs.filter(i => i.status === 'Partially Paid' || (i.amountPaid > 0 && i.balanceDue > 0)).length;
+}
 
 // Helper to read data safely
 function readDriversData() {
@@ -187,6 +244,10 @@ router.get('/wallet-health', (req, res) => {
   const { status, search } = req.query;
   const data = readDriversData();
   const drivers = data.drivers || [];
+  const invoicesData = readJsonSafe(INVOICES_FILE, { invoices: [] });
+  const leasesData = readJsonSafe(LEASES_FILE, { leases: [] });
+  const allInvoices = invoicesData.invoices || [];
+  const allLeases = leasesData.leases || [];
 
   // Aggregate metrics
   const totalWallets = drivers.length;
@@ -234,9 +295,46 @@ router.get('/wallet-health', (req, res) => {
     };
 
     const spendable = Number(w.spendableBalance !== undefined ? w.spendableBalance : (w.postedBalance || 0) - (w.activeHolds || 0));
-    const outstanding = Number(w.outstandingDues || (spendable < 0 ? Math.abs(spendable) : 0));
+    const pendingLeaseIdsInWallet = new Set(
+      (Array.isArray(w.pendingLeases) ? w.pendingLeases : [])
+        .map(item => item.leaseId || item.leaseNumber)
+        .filter(Boolean)
+    );
+
+    const matchingPendingInvoices = allInvoices
+      .filter(inv => {
+        if (inv.status === 'Paid' || inv.status === 'Waived') return false;
+        const due = Number(inv.balanceDue !== undefined ? inv.balanceDue : (inv.totalAmount - (inv.amountPaid || 0)));
+        return due > 0 && matchesDriverRecord(d, inv);
+      })
+      .map(inv => ({
+        id: inv.id,
+        invoiceNumber: inv.invoiceNumber || inv.id,
+        leaseId: inv.leaseId || null,
+        leaseNumber: inv.leaseNumber || null,
+        period: inv.period || inv.dueDate || inv.invoiceDate || '',
+        totalAmount: Number(inv.totalAmount || 0),
+        amountPaid: Number(inv.amountPaid || 0),
+        balanceDue: Math.round(Number(inv.balanceDue !== undefined ? inv.balanceDue : (inv.totalAmount - (inv.amountPaid || 0))) * 100) / 100,
+        status: inv.status
+      }));
+
+    const uncountedInvoiceDues = matchingPendingInvoices
+      .filter(inv => !(inv.leaseId && pendingLeaseIdsInWallet.has(inv.leaseId)) && !(inv.leaseNumber && pendingLeaseIdsInWallet.has(inv.leaseNumber)))
+      .reduce((sum, inv) => sum + inv.balanceDue, 0);
+
+    const pendingDepositDues = allLeases
+      .filter(l => l.depositStatus === 'Pending' && Number(l.depositPending ?? l.securityDeposit ?? 0) > 0 && matchesDriverRecord(d, l))
+      .reduce((sum, l) => sum + Number(l.depositPending ?? l.securityDeposit ?? 0), 0);
+
+    const walletDues = Math.max(
+      Number(w.outstandingDues || 0),
+      Number(w.pendingLeaseDues || 0),
+      spendable < 0 ? Math.abs(spendable) : 0
+    );
+    const outstanding = Math.round((walletDues + uncountedInvoiceDues) * 100) / 100;
     const threshold = Number(w.lowBalanceThreshold || (outstanding > 5000 ? 2000 : outstanding > 1000 ? 1000 : 500));
-    
+
     let statusComputed = 'Healthy';
     if (w.status === 'Breached' || spendable < 0 || outstanding > 0) {
       statusComputed = 'Breached';
@@ -257,7 +355,7 @@ router.get('/wallet-health', (req, res) => {
       const amtStr = String(tx.amount || '').replace(/[^0-9.]/g, '');
       const num = parseFloat(amtStr) || 0;
       const isTopup = tx.type?.toLowerCase().includes('top') || tx.type?.toLowerCase().includes('credit') || tx.type?.toLowerCase().includes('deposit') || String(tx.amount || '').startsWith('+');
-      const isDeduction = tx.type?.toLowerCase().includes('debit') || tx.type?.toLowerCase().includes('rent') || tx.type?.toLowerCase().includes('clearance') || tx.type?.toLowerCase().includes('invoice') || String(tx.amount || '').startsWith('-');
+      const isDeduction = tx.type?.toLowerCase().includes('debit') || tx.type?.toLowerCase().includes('rent') || tx.type?.toLowerCase().includes('clearance') || tx.type?.toLowerCase().includes('invoice') || tx.type?.toLowerCase().includes('deduct') || String(tx.amount || '').startsWith('-');
 
       if (isTopup) {
         allTimeTopups += num;
@@ -291,6 +389,10 @@ router.get('/wallet-health', (req, res) => {
         spendableBalance: spendable,
         lowBalanceThreshold: threshold,
         outstandingDues: outstanding,
+        walletDues,
+        pendingInvoiceDues: Math.round(matchingPendingInvoices.reduce((s, i) => s + i.balanceDue, 0) * 100) / 100,
+        pendingInvoices: matchingPendingInvoices,
+        pendingDepositDues: Math.round(pendingDepositDues * 100) / 100,
         autoTopup: w.autoTopup !== undefined ? w.autoTopup : true,
         status: statusComputed,
         lastTopup: w.lastTopup || '18 Aug 2026 · ₹1,200 (UPI)',
@@ -660,6 +762,115 @@ router.post('/:id/wallet/topup', (req, res) => {
     message: effectiveOutstanding > 0
       ? `₹${numAmount.toLocaleString('en-IN')} credited. Pending lease dues of ₹${Math.min(numAmount, effectiveOutstanding).toLocaleString('en-IN')} settled.`
       : `₹${numAmount.toLocaleString('en-IN')} successfully credited to ${driver.name}'s wallet.`,
+    data: driver
+  });
+});
+
+// POST /api/drivers/:id/wallet/deduct - Deduct Money from Driver Wallet (General Charge or Pending Invoice Settlement)
+router.post('/:id/wallet/deduct', (req, res) => {
+  const { id } = req.params;
+  const {
+    amount,
+    category = 'Lease / Rental Charge',
+    reason = '',
+    reference = '',
+    invoiceId = ''
+  } = req.body || {};
+
+  const numAmount = Math.round((parseFloat(amount) || 0) * 100) / 100;
+  if (!numAmount || numAmount <= 0) {
+    return res.status(400).json({ success: false, message: 'Deduction amount must be greater than zero.' });
+  }
+
+  const data = readDriversData();
+  const index = (data.drivers || []).findIndex(d => d.id === id);
+  if (index === -1) {
+    return res.status(404).json({ success: false, message: 'Driver not found.' });
+  }
+
+  const driver = data.drivers[index];
+  if (!driver.wallet) {
+    driver.wallet = { postedBalance: 0, activeHolds: 0, spendableBalance: 0, outstandingDues: 0, status: 'Zero Balance', recentTransactions: [] };
+  }
+
+  const prevSpendable = Number(driver.wallet.spendableBalance || 0);
+  const prevPosted = Number(driver.wallet.postedBalance !== undefined ? driver.wallet.postedBalance : prevSpendable);
+  const nextSpendable = Math.round((prevSpendable - numAmount) * 100) / 100;
+  const nextPosted = Math.round((prevPosted - numAmount) * 100) / 100;
+  const threshold = Number(driver.wallet.lowBalanceThreshold || 500);
+
+  driver.wallet.spendableBalance = nextSpendable;
+  driver.wallet.postedBalance = nextPosted;
+  if (nextSpendable < 0) {
+    driver.wallet.outstandingDues = Math.max(Number(driver.wallet.outstandingDues || 0), Math.abs(nextSpendable));
+    driver.wallet.status = 'Breached';
+  } else if (Number(driver.wallet.outstandingDues || 0) > 0) {
+    driver.wallet.status = 'Breached';
+  } else if (nextSpendable <= threshold) {
+    driver.wallet.status = 'Low Balance';
+  } else {
+    driver.wallet.status = 'Healthy';
+  }
+
+  let settledInvoiceSummary = '';
+  if (invoiceId || category === 'Pending Invoice Settlement') {
+    const invoicesData = readJsonSafe(INVOICES_FILE, { summary: {}, invoices: [] });
+    let remainingToApply = numAmount;
+    const targetInvoices = (invoicesData.invoices || []).filter(inv => {
+      if (inv.status === 'Paid' || inv.status === 'Waived') return false;
+      const due = Number(inv.balanceDue !== undefined ? inv.balanceDue : (inv.totalAmount - (inv.amountPaid || 0)));
+      if (due <= 0) return false;
+      if (invoiceId) return inv.id === invoiceId || inv.invoiceNumber === invoiceId;
+      return matchesDriverRecord(driver, inv);
+    });
+
+    const settledNums = [];
+    for (const inv of targetInvoices) {
+      if (remainingToApply <= 0) break;
+      const due = Number(inv.balanceDue !== undefined ? inv.balanceDue : (inv.totalAmount - (inv.amountPaid || 0)));
+      const applied = Math.min(remainingToApply, due);
+      const newPaid = Math.round(((Number(inv.amountPaid) || 0) + applied) * 100) / 100;
+      const newDue = Math.max(0, Math.round((inv.totalAmount - newPaid) * 100) / 100);
+      inv.amountPaid = newPaid;
+      inv.balanceDue = newDue;
+      inv.status = newDue <= 0 ? 'Paid' : 'Partially Paid';
+      inv.paymentMethod = 'Driver Wallet (Admin Deduct)';
+      if (newDue <= 0) inv.paidDate = new Date().toISOString();
+      remainingToApply = Math.round((remainingToApply - applied) * 100) / 100;
+      settledNums.push(`${inv.invoiceNumber || inv.id} (₹${applied.toLocaleString('en-IN')})`);
+    }
+
+    if (settledNums.length > 0) {
+      recalculateInvoicesSummary(invoicesData);
+      writeJsonSafe(INVOICES_FILE, invoicesData);
+      settledInvoiceSummary = settledNums.join(', ');
+    }
+  }
+
+  const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + ', ' + new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+  const txnType = reason.trim() || (settledInvoiceSummary ? `Wallet Deduction · ${settledInvoiceSummary}` : category);
+  const methodDetail = reference.trim()
+    ? `${category} (${reference.trim()})`
+    : (settledInvoiceSummary ? `Applied to ${settledInvoiceSummary}` : category);
+
+  const deductTxn = {
+    id: `WTX-DED-${Date.now().toString().slice(-5)}`,
+    date: dateStr,
+    type: txnType,
+    amount: `-₹${numAmount.toLocaleString('en-IN')}.00`,
+    method: methodDetail,
+    status: 'Deducted',
+    balanceAfter: `${nextSpendable >= 0 ? '+ ' : ''}₹${nextSpendable.toLocaleString('en-IN')}.00`
+  };
+
+  driver.wallet.recentTransactions = [deductTxn, ...(driver.wallet.recentTransactions || [])];
+  writeDriversData(data);
+
+  res.json({
+    success: true,
+    message: settledInvoiceSummary
+      ? `₹${numAmount.toLocaleString('en-IN')} deducted from ${driver.name}'s wallet and applied to ${settledInvoiceSummary}.`
+      : `₹${numAmount.toLocaleString('en-IN')} deducted from ${driver.name}'s wallet.`,
     data: driver
   });
 });

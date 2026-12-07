@@ -2,6 +2,7 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { persistOperationalDomains } from '../config/operationalStore.js';
 
 const router = express.Router();
 const __filename = fileURLToPath(import.meta.url);
@@ -33,6 +34,139 @@ function writeJson(file, data) {
   }
 }
 
+function toDateOnly(value) {
+  if (!value) return '';
+  const str = String(value).trim();
+  const isoMatch = str.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (isoMatch) return isoMatch[1];
+  const parsed = new Date(str);
+  if (Number.isNaN(parsed.getTime())) return '';
+  const y = parsed.getFullYear();
+  const m = String(parsed.getMonth() + 1).padStart(2, '0');
+  const d = String(parsed.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getTodayDateOnly() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function recalculateLeaseSummary(leasesData) {
+  const list = leasesData.leases || [];
+  leasesData.summary = leasesData.summary || {};
+  leasesData.summary.totalLeases = list.length;
+  leasesData.summary.activeLeases = list.filter(l => l.status === 'Active').length;
+  leasesData.summary.pendingActivation = list.filter(l => l.status?.toLowerCase().includes('pending')).length;
+  leasesData.summary.endedLeases = list.filter(l => l.status === 'Ended' || l.status === 'Expired').length;
+  leasesData.summary.fixedLeases = list.filter(l => l.dealType === 'Fixed Lease').length;
+  leasesData.summary.revenueShareLeases = list.filter(l => l.dealType === 'Revenue Share').length;
+  leasesData.summary.totalEscrowDeposits = list
+    .filter(l => l.depositStatus === 'Held in Escrow')
+    .reduce((sum, l) => sum + (Number(l.depositPaid || l.securityDeposit) || 0), 0);
+  leasesData.summary.pendingEscrowDeposits = list
+    .filter(l => l.depositStatus === 'Pending')
+    .reduce((sum, l) => sum + (Number(l.depositPending || l.securityDeposit) || 0), 0);
+}
+
+function releaseDriverAndVehicleForLease(lease, allLeases, driversData, fleetData) {
+  const leaseReg = String(lease.vehicleRegistration || '').trim().toUpperCase();
+
+  const otherActiveDriverLease = (allLeases || []).some(l =>
+    l.id !== lease.id &&
+    l.status === 'Active' &&
+    (
+      (lease.driverId && l.driverId === lease.driverId) ||
+      (lease.driverName && l.driverName?.toLowerCase() === lease.driverName.toLowerCase()) ||
+      (lease.customerPhone && l.customerPhone === lease.customerPhone)
+    )
+  );
+
+  const matchedDriver = lease.driverId
+    ? (driversData.drivers || []).find(d => d.id === lease.driverId)
+    : (driversData.drivers || []).find(
+        d =>
+          (lease.driverName && d.name?.toLowerCase() === lease.driverName.toLowerCase()) ||
+          (lease.customerPhone && d.phone === lease.customerPhone)
+      );
+
+  if (matchedDriver) {
+    if (matchedDriver.deal && (!matchedDriver.deal.leaseId || matchedDriver.deal.leaseId === lease.id)) {
+      matchedDriver.deal.leaseStatus = lease.status;
+      matchedDriver.deal.endDate = lease.endDate || matchedDriver.deal.endDate || null;
+      matchedDriver.deal.endedAt = lease.endedAt || new Date().toISOString();
+    }
+    if (!otherActiveDriverLease) {
+      const driverReg = String(matchedDriver.vehicle?.registration || '').trim().toUpperCase();
+      if (!leaseReg || !driverReg || driverReg === leaseReg) {
+        matchedDriver.vehicle = null;
+      }
+      if (matchedDriver.status === 'On Duty' || !matchedDriver.status) {
+        matchedDriver.status = 'Ready';
+      }
+    }
+  }
+
+  if (leaseReg) {
+    const otherActiveVehicleLease = (allLeases || []).some(
+      l => l.id !== lease.id && l.status === 'Active' && String(l.vehicleRegistration || '').trim().toUpperCase() === leaseReg
+    );
+    if (!otherActiveVehicleLease) {
+      const matchedVehicle = (fleetData.vehicles || []).find(
+        v => String(v.registration || '').trim().toUpperCase() === leaseReg
+      );
+      if (matchedVehicle) {
+        matchedVehicle.status = 'Ready to Deploy';
+        matchedVehicle.driver = 'Unassigned';
+        if ('assignedDriver' in matchedVehicle) matchedVehicle.assignedDriver = null;
+        if ('currentDriver' in matchedVehicle) matchedVehicle.currentDriver = null;
+      }
+    }
+  }
+}
+
+export function reconcileExpiredLeases() {
+  const leasesData = readJson(LEASES_FILE, { summary: {}, leases: [] });
+  const list = leasesData.leases || [];
+  const todayStr = getTodayDateOnly();
+  const expiredNow = [];
+
+  for (const lease of list) {
+    if (lease.status !== 'Active' || !lease.endDate) continue;
+    const endDateStr = toDateOnly(lease.endDate);
+    if (endDateStr && todayStr > endDateStr) {
+      lease.status = 'Ended';
+      lease.endedAt = lease.endedAt || new Date().toISOString();
+      lease.endReason = lease.endReason || 'Lease end date reached';
+      expiredNow.push(lease);
+    }
+  }
+
+  if (expiredNow.length === 0) {
+    return { updatedCount: 0 };
+  }
+
+  const driversData = readJson(DRIVERS_FILE, { drivers: [] });
+  const fleetData = readJson(FLEET_FILE, { vehicles: [] });
+
+  for (const lease of expiredNow) {
+    releaseDriverAndVehicleForLease(lease, list, driversData, fleetData);
+  }
+
+  recalculateLeaseSummary(leasesData);
+  writeJson(LEASES_FILE, leasesData);
+  writeJson(DRIVERS_FILE, driversData);
+  writeJson(FLEET_FILE, fleetData);
+  persistOperationalDomains(['leases', 'drivers', 'fleet']).catch((err) => {
+    console.warn('Could not persist expired lease reconciliation to DB:', err?.message || err);
+  });
+
+  return { updatedCount: expiredNow.length };
+}
+
 function syncDriverFromLease(lease) {
   if (!lease?.driverId) return;
   const driversData = readJson(DRIVERS_FILE, { drivers: [] });
@@ -46,6 +180,7 @@ function syncDriverFromLease(lease) {
     frequency: lease.billingFrequency,
     taxRule: lease.taxPercent ? `GST ${lease.taxPercent}%` : '',
     startDate: lease.startDate,
+    endDate: lease.endDate || null,
     agreementVersion: lease.agreementVersion,
     agreementSigned: lease.agreementSigned === true,
     depositReceipt: lease.depositReceipt,
@@ -63,6 +198,7 @@ function syncDriverFromLease(lease) {
 
 // GET /api/rentals/leases - List all leases with filters
 router.get('/leases', (req, res) => {
+  reconcileExpiredLeases();
   const { status, dealType, search } = req.query;
   const data = readJson(LEASES_FILE, { summary: {}, leases: [] });
   let list = data.leases || [];
@@ -73,7 +209,8 @@ router.get('/leases', (req, res) => {
       l.status && (
         l.status.toLowerCase() === sQuery ||
         (sQuery === 'pending' && l.status.toLowerCase().includes('pending')) ||
-        (sQuery === 'active' && l.status.toLowerCase() === 'active')
+        (sQuery === 'active' && l.status.toLowerCase() === 'active') ||
+        (sQuery === 'ended' && (l.status.toLowerCase() === 'ended' || l.status.toLowerCase() === 'expired'))
       )
     );
   }
@@ -115,6 +252,7 @@ router.get('/leases', (req, res) => {
 
 // GET /api/rentals/leases/:id - Single Lease Detail
 router.get('/leases/:id', (req, res) => {
+  reconcileExpiredLeases();
   const { id } = req.params;
   const data = readJson(LEASES_FILE, { summary: {}, leases: [] });
   const lease = (data.leases || []).find(l => l.id === id || l.leaseNumber === id);
@@ -154,6 +292,8 @@ router.post('/leases', (req, res) => {
     driverId = '',
     driverName = '',
     driverPhone = '',
+    startDate = '',
+    endDate = '',
     autoActivate = false
   } = req.body;
 
@@ -161,6 +301,21 @@ router.post('/leases', (req, res) => {
     return res.status(400).json({
       success: false,
       message: 'Customer Name, Mobile Phone, lease model, billing frequency, and Vehicle Asset selection are required.'
+    });
+  }
+
+  const normalizedStartDate = toDateOnly(startDate) || getTodayDateOnly();
+  const normalizedEndDate = toDateOnly(endDate);
+  if (!normalizedEndDate) {
+    return res.status(400).json({
+      success: false,
+      message: 'Lease End Date is required.'
+    });
+  }
+  if (normalizedEndDate < normalizedStartDate) {
+    return res.status(400).json({
+      success: false,
+      message: 'Lease End Date cannot be earlier than the Start Date.'
     });
   }
 
@@ -210,8 +365,8 @@ router.post('/leases', (req, res) => {
     agreementVersion: agreementSigned === true ? 'v1.0 (Executed)' : null,
     agreementSigned: agreementSigned === true,
     signedDate: agreementSigned === true ? new Date().toISOString() : null,
-    startDate: autoActivate && agreementSigned === true && isConfirmed ? new Date().toISOString() : null,
-    endDate: autoActivate && agreementSigned === true && isConfirmed ? new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString() : null,
+    startDate: normalizedStartDate,
+    endDate: normalizedEndDate,
     status: autoActivate && agreementSigned === true && isConfirmed ? 'Active' : 'Pending Activation',
     invoiceSchedule: isRevShare ? 'Rapido API Settlement Feed Sync' : `${billingFrequency} Debit on Billing Date`,
     lastInvoiceId: null,
@@ -240,6 +395,7 @@ router.post('/leases', (req, res) => {
       frequency: newLease.billingFrequency,
       taxRule: newLease.taxPercent ? `GST ${newLease.taxPercent}%` : '',
       startDate: newLease.startDate,
+      endDate: newLease.endDate,
       contractMonths: 0,
       agreementVersion: newLease.agreementVersion,
       agreementSigned: newLease.agreementSigned,
@@ -376,12 +532,7 @@ router.post('/leases', (req, res) => {
   }
 
   data.leases.unshift(newLease);
-  data.summary.totalLeases = data.leases.length;
-  data.summary.activeLeases = data.leases.filter(l => l.status === 'Active').length;
-  data.summary.fixedLeases = data.leases.filter(l => l.dealType === 'Fixed Lease').length;
-  data.summary.revenueShareLeases = data.leases.filter(l => l.dealType === 'Revenue Share').length;
-  data.summary.totalEscrowDeposits = data.leases.filter(l => l.depositStatus === 'Held in Escrow').reduce((sum, l) => sum + (Number(l.depositPaid || l.securityDeposit) || 0), 0);
-  data.summary.pendingEscrowDeposits = data.leases.filter(l => l.depositStatus === 'Pending').reduce((sum, l) => sum + (Number(l.depositPending || l.securityDeposit) || 0), 0);
+  recalculateLeaseSummary(data);
 
   writeJson(LEASES_FILE, data);
 
@@ -390,7 +541,7 @@ router.post('/leases', (req, res) => {
   const matchedVehicle = (fleetData.vehicles || []).find(v => v.registration === newLease.vehicleRegistration);
   if (matchedVehicle) {
     matchedVehicle.status = 'On Road';
-    matchedVehicle.driver = newLease.driverName;
+    matchedVehicle.driver = newLease.driverName || newLease.customerName;
     writeJson(FLEET_FILE, fleetData);
   }
 
@@ -416,8 +567,10 @@ router.post('/leases', (req, res) => {
       driverPhone: newLease.driverPhone,
       vehicleRegistration: newLease.vehicleRegistration,
       vehicleModel: newLease.vehicleModel,
-      invoiceDate: new Date().toISOString().split('T')[0],
-      dueDate: new Date().toISOString().split('T')[0],
+      invoiceDate: newLease.startDate || getTodayDateOnly(),
+      dueDate: newLease.endDate || getTodayDateOnly(),
+      startDate: newLease.startDate || getTodayDateOnly(),
+      endDate: newLease.endDate || getTodayDateOnly(),
       period: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
       baseAmount: base,
       gstPercent: 5,
@@ -439,6 +592,15 @@ router.post('/leases', (req, res) => {
     writeJson(LEASES_FILE, data);
   }
 
+  if (newLease.status === 'Active' && getTodayDateOnly() > normalizedEndDate) {
+    reconcileExpiredLeases();
+    const refreshed = readJson(LEASES_FILE, { leases: [] });
+    const updatedLease = (refreshed.leases || []).find(l => l.id === newLease.id);
+    if (updatedLease) {
+      Object.assign(newLease, updatedLease);
+    }
+  }
+
   const walletNote =
     newLease.walletChargeStatus === 'Paid from Wallet'
       ? ` ₹${Number(newLease.walletDeducted).toLocaleString('en-IN')} automatically deducted from driver wallet.`
@@ -451,6 +613,8 @@ router.post('/leases', (req, res) => {
     message:
       (newLease.status === 'Active'
         ? `Lease ${newLease.leaseNumber} activated for ${newLease.customerName}.`
+        : newLease.status === 'Ended'
+        ? `Lease ${newLease.leaseNumber} ended on ${newLease.endDate} and vehicle ${newLease.vehicleRegistration} released.`
         : `Lease ${newLease.leaseNumber} saved as Pending Activation for ${newLease.customerName}.`) +
       walletNote,
     data: newLease
@@ -531,13 +695,46 @@ router.post('/leases/:id/activate', (req, res) => {
   }
 
   lease.status = 'Active';
-  lease.startDate = new Date().toISOString();
+  lease.startDate = lease.startDate || getTodayDateOnly();
+  recalculateLeaseSummary(data);
   writeJson(LEASES_FILE, data);
   syncDriverFromLease(lease);
 
   res.json({
     success: true,
     message: `Lease ${lease.leaseNumber} is now Active. Vehicle dispatch cleared.`,
+    data: lease
+  });
+});
+
+// POST /api/rentals/leases/:id/end - End Lease & Release Driver/Vehicle
+router.post('/leases/:id/end', (req, res) => {
+  const { id } = req.params;
+  const { reason = 'Ended by Administrator' } = req.body || {};
+  const data = readJson(LEASES_FILE, { summary: {}, leases: [] });
+  const index = (data.leases || []).findIndex(l => l.id === id || l.leaseNumber === id);
+  if (index === -1) {
+    return res.status(404).json({ success: false, message: 'Lease not found.' });
+  }
+
+  const lease = data.leases[index];
+  lease.status = 'Ended';
+  lease.endedAt = new Date().toISOString();
+  lease.endDate = lease.endDate || getTodayDateOnly();
+  lease.endReason = reason;
+
+  const driversData = readJson(DRIVERS_FILE, { drivers: [] });
+  const fleetData = readJson(FLEET_FILE, { vehicles: [] });
+  releaseDriverAndVehicleForLease(lease, data.leases, driversData, fleetData);
+  recalculateLeaseSummary(data);
+
+  writeJson(LEASES_FILE, data);
+  writeJson(DRIVERS_FILE, driversData);
+  writeJson(FLEET_FILE, fleetData);
+
+  res.json({
+    success: true,
+    message: `Lease ${lease.leaseNumber} ended and vehicle ${lease.vehicleRegistration} released back to yard.`,
     data: lease
   });
 });
@@ -566,7 +763,21 @@ function recalculateInvoiceSummaries(invoicesData) {
 router.get('/invoices', (req, res) => {
   const { status, search, driverId, driverPhone } = req.query;
   const data = readJson(INVOICES_FILE, { summary: {}, invoices: [] });
-  let list = data.invoices || [];
+  const leasesData = readJson(LEASES_FILE, { leases: [] });
+  const leaseMap = new Map();
+  (leasesData.leases || []).forEach(l => {
+    if (l.id) leaseMap.set(l.id, l);
+    if (l.leaseNumber) leaseMap.set(l.leaseNumber, l);
+  });
+
+  let list = (data.invoices || []).map(inv => {
+    const linkedLease = leaseMap.get(inv.leaseId) || leaseMap.get(inv.leaseNumber);
+    return {
+      ...inv,
+      startDate: inv.startDate || linkedLease?.startDate || inv.invoiceDate || null,
+      endDate: inv.endDate || linkedLease?.endDate || inv.dueDate || inv.invoiceDate || null
+    };
+  });
 
   // Filter specifically for driver portal if driverId or driverPhone provided
   if (driverId || driverPhone) {
@@ -631,7 +842,9 @@ router.post('/invoices', (req, res) => {
     leaseId = null,
     leaseNumber = null,
     amount = 1000,
+    startDate,
     dueDate,
+    endDate,
     notes = 'Daily lease rental fee'
   } = req.body;
 
@@ -657,8 +870,10 @@ router.post('/invoices', (req, res) => {
     vehicleModel,
     leaseId: leaseId || null,
     leaseNumber: leaseNumber || null,
-    invoiceDate: new Date().toISOString().split('T')[0],
-    dueDate: dueDate || new Date().toISOString().split('T')[0],
+    invoiceDate: startDate || new Date().toISOString().split('T')[0],
+    dueDate: dueDate || endDate || new Date().toISOString().split('T')[0],
+    startDate: startDate || new Date().toISOString().split('T')[0],
+    endDate: endDate || dueDate || new Date().toISOString().split('T')[0],
     period: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
     baseAmount: base,
     gstPercent: 5,

@@ -18,7 +18,7 @@ import {
   Info,
   X
 } from '../common/Icons';
-import { fetchWalletHealthApi, topupDriverWalletApi } from '../../services/api';
+import { fetchWalletHealthApi, topupDriverWalletApi, deductDriverWalletApi } from '../../services/api';
 import AdminOptionSelect from '../common/AdminOptionSelect';
 
 export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
@@ -56,6 +56,15 @@ export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
   const [topupMethod, setTopupMethod] = useState('UPI');
   const [topupRef, setTopupRef] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
+
+  // Deduct Money Modal State
+  const [showDeductModal, setShowDeductModal] = useState(false);
+  const [deductDriver, setDeductDriver] = useState(null);
+  const [deductAmount, setDeductAmount] = useState('500');
+  const [deductCategory, setDeductCategory] = useState('Lease / Rental Charge');
+  const [deductReason, setDeductReason] = useState('');
+  const [deductRef, setDeductRef] = useState('');
+  const [deductInvoiceId, setDeductInvoiceId] = useState('');
 
   // Driver ledger transaction category filter
   const [txnFilter, setTxnFilter] = useState('all');
@@ -144,6 +153,67 @@ export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
       }
     } catch (err) {
       alert(err.message || 'Failed to credit driver wallet.');
+    } finally {
+      setIsProcessing(false);
+    }
+  };
+
+  // Handle opening the Deduct modal
+  const handleOpenDeductModal = (driver = null, invoiceItem = null) => {
+    const target = driver || selectedDriver || (drivers.length > 0 ? drivers[0] : null);
+    setDeductDriver(target);
+    const pendingInvs = target?.wallet?.pendingInvoices || [];
+    const firstInv = invoiceItem || pendingInvs[0] || null;
+    if (firstInv) {
+      setDeductInvoiceId(firstInv.id);
+      setDeductCategory('Pending Invoice Settlement');
+      setDeductAmount(String(firstInv.balanceDue || target?.wallet?.outstandingDues || 500));
+      setDeductReason(`Settlement for ${firstInv.invoiceNumber || firstInv.id}`);
+    } else {
+      const outstanding = target?.wallet?.outstandingDues || 0;
+      setDeductInvoiceId('');
+      setDeductCategory('Lease / Rental Charge');
+      setDeductAmount(outstanding > 0 ? String(outstanding) : '500');
+      setDeductReason('');
+    }
+    setDeductRef(`DED-${Date.now().toString().slice(-6)}`);
+    setShowDeductModal(true);
+  };
+
+  // Submit wallet deduction to API
+  const handleExecuteDeduct = async (e) => {
+    e.preventDefault();
+    if (!deductDriver) return;
+    const num = parseFloat(deductAmount);
+    if (!num || num <= 0) {
+      alert('Please enter a valid deduction amount greater than ₹0.');
+      return;
+    }
+
+    try {
+      setIsProcessing(true);
+      const res = await deductDriverWalletApi(deductDriver.id, {
+        amount: num,
+        category: deductCategory,
+        reason: deductReason,
+        reference: deductRef || `DED-${Date.now().toString().slice(-6)}`,
+        invoiceId: deductInvoiceId
+      });
+
+      showToast(`✓ ${res.message || `₹${num.toLocaleString('en-IN')} deducted from ${deductDriver.name}'s wallet.`}`);
+      setShowDeductModal(false);
+
+      const refreshRes = await fetchWalletHealthApi(statusFilter, searchQuery);
+      if (refreshRes && refreshRes.drivers) {
+        setDrivers(refreshRes.drivers);
+        if (refreshRes.metrics) setMetrics(refreshRes.metrics);
+        if (selectedDriver) {
+          const freshSelected = refreshRes.drivers.find(d => d.id === deductDriver.id || d.name === deductDriver.name);
+          if (freshSelected) setSelectedDriver(freshSelected);
+        }
+      }
+    } catch (err) {
+      alert(err.message || 'Failed to deduct from driver wallet.');
     } finally {
       setIsProcessing(false);
     }
@@ -486,13 +556,44 @@ export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
                           </td>
 
                           <td>
-                            {outstanding > 0 ? (
-                              <span className="text-red font-bold">
-                                ₹{outstanding.toLocaleString('en-IN')}
-                              </span>
-                            ) : (
-                              <span className="text-muted">₹0</span>
-                            )}
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'flex-start' }}>
+                              {outstanding > 0 ? (
+                                <span className="text-red font-bold">
+                                  ₹{outstanding.toLocaleString('en-IN')}
+                                </span>
+                              ) : (
+                                <span className="text-muted">₹0</span>
+                              )}
+                              {Array.isArray(w.pendingInvoices) && w.pendingInvoices.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenDeductModal(d, w.pendingInvoices[0])}
+                                  style={{
+                                    border: '1px solid #fed7aa',
+                                    background: '#fff7ed',
+                                    color: '#c2410c',
+                                    fontSize: '10.5px',
+                                    fontWeight: 700,
+                                    padding: '1px 6px',
+                                    borderRadius: '999px',
+                                    cursor: 'pointer'
+                                  }}
+                                  title="Click to deduct & settle pending invoice from wallet"
+                                >
+                                  {w.pendingInvoices.length} Pending Inv (₹{Number(w.pendingInvoiceDues || 0).toLocaleString('en-IN')})
+                                </button>
+                              )}
+                              {Array.isArray(w.pendingLeases) && w.pendingLeases.length > 0 && (
+                                <span style={{ fontSize: '10.5px', color: '#b45309', fontWeight: 600 }}>
+                                  Pending Lease Due
+                                </span>
+                              )}
+                              {Number(w.pendingDepositDues || 0) > 0 && (
+                                <span style={{ fontSize: '10px', color: '#64748b', fontWeight: 600 }}>
+                                  Escrow Due: ₹{Number(w.pendingDepositDues).toLocaleString('en-IN')}
+                                </span>
+                              )}
+                            </div>
                           </td>
 
                           <td>
@@ -511,7 +612,7 @@ export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
                                 isBreached ? 'red' : isLow ? 'orange' : 'green'
                               }`}
                             >
-                              {isBreached ? 'Breached' : isLow ? 'Low Balance' : 'Healthy'}
+                              {isBreached ? (spendable >= 0 && outstanding > 0 ? 'Pending Due' : 'Breached') : isLow ? 'Low Balance' : 'Healthy'}
                             </span>
                           </td>
 
@@ -529,6 +630,14 @@ export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
                                 title="Add Money / Voucher"
                               >
                                 + Top-Up
+                              </button>
+                              <button
+                                className="btn small secondary"
+                                style={{ color: '#b91c1c', borderColor: '#fecaca', background: '#fef2f2' }}
+                                onClick={() => handleOpenDeductModal(d)}
+                                title="Deduct money or settle pending invoice from wallet"
+                              >
+                                − Deduct
                               </button>
                             </div>
                           </td>
@@ -659,6 +768,13 @@ export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
               >
                 <RefreshCw size={14} />
                 <span>Sync</span>
+              </button>
+              <button
+                className="btn secondary"
+                style={{ color: '#b91c1c', borderColor: '#fecaca', background: '#fef2f2' }}
+                onClick={() => handleOpenDeductModal(selectedDriver)}
+              >
+                <span>− Deduct Money</span>
               </button>
               <button
                 className="btn primary"
@@ -1187,6 +1303,210 @@ export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
                     <span>Processing Credit...</span>
                   ) : (
                     <span>Credit ₹{parseFloat(topupAmount || 0).toLocaleString('en-IN')} to Wallet →</span>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* DEDUCT FROM DRIVER WALLET MODAL */}
+      {showDeductModal && deductDriver && (
+        <div className="clean-modal-backdrop" onClick={() => !isProcessing && setShowDeductModal(false)}>
+          <div className="clean-modal-dialog topup-modal-dialog" onClick={(e) => e.stopPropagation()}>
+            <div className="clean-modal-header topup-modal-header">
+              <div className="modal-title-wrap">
+                <div className="topup-header-icon-box" style={{ background: '#fef2f2', borderColor: '#fecaca' }}>
+                  <AlertTriangle size={18} color="#dc2626" />
+                </div>
+                <div>
+                  <h3 className="topup-modal-heading">Deduct Money from Driver Wallet</h3>
+                  <p className="topup-modal-subheading">
+                    Manual wallet deduction or pending lease / invoice payment recovery
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="modal-close-btn"
+                onClick={() => !isProcessing && setShowDeductModal(false)}
+                title="Close dialog"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleExecuteDeduct} className="topup-modal-form">
+              <div className="clean-modal-body topup-modal-body">
+                <div className="topup-driver-profile-card">
+                  <div className="topup-driver-info-row">
+                    <div className="topup-avatar-circle">
+                      {deductDriver.name ? deductDriver.name.slice(0, 2).toUpperCase() : 'DR'}
+                    </div>
+                    <div className="topup-driver-meta">
+                      <div className="topup-driver-name">{deductDriver.name}</div>
+                      <div className="topup-driver-phone">{deductDriver.phone || 'No phone recorded'}</div>
+                    </div>
+                  </div>
+
+                  <div className="topup-driver-balance-strip">
+                    <div className="topup-strip-stat">
+                      <span className="strip-stat-lbl">Current Spendable</span>
+                      <strong className={`strip-stat-val ${(deductDriver.wallet?.spendableBalance || 0) <= 0 ? 'text-red' : 'text-green'}`}>
+                        ₹{(deductDriver.wallet?.spendableBalance || 0).toLocaleString('en-IN')}.00
+                      </strong>
+                    </div>
+
+                    {deductDriver.wallet?.outstandingDues > 0 && (
+                      <div className="topup-strip-stat dues-alert-strip">
+                        <span className="strip-stat-lbl text-red">Pending Dues</span>
+                        <strong className="strip-stat-val text-red">
+                          ₹{deductDriver.wallet.outstandingDues.toLocaleString('en-IN')}
+                        </strong>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {Array.isArray(deductDriver.wallet?.pendingInvoices) && deductDriver.wallet.pendingInvoices.length > 0 && (
+                  <div className="clean-form-group">
+                    <div className="form-label-row">
+                      <label className="clean-form-label">Settle Pending Invoice (Optional)</label>
+                      <span className="clean-form-optional">Click to prefill due</span>
+                    </div>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                      {deductDriver.wallet.pendingInvoices.map((inv) => {
+                        const isChosen = deductInvoiceId === inv.id;
+                        return (
+                          <button
+                            key={inv.id}
+                            type="button"
+                            onClick={() => {
+                              if (isChosen) {
+                                setDeductInvoiceId('');
+                              } else {
+                                setDeductInvoiceId(inv.id);
+                                setDeductCategory('Pending Invoice Settlement');
+                                setDeductAmount(String(inv.balanceDue));
+                                setDeductReason(`Settlement for ${inv.invoiceNumber}`);
+                              }
+                            }}
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              padding: '8px 12px',
+                              borderRadius: '8px',
+                              border: `1.5px solid ${isChosen ? '#2563eb' : '#e2e8f0'}`,
+                              background: isChosen ? '#eff6ff' : '#ffffff',
+                              cursor: 'pointer',
+                              fontSize: '12px',
+                              textAlign: 'left'
+                            }}
+                          >
+                            <span>
+                              <strong style={{ color: '#0f172a' }}>{inv.invoiceNumber}</strong>
+                              {inv.period ? ` · ${inv.period}` : ''}
+                            </span>
+                            <strong style={{ color: '#dc2626' }}>
+                              Due ₹{Number(inv.balanceDue).toLocaleString('en-IN')} {isChosen ? '✓' : ''}
+                            </strong>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="clean-form-group">
+                  <div className="form-label-row">
+                    <label className="clean-form-label">Select Deduction Amount</label>
+                    <span className="clean-form-optional">Quick preset</span>
+                  </div>
+                  <div className="topup-amount-chips-grid">
+                    {[200, 500, 1000, 1500, 2000].map((amt) => {
+                      const isSelected = deductAmount === String(amt);
+                      return (
+                        <button
+                          key={amt}
+                          type="button"
+                          className={`topup-amount-chip ${isSelected ? 'is-selected' : ''}`}
+                          onClick={() => setDeductAmount(String(amt))}
+                        >
+                          <span className="chip-symbol">₹</span>
+                          <span className="chip-num">{amt.toLocaleString('en-IN')}</span>
+                          {isSelected && <span className="chip-check">✓</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="clean-form-group">
+                  <label className="clean-form-label">Deduction Amount (₹) *</label>
+                  <div className="topup-input-currency-wrap">
+                    <span className="currency-adornment">₹</span>
+                    <input
+                      type="number"
+                      className="clean-form-input input-with-currency"
+                      placeholder="0.00"
+                      value={deductAmount}
+                      onChange={(e) => setDeductAmount(e.target.value)}
+                      required
+                      min="1"
+                      step="any"
+                    />
+                  </div>
+                </div>
+
+                <div className="clean-form-group">
+                  <label className="clean-form-label">Deduction Category *</label>
+                  <select
+                    className="clean-form-input clean-form-select"
+                    value={deductCategory}
+                    onChange={(e) => setDeductCategory(e.target.value)}
+                  >
+                    <option value="Pending Invoice Settlement">Pending Invoice / Lease Settlement</option>
+                    <option value="Lease / Rental Charge">Daily / Weekly Lease Rental Charge</option>
+                    <option value="Penalty / Traffic Challan">Penalty / Traffic Challan Recovery</option>
+                    <option value="EV Charging / Fuel">EV Charging / Fuel Deduction</option>
+                    <option value="Maintenance / Damage">Vehicle Maintenance / Damage Recovery</option>
+                    <option value="Other Adjustment">Other Operational Deduction</option>
+                  </select>
+                </div>
+
+                <div className="clean-form-group">
+                  <label className="clean-form-label">Reason / Notes</label>
+                  <input
+                    type="text"
+                    className="clean-form-input"
+                    placeholder="e.g. Daily lease adjustment or invoice payment"
+                    value={deductReason}
+                    onChange={(e) => setDeductReason(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="clean-modal-footer topup-modal-footer">
+                <button
+                  type="button"
+                  className="btn-modal-cancel"
+                  onClick={() => setShowDeductModal(false)}
+                  disabled={isProcessing}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn-modal-submit"
+                  style={{ background: 'linear-gradient(135deg, #dc2626, #b91c1c)', borderColor: '#dc2626' }}
+                  disabled={isProcessing}
+                >
+                  {isProcessing ? (
+                    <span>Processing Deduction...</span>
+                  ) : (
+                    <span>Deduct ₹{parseFloat(deductAmount || 0).toLocaleString('en-IN')} from Wallet →</span>
                   )}
                 </button>
               </div>

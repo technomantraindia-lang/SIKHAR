@@ -28,6 +28,31 @@ import {
 } from '../../services/api';
 import AdminOptionSelect from '../common/AdminOptionSelect';
 
+function formatShortDatePart(raw) {
+  if (!raw) return '';
+  const str = String(raw).trim();
+  const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const parsed = isoMatch
+    ? new Date(Number(isoMatch[1]), Number(isoMatch[2]) - 1, Number(isoMatch[3]))
+    : new Date(str);
+  if (Number.isNaN(parsed.getTime())) return str;
+  const day = String(parsed.getDate()).padStart(2, '0');
+  const month = parsed.toLocaleString('en-GB', { month: 'short' });
+  const year = String(parsed.getFullYear()).slice(-2);
+  return `${day} ${month} ${year}`;
+}
+
+function formatInvoicePeriodShort(inv) {
+  const startRaw = inv.startDate || inv.invoiceDate || inv.period;
+  const endRaw = inv.endDate || inv.dueDate || inv.invoiceDate || inv.period;
+  const startStr = formatShortDatePart(startRaw);
+  const endStr = formatShortDatePart(endRaw);
+  if (startStr && endStr) {
+    return `${startStr} – ${endStr}`;
+  }
+  return startStr || endStr || inv.period || '—';
+}
+
 export default function InvoicesPage({ onNavigate, onBackToDashboard }) {
   const [loading, setLoading] = useState(true);
   const [invoices, setInvoices] = useState([]);
@@ -202,7 +227,7 @@ export default function InvoicesPage({ onNavigate, onBackToDashboard }) {
       </div>
 
       {/* Metric Highlight Cards */}
-      <div className="assignment-stats-strip">
+      <div className="assignment-stats-strip four-col">
         <div className="assignment-stat-card">
           <div className="stat-card-top">
             <span className="stat-card-label">TOTAL BILLED (INVOICED)</span>
@@ -210,9 +235,9 @@ export default function InvoicesPage({ onNavigate, onBackToDashboard }) {
               <Receipt size={16} />
             </div>
           </div>
-          <div className="stat-card-val">₹{(summary.totalBilled || 6400).toLocaleString('en-IN')}</div>
+          <div className="stat-card-val">₹{(summary.totalBilled ?? 0).toLocaleString('en-IN')}</div>
           <div className="stat-card-subline">
-            Across {invoices.length} commercial rental invoices
+            Across {summary.totalInvoices ?? invoices.length} commercial rental invoices
           </div>
         </div>
 
@@ -224,10 +249,10 @@ export default function InvoicesPage({ onNavigate, onBackToDashboard }) {
             </div>
           </div>
           <div className="stat-card-val" style={{ color: '#047857' }}>
-            ₹{(summary.totalCollected || 2400).toLocaleString('en-IN')}
+            ₹{(summary.totalCollected ?? 0).toLocaleString('en-IN')}
           </div>
           <div className="stat-card-subline">
-            {summary.paidCount || 2} invoices paid &amp; settled
+            {summary.paidCount ?? 0} invoices paid &amp; settled
           </div>
         </div>
 
@@ -239,10 +264,10 @@ export default function InvoicesPage({ onNavigate, onBackToDashboard }) {
             </div>
           </div>
           <div className="stat-card-val" style={{ color: '#b45309' }}>
-            ₹{(summary.totalPending || 4000).toLocaleString('en-IN')}
+            ₹{(summary.totalPending ?? 0).toLocaleString('en-IN')}
           </div>
           <div className="stat-card-subline">
-            {summary.overdueCount || 4} invoices pending payment
+            {summary.overdueCount ?? 0} invoices pending payment
           </div>
         </div>
 
@@ -254,7 +279,7 @@ export default function InvoicesPage({ onNavigate, onBackToDashboard }) {
             </div>
           </div>
           <div className="stat-card-val">
-            ₹{Math.round((summary.totalBilled || 6400) * 0.05).toLocaleString('en-IN')}
+            ₹{Math.round((summary.totalBilled ?? 0) * 0.05).toLocaleString('en-IN')}
           </div>
           <div className="stat-card-subline">
             SAC Code 996601 (Commercial Passenger)
@@ -330,7 +355,6 @@ export default function InvoicesPage({ onNavigate, onBackToDashboard }) {
                 <th>Customer / Driver</th>
                 <th>Vehicle Asset</th>
                 <th>Period Date</th>
-                <th>Taxable Base + GST</th>
                 <th>Total Value</th>
                 <th>Status</th>
                 <th style={{ textAlign: 'right', paddingRight: '20px' }}>Collections &amp; Actions</th>
@@ -395,13 +419,10 @@ export default function InvoicesPage({ onNavigate, onBackToDashboard }) {
                       </div>
                       <div className="sub-cell-text">{inv.vehicleModel}</div>
                     </td>
-                    <td>
-                      <strong>{inv.period}</strong>
-                      <div className="sub-cell-text">{inv.notes || 'Daily Lease'}</div>
-                    </td>
-                    <td>
-                      <div>Base: ₹{inv.baseAmount?.toLocaleString('en-IN')}</div>
-                      <div className="sub-cell-text">GST 5%: ₹{inv.gstAmount?.toLocaleString('en-IN')}</div>
+                    <td style={{ whiteSpace: 'nowrap' }}>
+                      <strong style={{ fontSize: '12.5px', color: '#0f172a' }}>
+                        {formatInvoicePeriodShort(inv)}
+                      </strong>
                     </td>
                     <td>
                       <strong style={{ fontSize: '14px', color: isPaid ? '#047857' : '#0f172a' }}>

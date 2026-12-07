@@ -31,6 +31,7 @@ import {
   signLeaseAgreementApi,
   confirmLeaseDepositApi,
   activateLeaseApi,
+  endLeaseApi,
   fetchDriversApi,
   fetchFleetTowerApi,
   fetchAssignmentsApi
@@ -39,7 +40,37 @@ import AdminOptionSelect from '../common/AdminOptionSelect';
 import CommercialLeaseAgreementPreviewModal from './CommercialLeaseAgreementPreviewModal';
 import DocumentOcrScannerModal from '../common/DocumentOcrScannerModal';
 
-const LEASE_DRAFT_STORAGE_KEY = 'sikhar_booking_lease_draft_v1';
+const LEASE_DRAFT_STORAGE_KEY = 'sikhar_booking_lease_draft_v2';
+const LEGACY_LEASE_DRAFT_STORAGE_KEY = 'sikhar_booking_lease_draft_v1';
+
+function formatLeaseDate(value) {
+  if (!value) return 'Not set';
+  const str = String(value).trim();
+  const match = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (match) {
+    const dt = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+    return dt.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  }
+  const parsed = new Date(str);
+  if (Number.isNaN(parsed.getTime())) return str;
+  return parsed.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function getLocalTodayIso() {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function calculateLeaseDays(startStr, endStr) {
+  if (!startStr || !endStr || endStr < startStr) return 0;
+  const s = new Date(`${startStr}T00:00:00`);
+  const e = new Date(`${endStr}T00:00:00`);
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return 0;
+  return Math.round((e - s) / (1000 * 60 * 60 * 24)) + 1;
+}
 
 export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
   const [loading, setLoading] = useState(true);
@@ -102,7 +133,8 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
   const [driverSharePercent, setDriverSharePercent] = useState(75);
   const [sikharSharePercent, setSikharSharePercent] = useState(25);
   const [rapidoDriverId, setRapidoDriverId] = useState('RAPIDO-RJ1024');
-  const [billingStartDate, setBillingStartDate] = useState(new Date().toISOString().split('T')[0]);
+  const [billingStartDate, setBillingStartDate] = useState(getLocalTodayIso());
+  const [leaseEndDate, setLeaseEndDate] = useState('');
 
   // Step 3: Vehicle Inventory Selection
   const [selectedVehicleReg, setSelectedVehicleReg] = useState('');
@@ -163,6 +195,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
     sikharSharePercent,
     rapidoDriverId,
     billingStartDate,
+    leaseEndDate,
     selectedVehicleReg,
     selectedVehicleObj,
     assignedVehicleSource,
@@ -174,6 +207,8 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
 
   useEffect(() => {
     try {
+      // Remove legacy draft key so stale preselected drivers are never restored on empty search
+      localStorage.removeItem(LEGACY_LEASE_DRAFT_STORAGE_KEY);
       const saved = localStorage.getItem(LEASE_DRAFT_STORAGE_KEY);
       if (!saved) return;
       const draft = JSON.parse(saved);
@@ -181,17 +216,28 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
 
       setActiveTab('new');
       if (draft.wizardStep) setWizardStep(draft.wizardStep);
-      if (draft.driverSearchQuery !== undefined) setDriverSearchQuery(draft.driverSearchQuery);
-      if (draft.selectedDriverId !== undefined) setSelectedDriverId(draft.selectedDriverId);
-      if (draft.customerName !== undefined) setCustomerName(draft.customerName);
-      if (draft.customerPhone !== undefined) setCustomerPhone(draft.customerPhone);
-      if (draft.aadhaar !== undefined) setAadhaar(draft.aadhaar);
-      if (draft.isAadhaarVerified !== undefined) setIsAadhaarVerified(draft.isAadhaarVerified);
-      if (draft.drivingLicence !== undefined) setDrivingLicence(draft.drivingLicence);
-      if (draft.referenceName !== undefined) setReferenceName(draft.referenceName);
-      if (draft.referencePhone !== undefined) setReferencePhone(draft.referencePhone);
-      if (draft.address !== undefined) setAddress(draft.address);
-      if (draft.hasLivePhoto !== undefined) setHasLivePhoto(draft.hasLivePhoto);
+
+      const hasSearchText = Boolean(draft.driverSearchQuery && String(draft.driverSearchQuery).trim().length > 0);
+      if (hasSearchText) {
+        setDriverSearchQuery(draft.driverSearchQuery);
+        if (draft.selectedDriverId !== undefined) setSelectedDriverId(draft.selectedDriverId);
+        if (draft.customerName !== undefined) setCustomerName(draft.customerName);
+        if (draft.customerPhone !== undefined) setCustomerPhone(draft.customerPhone);
+        if (draft.aadhaar !== undefined) setAadhaar(draft.aadhaar);
+        if (draft.isAadhaarVerified !== undefined) setIsAadhaarVerified(draft.isAadhaarVerified);
+        if (draft.drivingLicence !== undefined) setDrivingLicence(draft.drivingLicence);
+        if (draft.referenceName !== undefined) setReferenceName(draft.referenceName);
+        if (draft.referencePhone !== undefined) setReferencePhone(draft.referencePhone);
+        if (draft.address !== undefined) setAddress(draft.address);
+        if (draft.hasLivePhoto !== undefined) setHasLivePhoto(draft.hasLivePhoto);
+        if (draft.selectedVehicleReg !== undefined) setSelectedVehicleReg(draft.selectedVehicleReg);
+        if (draft.selectedVehicleObj !== undefined) setSelectedVehicleObj(draft.selectedVehicleObj);
+        if (draft.assignedVehicleSource !== undefined) setAssignedVehicleSource(draft.assignedVehicleSource);
+        if (draft.isEditingDetails !== undefined) setIsEditingDetails(draft.isEditingDetails);
+      } else {
+        setWizardStep(1);
+      }
+
       if (draft.dealType !== undefined) setDealType(draft.dealType);
       if (draft.billingFrequency !== undefined) setBillingFrequency(draft.billingFrequency);
       if (draft.rateAmount !== undefined) setRateAmount(draft.rateAmount);
@@ -201,13 +247,10 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
       if (draft.sikharSharePercent !== undefined) setSikharSharePercent(draft.sikharSharePercent);
       if (draft.rapidoDriverId !== undefined) setRapidoDriverId(draft.rapidoDriverId);
       if (draft.billingStartDate !== undefined) setBillingStartDate(draft.billingStartDate);
-      if (draft.selectedVehicleReg !== undefined) setSelectedVehicleReg(draft.selectedVehicleReg);
-      if (draft.selectedVehicleObj !== undefined) setSelectedVehicleObj(draft.selectedVehicleObj);
-      if (draft.assignedVehicleSource !== undefined) setAssignedVehicleSource(draft.assignedVehicleSource);
-      if (draft.isAgreementSigned !== undefined) setIsAgreementSigned(draft.isAgreementSigned);
-      if (draft.isDepositConfirmed !== undefined) setIsDepositConfirmed(draft.isDepositConfirmed);
-      if (draft.depositReceiptRef !== undefined) setDepositReceiptRef(draft.depositReceiptRef);
-      if (draft.isEditingDetails !== undefined) setIsEditingDetails(draft.isEditingDetails);
+      if (draft.leaseEndDate !== undefined) setLeaseEndDate(draft.leaseEndDate);
+      if (hasSearchText && draft.isAgreementSigned !== undefined) setIsAgreementSigned(draft.isAgreementSigned);
+      if (hasSearchText && draft.isDepositConfirmed !== undefined) setIsDepositConfirmed(draft.isDepositConfirmed);
+      if (hasSearchText && draft.depositReceiptRef !== undefined) setDepositReceiptRef(draft.depositReceiptRef);
     } catch (error) {
       console.warn('Could not restore the lease draft:', error);
     } finally {
@@ -341,6 +384,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
   const handleClearDriverSelection = () => {
     setSelectedDriverId('');
     setDriverSearchQuery('');
+    setIsDriverDropdownOpen(false);
     setCustomerName('');
     setCustomerPhone('');
     setAadhaar('');
@@ -351,21 +395,23 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
     setSelectedVehicleReg('');
     setSelectedVehicleObj(null);
     setAssignedVehicleSource('');
-    setIsEditingDetails(true);
+    setIsEditingDetails(false);
   };
 
   const resetLeaseWizard = () => {
     clearLeaseDraft();
     handleClearDriverSelection();
     setDriverSearchQuery('');
-    setDealType('');
+    setDealType('Fixed Lease');
     setBillingFrequency('Daily');
     setRateAmount(1000);
-    setTaxPercent('');
+    setTaxPercent(5);
     setSecurityDeposit('');
     setDriverSharePercent(75);
     setSikharSharePercent(25);
     setRapidoDriverId('');
+    setBillingStartDate(getLocalTodayIso());
+    setLeaseEndDate('');
     setIsAgreementSigned(false);
     setIsDepositConfirmed(false);
     setDepositReceiptRef('');
@@ -465,6 +511,20 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
     }
   };
 
+  const handleEndLease = async (leaseId) => {
+    try {
+      setLoading(true);
+      const res = await endLeaseApi(leaseId, 'Ended by Administrator');
+      showToast(`✓ ${res.message || 'Lease ended and vehicle released to yard.'}`);
+      await loadData();
+    } catch (err) {
+      console.error('End lease error:', err);
+      alert(err.message || 'Failed to end lease.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   // Handle vehicle selection
   const handleSelectVehicle = (v) => {
     setSelectedVehicleReg(v.registration);
@@ -512,6 +572,14 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
       alert('Please complete the lease model, billing frequency, rate, and security deposit.');
       return;
     }
+    if (!billingStartDate || !leaseEndDate) {
+      alert('Please select both the Lease Start Date and Lease End Date.');
+      return;
+    }
+    if (leaseEndDate < billingStartDate) {
+      alert('Lease End Date cannot be earlier than the Lease Start Date.');
+      return;
+    }
     if (!isAgreementSigned) {
       alert('Agreement must be signed before activation.');
       return;
@@ -547,6 +615,8 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
         driverId: selectedDriverId || '',
         driverName: customerName,
         driverPhone: customerPhone,
+        startDate: billingStartDate,
+        endDate: leaseEndDate,
         autoActivate: true
       };
 
@@ -588,6 +658,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
   const filteredLeases = leases.filter((l) => {
     if (statusFilter === 'active' && l.status !== 'Active') return false;
     if (statusFilter === 'pending' && !l.status?.toLowerCase().includes('pending')) return false;
+    if (statusFilter === 'ended' && l.status !== 'Ended' && l.status !== 'Expired') return false;
 
     if (dealFilter === 'fixed' && !l.dealType?.toLowerCase().includes('fixed')) return false;
     if (dealFilter === 'revenue' && !l.dealType?.toLowerCase().includes('revenue')) return false;
@@ -640,9 +711,6 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
           <h1 className="executive-greeting" style={{ marginTop: '4px' }}>
             Bookings &amp; Commercial Fleet Leases
           </h1>
-          <div className="executive-subline">
-            Fixed Daily Subscriptions · Rapido Revenue Share (75/25%) · 5-Stage Gate Activation Protocol · Escrow Deposits
-          </div>
         </div>
 
         <div className="command-actions-row">
@@ -776,6 +844,15 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                   }}
                 >
                   Pending ({leases.filter(l => l.status?.toLowerCase().includes('pending')).length})
+                </button>
+                <button
+                  className={`pill-filter-btn ${statusFilter === 'ended' ? 'active' : ''}`}
+                  onClick={() => {
+                    setStatusFilter('ended');
+                    setCurrentPage(1);
+                  }}
+                >
+                  Ended ({leases.filter(l => l.status === 'Ended' || l.status === 'Expired').length})
                 </button>
               </div>
 
@@ -933,12 +1010,22 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                         </td>
                         <td>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'flex-start' }}>
-                            <span className={`status-pill ${l.status === 'Active' ? 'good' : 'warn'}`}>
+                            <span
+                              className={`status-pill ${l.status === 'Active' ? 'good' : (l.status === 'Ended' || l.status === 'Expired') ? '' : 'warn'}`}
+                              style={(l.status === 'Ended' || l.status === 'Expired') ? { background: '#f1f5f9', color: '#475569', borderColor: '#cbd5e1' } : undefined}
+                            >
                               {l.status}
                             </span>
-                            <span className="sub-cell-text" style={{ fontSize: '11px' }}>
-                              {l.agreementSigned ? '✓ Signed (v1.0)' : 'Pending Signature'}
-                            </span>
+                            {(l.startDate || l.endDate) && (
+                              <span className="sub-cell-text" style={{ fontSize: '11px', color: '#475569' }}>
+                                {formatLeaseDate(l.startDate)} → {formatLeaseDate(l.endDate)}
+                              </span>
+                            )}
+                            {l.status === 'Active' && l.endDate && String(l.endDate).slice(0, 10) === getLocalTodayIso() && (
+                              <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#b45309' }}>
+                                Ends Today
+                              </span>
+                            )}
                           </div>
                         </td>
                         <td style={{ textAlign: 'right' }}>
@@ -1052,12 +1139,11 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
            TAB 2: 5-STAGE LEASE CREATION WIZARD (FLOW 1 - PDF PAGE 5)
            ======================================================== */
         <div className="assignment-wizard-container">
-          <div className="wizard-header-banner">
+          <div className="wizard-header-banner" style={{ padding: '16px 20px', marginBottom: '16px' }}>
             <div>
-              <div className="wizard-badge">EXECUTIVE GATE ACTIVATION (PDF FLOW 1)</div>
-              <h2 className="wizard-title">Customer to Active Commercial Lease</h2>
-              <p className="wizard-desc">
-                Follow the institutional 5-stage protocol: Customer &amp; Driver KYC → Deal Terms → Vehicle Inventory Reservation → Agreement Signing &amp; Escrow Deposit → Handover &amp; Lease Activation.
+              <h2 className="wizard-title" style={{ marginBottom: '4px' }}>Create Commercial Lease</h2>
+              <p className="wizard-desc" style={{ margin: 0 }}>
+                Select driver, set lease rate, reserve vehicle, and activate agreement.
               </p>
             </div>
             <button
@@ -1158,6 +1244,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                               setCustomerName(asg.driverName || '');
                               setCustomerPhone(asg.driverPhone || '');
                               setSelectedDriverId(asg.driverId);
+                              setDriverSearchQuery(asg.driverName || '');
                               if (asg.assignedVehicle) {
                                 setSelectedVehicleReg(asg.assignedVehicle.registration);
                                 setSelectedVehicleObj(asg.assignedVehicle);
@@ -1222,39 +1309,44 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                 </div>
 
                 {/* Search Input & Live Autocomplete Dropdown */}
-                <div className="driver-search-typeahead-wrapper">
+                <div className="driver-search-typeahead-wrapper" style={{ maxWidth: '380px' }}>
                   <div className="driver-search-input-box">
-                    <Search size={16} color="#64748b" className="search-box-icon" />
+                    <Search size={15} color="#64748b" className="search-box-icon" />
                     <input
                       type="text"
                       className="driver-search-input"
                       value={driverSearchQuery}
                       onChange={(e) => {
-                        setDriverSearchQuery(e.target.value);
-                        setIsDriverDropdownOpen(true);
+                        const nextVal = e.target.value;
+                        setDriverSearchQuery(nextVal);
+                        setIsDriverDropdownOpen(nextVal.trim().length > 0);
+                        if (nextVal.trim() === '' && (selectedDriverId || customerName)) {
+                          handleClearDriverSelection();
+                        }
                       }}
-                      onFocus={() => setIsDriverDropdownOpen(true)}
-                      placeholder="Type driver name (e.g. Sumit, Raj Kumar, Amit, Vikas) or mobile number..."
+                      onFocus={() => {
+                        if (driverSearchQuery.trim().length > 0) {
+                          setIsDriverDropdownOpen(true);
+                        }
+                      }}
+                      placeholder="Type driver name or mobile number..."
                     />
                     {driverSearchQuery && (
                       <button
                         type="button"
                         className="search-clear-btn"
-                        onClick={() => {
-                          setDriverSearchQuery('');
-                          setIsDriverDropdownOpen(true);
-                        }}
+                        onClick={handleClearDriverSelection}
                       >
                         ×
                       </button>
                     )}
                   </div>
 
-                  {/* Autocomplete Suggestions Dropdown */}
-                  {isDriverDropdownOpen && (
+                  {/* Autocomplete Suggestions Dropdown (shown only when typing) */}
+                  {isDriverDropdownOpen && driverSearchQuery.trim().length > 0 && (
                     <div className="driver-typeahead-dropdown">
                       <div className="dropdown-header-label">
-                        <span>Matching Registered Drivers ({filteredDrivers.length})</span>
+                        <span>Matching Drivers ({filteredDrivers.length})</span>
                         <button
                           type="button"
                           className="dropdown-close-btn"
@@ -1265,7 +1357,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                       </div>
                       {filteredDrivers.length === 0 ? (
                         <div className="dropdown-empty-state">
-                          <span>No registered drivers found matching "{driverSearchQuery}".</span>
+                          <span>No registered drivers found matching &ldquo;{driverSearchQuery}&rdquo;.</span>
                         </div>
                       ) : (
                         <div className="dropdown-items-scroll">
@@ -1293,12 +1385,11 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                                     {hasAssignedCar ? (
                                       <span className="driver-veh-assigned-pill" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
                                         <span className="badge-assigned-signed">✓ ASSIGNED</span>
-                                        <span>🚗 {d.vehicle.registration} ({d.vehicle.model || 'Car'})</span>
+                                        <span>{d.vehicle.registration}</span>
                                       </span>
                                     ) : (
                                       <span className="driver-veh-unassigned-pill" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
-                                        <span className="badge-not-assigned">⚠️ NOT ASSIGNED</span>
-                                        <span>(Standby Driver)</span>
+                                        <span className="badge-not-assigned">NOT ASSIGNED</span>
                                       </span>
                                     )}
                                   </div>
@@ -1315,74 +1406,59 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                       )}
                     </div>
                   )}
-
-                  {/* Quick Driver Chips for 1-Click Fast Selection */}
-                  <div className="driver-quick-chips-row">
-                    <span className="chips-label">Quick Select:</span>
-                    {drivers.slice(0, 6).map((d) => (
-                      <button
-                        key={d.id || d.name}
-                        type="button"
-                        className={`driver-chip-btn ${selectedDriverId === d.id ? 'active' : ''}`}
-                        onClick={() => handleSelectDriver(d)}
-                      >
-                        <span>{d.name}</span>
-                        {d.vehicle?.registration && d.vehicle.registration !== 'Unassigned' && (
-                          <span className="chip-plate-sub">({d.vehicle.registration})</span>
-                        )}
-                      </button>
-                    ))}
-                  </div>
                 </div>
               </div>
 
-              {/* Admin Data Mode Banner: Locked (Read-Only) vs. Edit Mode */}
-              <div className={`lease-data-lock-banner ${isEditingDetails ? 'editing-mode' : 'locked-mode'}`}>
-                <div className="lock-banner-left">
-                  <div className="lock-banner-icon">
-                    {isEditingDetails ? <Unlock size={18} color="#d97706" /> : <Lock size={18} color="#059669" />}
+              {/* Only show Customer & Driver KYC Profile + Assigned Vehicle AFTER admin selects a driver */}
+              {selectedDriverId && (
+                <>
+                  {/* Admin Data Mode Banner: Locked (Read-Only) vs. Edit Mode */}
+                  <div className={`lease-data-lock-banner ${isEditingDetails ? 'editing-mode' : 'locked-mode'}`}>
+                    <div className="lock-banner-left">
+                      <div className="lock-banner-icon">
+                        {isEditingDetails ? <Unlock size={18} color="#d97706" /> : <Lock size={18} color="#059669" />}
+                      </div>
+                      <div>
+                        <h4 className="lock-banner-title">
+                          {isEditingDetails
+                            ? 'Administrative Edit Mode Active'
+                            : 'Auto-Fetched Details Locked (Direct from Registry)'}
+                        </h4>
+                        <p className="lock-banner-desc">
+                          {isEditingDetails
+                            ? 'You can now modify driver KYC or assigned vehicle details below if an error was made during initial registration.'
+                            : 'Driver KYC and assigned vehicle details are populated and locked by default so no manual typing is required.'}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="lock-banner-right">
+                      {isEditingDetails ? (
+                        <button
+                          type="button"
+                          className="btn btn-lock-save"
+                          onClick={() => {
+                            setIsEditingDetails(false);
+                            showToast('🔒 Edits saved and locked for lease activation.');
+                          }}
+                        >
+                          <Lock size={14} />
+                          <span>Lock &amp; Save Edits</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-unlock-edit"
+                          onClick={() => setIsEditingDetails(true)}
+                        >
+                          <Edit size={14} />
+                          <span>Edit Details</span>
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div>
-                    <h4 className="lock-banner-title">
-                      {isEditingDetails
-                        ? 'Administrative Edit Mode Active'
-                        : 'Auto-Fetched Details Locked (Direct from Registry)'}
-                    </h4>
-                    <p className="lock-banner-desc">
-                      {isEditingDetails
-                        ? 'You can now modify driver KYC or assigned vehicle details below if an error was made during initial registration.'
-                        : 'Driver KYC and assigned vehicle details are populated and locked by default so no manual typing is required.'}
-                    </p>
-                  </div>
-                </div>
-                <div className="lock-banner-right">
-                  {isEditingDetails ? (
-                    <button
-                      type="button"
-                      className="btn btn-lock-save"
-                      onClick={() => {
-                        setIsEditingDetails(false);
-                        showToast('🔒 Edits saved and locked for lease activation.');
-                      }}
-                    >
-                      <Lock size={14} />
-                      <span>Lock &amp; Save Edits</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn btn-unlock-edit"
-                      onClick={() => setIsEditingDetails(true)}
-                    >
-                      <Edit size={14} />
-                      <span>✏️ Edit Details</span>
-                    </button>
-                  )}
-                </div>
-              </div>
 
-              {/* TWO COLUMN GRID: DRIVER KYC & ASSIGNED VEHICLE */}
-              <div className="assignment-grid-columns">
+                  {/* TWO COLUMN GRID: DRIVER KYC & ASSIGNED VEHICLE */}
+                  <div className="assignment-grid-columns">
                 {/* COLUMN 1: DRIVER PROFILE & KYC */}
                 <div className="assignment-section-box">
                   <div className="section-box-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -1391,19 +1467,6 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                       <h3>Customer &amp; Driver KYC Profile</h3>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      <button
-                        type="button"
-                        className="btn secondary small"
-                        style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11px', padding: '4px 9px', background: '#f0f9ff', color: '#0284c7', borderColor: '#bae6fd' }}
-                        onClick={() => {
-                          setOcrTargetType('all');
-                          setShowOcrScannerModal(true);
-                        }}
-                        title="Scan Document with AI OCR (Upload or Camera)"
-                      >
-                        <Scan size={13} color="#0284c7" />
-                        <span>📷 Document OCR</span>
-                      </button>
                       {isEditingDetails ? (
                         <span className="badge-edit-mode">Editable</span>
                       ) : (
@@ -1539,32 +1602,8 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                         </div>
 
                         <div className="locked-field-card full-span">
-                          <span className="locked-field-label">Guarantor / Reference Contact</span>
-                          <div className="locked-field-val-row">
-                            <span className="font-semibold">{referenceName || 'Guarantor on file'}</span>
-                            <span className="font-mono text-muted">{referencePhone}</span>
-                          </div>
-                        </div>
-
-                        <div className="locked-field-card full-span">
                           <span className="locked-field-label">Registered Residential Address</span>
                           <p className="locked-address-text">{address || 'Registered Address in Hub Registry'}</p>
-                        </div>
-                      </div>
-
-                      {/* Verification Status Badges */}
-                      <div className="kyc-checklist-grid" style={{ marginTop: '12px' }}>
-                        <div className="kyc-check-pill good">
-                          <span>✓ Mobile OTP Cleared</span>
-                        </div>
-                        <div className="kyc-check-pill good">
-                          <span>✓ Aadhaar KYC Verified</span>
-                        </div>
-                        <div className="kyc-check-pill good">
-                          <span>✓ Commercial DL Verified</span>
-                        </div>
-                        <div className="kyc-check-pill good">
-                          <span>✓ Live Photo Biometrics Cleared</span>
                         </div>
                       </div>
                     </div>
@@ -1666,23 +1705,13 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
 
                           <div className="locked-veh-meta-grid">
                             <div className="locked-veh-meta-item">
-                              <span className="meta-item-lbl">Odometer</span>
-                              <span className="meta-item-val">{selectedVehicleObj?.odometer || '18,400 km'}</span>
-                            </div>
-                            <div className="locked-veh-meta-item">
                               <span className="meta-item-lbl">Assigned Hub / Yard</span>
-                              <span className="meta-item-val">{selectedVehicleObj?.location || 'Gurgaon Central Yard'}</span>
+                              <span className="meta-item-val">{selectedVehicleObj?.hub || selectedVehicleObj?.location || 'Central Yard'}</span>
                             </div>
                             <div className="locked-veh-meta-item">
                               <span className="meta-item-lbl">Assignment Status</span>
                               <span className="meta-item-val text-emerald">
                                 ✓ {selectedVehicleObj?.status || 'Assigned 1:1'}
-                              </span>
-                            </div>
-                            <div className="locked-veh-meta-item">
-                              <span className="meta-item-lbl">Linking Channel</span>
-                              <span className="meta-item-val text-indigo">
-                                Add Driver / Assignment Tower
                               </span>
                             </div>
                           </div>
@@ -1726,24 +1755,26 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                 </div>
               </div>
 
-              <div className="assignment-submit-bar">
-                <span className="dispatch-summary-text">
-                  Step 1 of 5: Customer identity &amp; assigned vehicle verified. Ready to configure commercial deal terms.
-                </span>
-                <button
-                  type="button"
-                  className="btn primary"
-                  onClick={() => {
-                    if (!customerName.trim()) {
-                      alert('Please select or enter a Customer / Driver name.');
-                      return;
-                    }
-                    setWizardStep(2);
-                  }}
-                >
-                  <span>Continue to Deal Terms →</span>
-                </button>
-              </div>
+                  <div className="assignment-submit-bar">
+                    <span className="dispatch-summary-text">
+                      Step 1 of 5: Customer identity &amp; assigned vehicle verified. Ready to configure commercial deal terms.
+                    </span>
+                    <button
+                      type="button"
+                      className="btn primary"
+                      onClick={() => {
+                        if (!customerName.trim()) {
+                          alert('Please select or enter a Customer / Driver name.');
+                          return;
+                        }
+                        setWizardStep(2);
+                      }}
+                    >
+                      <span>Continue to Deal Terms →</span>
+                    </button>
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -1840,16 +1871,29 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                   </div>
 
                   <div className="assignment-section-box">
-                    <h4 className="meta-card-subheading">Recurring Billing Schedule</h4>
+                    <h4 className="meta-card-subheading">Recurring Billing &amp; Lease Duration</h4>
 
-                    <div className="form-field-group">
-                      <label className="input-label">Billing Start Date *</label>
-                      <input
-                        type="date"
-                        className="styled-input-text"
-                        value={billingStartDate}
-                        onChange={(e) => setBillingStartDate(e.target.value)}
-                      />
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '12px' }}>
+                      <div className="form-field-group">
+                        <label className="input-label">Billing Start Date *</label>
+                        <input
+                          type="date"
+                          className="styled-input-text"
+                          value={billingStartDate}
+                          onChange={(e) => setBillingStartDate(e.target.value)}
+                        />
+                      </div>
+
+                      <div className="form-field-group">
+                        <label className="input-label">Lease End Date *</label>
+                        <input
+                          type="date"
+                          className="styled-input-text"
+                          value={leaseEndDate}
+                          min={billingStartDate || undefined}
+                          onChange={(e) => setLeaseEndDate(e.target.value)}
+                        />
+                      </div>
                     </div>
 
                     <div className="summary-deal-preview-box">
@@ -1862,8 +1906,12 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                         <strong>₹{(Math.round((rateAmount * 0.05) * 100) / 100).toLocaleString('en-IN')}</strong>
                       </div>
                       <div className="summary-row">
-                        <span>Recurring Invoices:</span>
-                        <strong>Generated daily on billing date</strong>
+                        <span>Lease Period:</span>
+                        <strong>
+                          {leaseEndDate && calculateLeaseDays(billingStartDate, leaseEndDate) > 0
+                            ? `${calculateLeaseDays(billingStartDate, leaseEndDate)} Days (Auto-ends after ${formatLeaseDate(leaseEndDate)})`
+                            : 'Select Lease End Date'}
+                        </strong>
                       </div>
                     </div>
                   </div>
@@ -1909,7 +1957,30 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                   </div>
 
                   <div className="assignment-section-box">
-                    <h4 className="meta-card-subheading">Illustrative Settlement Preview</h4>
+                    <h4 className="meta-card-subheading">Lease Duration &amp; Settlement Preview</h4>
+
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '12px' }}>
+                      <div className="form-field-group">
+                        <label className="input-label">Lease Start Date *</label>
+                        <input
+                          type="date"
+                          className="styled-input-text"
+                          value={billingStartDate}
+                          onChange={(e) => setBillingStartDate(e.target.value)}
+                        />
+                      </div>
+
+                      <div className="form-field-group">
+                        <label className="input-label">Lease End Date *</label>
+                        <input
+                          type="date"
+                          className="styled-input-text"
+                          value={leaseEndDate}
+                          min={billingStartDate || undefined}
+                          onChange={(e) => setLeaseEndDate(e.target.value)}
+                        />
+                      </div>
+                    </div>
 
                     <div className="summary-deal-preview-box">
                       <div className="summary-row">
@@ -1917,12 +1988,16 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                         <strong>₹10,000</strong>
                       </div>
                       <div className="summary-row">
-                        <span>Driver Payout (75%):</span>
-                        <strong style={{ color: '#047857' }}>₹7,500 credited to wallet</strong>
+                        <span>Driver Payout ({driverSharePercent}%):</span>
+                        <strong style={{ color: '#047857' }}>₹{Math.round(10000 * (Number(driverSharePercent) / 100)).toLocaleString('en-IN')} credited to wallet</strong>
                       </div>
                       <div className="summary-row">
-                        <span>Sikhar Retained (25%):</span>
-                        <strong style={{ color: '#1868f0' }}>₹2,500 fleet operational fee</strong>
+                        <span>Lease Period:</span>
+                        <strong>
+                          {leaseEndDate && calculateLeaseDays(billingStartDate, leaseEndDate) > 0
+                            ? `${calculateLeaseDays(billingStartDate, leaseEndDate)} Days (Ends ${formatLeaseDate(leaseEndDate)})`
+                            : 'Select Lease End Date'}
+                        </strong>
                       </div>
                     </div>
 
@@ -1947,7 +2022,17 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                 <button
                   type="button"
                   className="btn primary"
-                  onClick={() => setWizardStep(3)}
+                  onClick={() => {
+                    if (!billingStartDate || !leaseEndDate) {
+                      alert('Please select both the Lease Start Date and Lease End Date.');
+                      return;
+                    }
+                    if (leaseEndDate < billingStartDate) {
+                      alert('Lease End Date cannot be earlier than the Start Date.');
+                      return;
+                    }
+                    setWizardStep(3);
+                  }}
                 >
                   <span>Continue to Vehicle Selection →</span>
                 </button>
@@ -1993,39 +2078,80 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                   </div>
                 )}
 
-                <div className="fleet-selection-inventory-grid">
-                  {vehicles.map((v) => {
-                    const isSelected = selectedVehicleReg === v.registration;
-                    return (
-                      <div
-                        key={v.id || v.registration}
-                        className={`inventory-vehicle-card ${isSelected ? 'is-selected' : ''}`}
-                        onClick={() => handleSelectVehicle(v)}
-                      >
-                        <div className="veh-card-top">
-                          <span className="veh-reg-badge primary">{v.registration}</span>
-                          <span className={`fuel-type-pill ${v.type ? v.type.toLowerCase() : 'cng'}`}>
-                            {v.type || 'CNG'}
-                          </span>
-                        </div>
-                        <h4 className="veh-model-title">{v.model}</h4>
-                        <div className="veh-meta-stats">
-                          <span>Meter: {v.odometer || '18,400 km'}</span>
-                          <span>Location: {v.location || 'Central Yard'}</span>
-                        </div>
-                        <div className="veh-status-row">
-                          <span className={`status-pill ${v.status === 'Ready to Deploy' ? 'good' : 'warn'}`}>
-                            {v.status || 'Available'}
-                          </span>
-                          {isSelected && (
-                            <span className="selected-tag-badge">
-                              ✓ Reserved {assignedVehicleSource ? '(Auto-Linked)' : ''}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
+                <div className="table-wrapper" style={{ marginTop: '8px', marginBottom: 0 }}>
+                  <table className="enterprise-table clean-leases-table">
+                    <thead>
+                      <tr>
+                        <th>Registration Plate</th>
+                        <th>Vehicle Model</th>
+                        <th>Fuel Type</th>
+                        <th>Hub / Location</th>
+                        <th>Status</th>
+                        <th style={{ textAlign: 'right' }}>Select</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[...vehicles]
+                        .sort((a, b) => {
+                          const aReady = a.status === 'Ready to Deploy' ? 0 : 1;
+                          const bReady = b.status === 'Ready to Deploy' ? 0 : 1;
+                          return aReady - bReady;
+                        })
+                        .map((v) => {
+                        const isSelected = selectedVehicleReg === v.registration;
+                        return (
+                          <tr
+                            key={v.id || v.registration}
+                            className="interactive-table-row"
+                            onClick={() => handleSelectVehicle(v)}
+                            style={{
+                              cursor: 'pointer',
+                              background: isSelected ? '#eff6ff' : undefined
+                            }}
+                          >
+                            <td>
+                              <span className="veh-reg-badge primary">{v.registration}</span>
+                            </td>
+                            <td>
+                              <strong style={{ color: '#0f172a' }}>{v.model}</strong>
+                            </td>
+                            <td>
+                              <span className={`fuel-type-pill ${v.type ? v.type.toLowerCase() : 'cng'}`}>
+                                {v.type || 'CNG'}
+                              </span>
+                            </td>
+                            <td style={{ color: '#475569' }}>
+                              {v.hub || v.location || 'Central Yard'}
+                            </td>
+                            <td>
+                              <span className={`status-pill ${v.status === 'Ready to Deploy' ? 'good' : 'warn'}`}>
+                                {v.status || 'Available'}
+                              </span>
+                            </td>
+                            <td style={{ textAlign: 'right' }}>
+                              <button
+                                type="button"
+                                className={`btn-action-pill ${isSelected ? 'primary-wallet' : 'outline-collect'}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSelectVehicle(v);
+                                }}
+                              >
+                                {isSelected ? '✓ Selected' : 'Select Vehicle'}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {vehicles.length === 0 && (
+                        <tr>
+                          <td colSpan="6" style={{ textAlign: 'center', padding: '24px', color: '#64748b' }}>
+                            No vehicles found in fleet inventory.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
                 </div>
               </div>
 
@@ -2084,7 +2210,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                       <ul className="agreement-bullet-list">
                         <li><strong>Vehicle Asset:</strong> {selectedVehicleObj?.model || 'Maruti WagonR'} [{selectedVehicleReg}]</li>
                         <li><strong>Commercial Deal:</strong> {dealType} ({dealType === 'Fixed Lease' ? `₹${rateAmount}/day` : '75% Driver / 25% Sikhar'})</li>
-                        <li><strong>Tenure:</strong> 12 Months from Activation Date</li>
+                        <li><strong>Lease Period:</strong> {formatLeaseDate(billingStartDate)} → {formatLeaseDate(leaseEndDate)} ({calculateLeaseDays(billingStartDate, leaseEndDate) || 1} Days)</li>
                         <li><strong>Security Deposit:</strong> {depositDisplay} (Refundable upon clean handover)</li>
                       </ul>
                     </div>
@@ -2221,7 +2347,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                     <span className="tile-label">COMMERCIAL DEAL</span>
                     <strong className="tile-val">{dealType}</strong>
                     <span className="tile-sub">{dealType === 'Fixed Lease' ? `₹${rateAmount}/day` : '75% Driver / 25% Sikhar'}</span>
-                    <span className="tile-sub">{billingFrequency || 'Daily'} billing schedule</span>
+                    <span className="tile-sub">{formatLeaseDate(billingStartDate)} → {formatLeaseDate(leaseEndDate)}</span>
                   </div>
 
                   <div className="summary-tile">
@@ -2418,8 +2544,19 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                     <strong>{inspectLease.agreementVersion || 'v1.0 (Draft)'}</strong>
                   </div>
                   <div className="summary-row">
+                    <span>Lease Start Date:</span>
+                    <strong>{formatLeaseDate(inspectLease.startDate)}</strong>
+                  </div>
+                  <div className="summary-row">
+                    <span>Lease End Date:</span>
+                    <strong>{formatLeaseDate(inspectLease.endDate)}</strong>
+                  </div>
+                  <div className="summary-row">
                     <span>Operational Status:</span>
-                    <span className={`status-pill ${inspectLease.status === 'Active' ? 'good' : 'warn'}`}>
+                    <span
+                      className={`status-pill ${inspectLease.status === 'Active' ? 'good' : (inspectLease.status === 'Ended' || inspectLease.status === 'Expired') ? '' : 'warn'}`}
+                      style={(inspectLease.status === 'Ended' || inspectLease.status === 'Expired') ? { background: '#f1f5f9', color: '#475569', borderColor: '#cbd5e1' } : undefined}
+                    >
                       {inspectLease.status}
                     </span>
                   </div>
@@ -2429,6 +2566,19 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
 
             <div className="clean-modal-footer">
               <button className="btn secondary" onClick={() => setInspectLease(null)}>Close</button>
+              {inspectLease.status === 'Active' && (
+                <button
+                  className="btn secondary"
+                  style={{ color: '#b91c1c', borderColor: '#fecaca', background: '#fef2f2' }}
+                  onClick={() => {
+                    const id = inspectLease.id;
+                    setInspectLease(null);
+                    handleEndLease(id);
+                  }}
+                >
+                  <span>End Lease Now</span>
+                </button>
+              )}
               {inspectLease.status?.toLowerCase().includes('pending') && (
                 <button
                   className="btn primary"
@@ -2479,6 +2629,8 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
           billingFrequency,
           securityDeposit,
           depositReceiptRef,
+          startDate: billingStartDate,
+          endDate: leaseEndDate,
           tenureMonths: 12
         }}
       />

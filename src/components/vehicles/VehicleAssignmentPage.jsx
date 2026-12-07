@@ -289,9 +289,6 @@ export default function VehicleAssignmentPage({ onNavigateToAllVehicles, onNavig
           <h1 className="executive-greeting" style={{ marginTop: '4px' }}>
             Driver-Vehicle Allocation &amp; Duty Swaps
           </h1>
-          <div className="executive-subline">
-            Assign vehicles to drivers · Temporary duty reallocations (e.g. 2-Day Ertiga Duty) · Auto-restore original cars · Gate pass logs
-          </div>
         </div>
 
         <div className="command-actions-row">
@@ -302,48 +299,11 @@ export default function VehicleAssignmentPage({ onNavigateToAllVehicles, onNavig
             {activeTab === 'new' ? <ArrowLeftRight size={15} /> : <Plus size={15} />}
             <span>{activeTab === 'new' ? 'View Active Allocations' : 'New Assignment / Swap'}</span>
           </button>
-          <button
-            className="btn secondary"
-            onClick={loadData}
-            title="Refresh assignments & fleet telemetry"
-          >
-            <RefreshCw size={15} />
-            <span>Sync Records</span>
-          </button>
         </div>
       </div>
 
-      {/* Vehicles Section Sub-Navigation Tabs */}
-      <div className="sikhar-vehicle-subnav-bar">
-        <button
-          className="vehicle-subnav-pill"
-          onClick={() => onNavigateToAllVehicles && onNavigateToAllVehicles()}
-        >
-          <Car size={16} />
-          <span>All Vehicles (Directory)</span>
-          <span className="subnav-pill-count">{vehicles.length}</span>
-        </button>
-
-        <button
-          className="vehicle-subnav-pill is-active"
-          onClick={() => setActiveTab('active')}
-        >
-          <ArrowLeftRight size={16} />
-          <span>Driver Vehicle Allocation</span>
-          <span className="subnav-pill-badge-active">{activeAssignments.length} Active</span>
-        </button>
-
-        <button
-          className="vehicle-subnav-pill"
-          onClick={() => onNavigateToAddVehicle && onNavigateToAddVehicle()}
-        >
-          <Plus size={15} />
-          <span>Onboard Vehicle</span>
-        </button>
-      </div>
-
-      {/* Metric Highlight Cards */}
-      <div className="assignment-stats-strip">
+      {/* Metric Highlight Cards - 4 Compact Cards in One Row */}
+      <div className="assignment-stats-strip four-col">
         <div className="assignment-stat-card">
           <div className="stat-card-top">
             <span className="stat-card-label">ACTIVE DUTY ALLOCATIONS</span>
@@ -712,55 +672,14 @@ export default function VehicleAssignmentPage({ onNavigateToAllVehicles, onNavig
               )}
             </div>
 
-            {/* Step 4: Old Vehicle Handling & Reason */}
-            <div className="assignment-grid-columns">
-              {/* Old Vehicle Action */}
-              <div className="assignment-section-box">
-                <div className="section-box-title">
-                  <span className="step-number">4</span>
-                  <h3>Original Vehicle Handling</h3>
-                </div>
-                <div className="form-field-group">
-                  <label className="input-label">What should happen to {selectedDriver?.name || 'Driver'}'s current vehicle?</label>
-                  <div className="old-car-action-radios">
-                    <label className={`radio-card ${oldVehicleAction === 'yard_reserve' ? 'is-selected' : ''}`}>
-                      <input
-                        type="radio"
-                        name="oldCarAction"
-                        value="yard_reserve"
-                        checked={oldVehicleAction === 'yard_reserve'}
-                        onChange={() => setOldVehicleAction('yard_reserve')}
-                      />
-                      <div>
-                        <strong>Keep in Yard Inventory (Reserve)</strong>
-                        <span>Vehicle stays in Central Yard ready as relief spare or for driver's return.</span>
-                      </div>
-                    </label>
-
-                    <label className={`radio-card ${oldVehicleAction === 'workshop' ? 'is-selected' : ''}`}>
-                      <input
-                        type="radio"
-                        name="oldCarAction"
-                        value="workshop"
-                        checked={oldVehicleAction === 'workshop'}
-                        onChange={() => setOldVehicleAction('workshop')}
-                      />
-                      <div>
-                        <strong>Send to Workshop for Maintenance</strong>
-                        <span>Moves previous car to "At Workshop" for periodic maintenance or repair.</span>
-                      </div>
-                    </label>
-                  </div>
-                </div>
+            {/* Step 4: Duty Reason & Dispatch Reading */}
+            <div className="assignment-section-box full-width">
+              <div className="section-box-title">
+                <span className="step-number">4</span>
+                <h3>Duty Reason &amp; Dispatch Reading</h3>
               </div>
 
-              {/* Reason & Meter Reading */}
-              <div className="assignment-section-box">
-                <div className="section-box-title">
-                  <span className="step-number">5</span>
-                  <h3>Duty Reason &amp; Dispatch Reading</h3>
-                </div>
-
+              <div className="assignment-grid-columns">
                 <div className="form-field-group">
                   <label className="input-label">Operational Assignment Reason *</label>
                   <AdminOptionSelect
@@ -932,57 +851,17 @@ export default function VehicleAssignmentPage({ onNavigateToAllVehicles, onNavig
            ACTIVE ASSIGNMENTS LIST (DEFAULT VIEW)
            ======================================================== */
         <div className="active-assignments-container">
-          {/* Action Filter Bar */}
-          <div className="assignment-controls-bar">
-            <div className="controls-search-wrap">
+          {/* Compact Search Bar */}
+          <div className="assignment-controls-bar" style={{ marginBottom: '16px' }}>
+            <div className="controls-search-wrap" style={{ minWidth: '0', maxWidth: '300px', width: '300px', flex: '0 0 auto' }}>
               <Search size={15} color="#64748b" />
               <input
                 type="text"
-                placeholder="Search driver name, phone, plate number (e.g. Sumit, Ertiga, WagonR)..."
+                placeholder="Search driver or vehicle plate..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="clean-search-input"
               />
-            </div>
-
-            <div className="controls-right-filters">
-              <div className="pill-filter-group">
-                <button
-                  className={`pill-filter-btn ${filterType === 'all' ? 'active' : ''}`}
-                  onClick={() => setFilterType('all')}
-                >
-                  All ({activeAssignments.length})
-                </button>
-                <button
-                  className={`pill-filter-btn ${filterType === 'temporary' ? 'active' : ''}`}
-                  onClick={() => setFilterType('temporary')}
-                >
-                  Temporary Duty ({tempCount})
-                </button>
-                <button
-                  className={`pill-filter-btn ${filterType === 'permanent' ? 'active' : ''}`}
-                  onClick={() => setFilterType('permanent')}
-                >
-                  Permanent ({activeAssignments.length - tempCount})
-                </button>
-              </div>
-
-              <button
-                className="btn secondary"
-                onClick={() => setActiveTab('history')}
-                title="View completed swap history"
-              >
-                <Clock size={14} />
-                <span>History ({assignmentHistory.length})</span>
-              </button>
-
-              <button
-                className="btn primary"
-                onClick={() => setActiveTab('new')}
-              >
-                <Plus size={14} />
-                <span>New Assignment</span>
-              </button>
             </div>
           </div>
 
@@ -997,24 +876,10 @@ export default function VehicleAssignmentPage({ onNavigateToAllVehicles, onNavig
               <div className="empty-graphic-circle">
                 <Car size={36} color="#0284c7" />
               </div>
-              <h3>No Active Temporary Allocations</h3>
+              <h3>No Active Allocations</h3>
               <p>
-                All drivers are currently operating their default assigned vehicles. You can assign or temporarily swap a vehicle (such as giving <strong>Ertiga</strong> to driver <strong>Sumit</strong> for <strong>2 days</strong>) anytime.
+                No temporary or permanent vehicle allocations are active right now.
               </p>
-              <button
-                className="btn primary"
-                onClick={() => {
-                  setActiveTab('new');
-                  // Quick prefill for Sumit if available
-                  const sumit = drivers.find(d => d.name.toLowerCase().includes('sumit'));
-                  if (sumit) setSelectedDriverId(sumit.id);
-                  const ertiga = vehicles.find(v => v.model.toLowerCase().includes('ertiga'));
-                  if (ertiga) setSelectedVehicleId(ertiga.id);
-                }}
-              >
-                <Plus size={15} />
-                <span>Create Vehicle Assignment (e.g. Ertiga to Sumit for 2 Days)</span>
-              </button>
             </div>
           ) : (
             <div className="assignment-cards-grid">
