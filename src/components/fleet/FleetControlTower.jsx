@@ -89,26 +89,50 @@ export default function FleetControlTower({ onNavigate }) {
     );
   }
 
-  const { summary, vehicles, actionRequired, driverStatus, compliance, healthSnapshot } = data || {};
+  const { summary, vehicles, actionRequired, driverStatus } = data || {};
   const metrics = summary?.metrics || {};
+  const totalCount = Number(metrics.totalFleet?.value ?? vehicles?.length ?? 0);
+  const onRoadCount = Number(metrics.onRoad?.value ?? 0);
+  const atWorkshopCount = Number(metrics.atWorkshop?.value ?? 0);
+  const readyCount = Number(metrics.readyToDeploy?.value ?? 0);
+  const breakdownCount = Number(metrics.breakdown?.value ?? 0);
+  const leaveCount = Number(metrics.driverOnLeave?.value ?? 0);
+  const utilizationStr = totalCount > 0 ? `${Math.round((onRoadCount / totalCount) * 1000) / 10}%` : '0%';
+  const todayLabel = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  const drvTotal = Number(driverStatus?.total ?? 0);
+  const drvOnDuty = Number(driverStatus?.onDuty ?? 0);
+  const drvOnLeave = Number(driverStatus?.onLeave ?? 0);
+  const drvSuspended = Number(driverStatus?.suspended ?? 0);
+  const drvStandby = Number(driverStatus?.unassigned ?? 0);
+  const pct = (n) => (drvTotal > 0 ? `${Math.round((n / drvTotal) * 1000) / 10}%` : '0%');
+  const pctNum = (n) => (drvTotal > 0 ? Math.max(0, Math.round((n / drvTotal) * 100)) : 0);
 
   return (
     <div className="fleet-control-tower-viewport">
-      {/* 1. Panoramic Scenic Greeting Banner (Matching Image 2 with Car instead of Truck) */}
-      <div className="fleet-scenic-greeting-banner">
+      {/* 1. Clean Executive Header Banner */}
+      <div className="fleet-scenic-greeting-banner" style={{ marginBottom: '18px' }}>
         <div className="banner-left-greeting">
-          <h1 className="banner-greeting-title">Good Morning, Sanjay! 👋</h1>
-          <p className="banner-greeting-sub">Here's your fleet performance overview for today.</p>
+          <h1 className="banner-greeting-title">Fleet Control Tower</h1>
+          <p className="banner-greeting-sub">Live fleet status, dispatch readiness, and driver availability.</p>
         </div>
 
         <div className="banner-actions-right">
           <div className="banner-date-pill">
             <Calendar size={15} className="banner-calendar-icon" />
-            <span>19 Aug 2026</span>
+            <span>{todayLabel}</span>
           </div>
-          <button 
-            className="banner-export-button" 
-            onClick={() => alert('Exporting live operational fleet report (CSV)...')}
+          <button
+            className="banner-export-button"
+            onClick={() => {
+              const headers = 'Registration,Model,Type,Driver,Status,Location\n';
+              const rows = (vehicles || []).map(v => `"${v.registration}","${v.model || ''}","${v.type || ''}","${v.driver || ''}","${v.status || ''}","${v.location || ''}"`).join('\n');
+              const blob = new Blob([headers + rows], { type: 'text/csv;charset=utf-8;' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `Sikhar_Fleet_Tower_${new Date().toISOString().slice(0, 10)}.csv`;
+              a.click();
+            }}
           >
             <span>Export Report ▾</span>
           </button>
@@ -122,10 +146,10 @@ export default function FleetControlTower({ onNavigate }) {
         </div>
       )}
 
-      {/* 2. Executive 5-Card Operational Hero Strip (Clean & Uncluttered) */}
+      {/* 2. Executive 5-Card Operational Hero Strip */}
       <div className="fleet-kpi-strip-v2">
         {/* Card 1: Total Fleet */}
-        <div 
+        <div
           className={`fleet-hero-card ${activeFilter === 'all' ? 'is-selected' : ''}`}
           onClick={() => setActiveFilter('all')}
         >
@@ -135,14 +159,14 @@ export default function FleetControlTower({ onNavigate }) {
               <Car size={16} />
             </div>
           </div>
-          <div className="hero-card-val">{metrics.totalFleet?.value || 67}</div>
+          <div className="hero-card-val">{totalCount}</div>
           <div className="hero-card-foot">
             <span className="hero-card-sub">100% Registered Assets</span>
           </div>
         </div>
 
         {/* Card 2: On Road */}
-        <div 
+        <div
           className={`fleet-hero-card ${activeFilter === 'onroad' ? 'is-selected' : ''}`}
           onClick={() => setActiveFilter('onroad')}
         >
@@ -152,15 +176,15 @@ export default function FleetControlTower({ onNavigate }) {
               <CheckCircle2 size={16} />
             </div>
           </div>
-          <div className="hero-card-val text-green">{metrics.onRoad?.value || 56}</div>
+          <div className="hero-card-val text-green">{onRoadCount}</div>
           <div className="hero-card-foot">
             <span className="hero-badge-tag green">● Active Earning</span>
-            <span className="hero-card-sub text-green">83.6%</span>
+            <span className="hero-card-sub text-green">{utilizationStr}</span>
           </div>
         </div>
 
         {/* Card 3: Breakdown */}
-        <div 
+        <div
           className={`fleet-hero-card ${activeFilter === 'breakdown' ? 'is-selected' : ''}`}
           onClick={() => setActiveFilter('breakdown')}
         >
@@ -170,15 +194,14 @@ export default function FleetControlTower({ onNavigate }) {
               <AlertTriangle size={16} />
             </div>
           </div>
-          <div className="hero-card-val text-red">{metrics.breakdown?.value || 1}</div>
+          <div className="hero-card-val text-red">{breakdownCount}</div>
           <div className="hero-card-foot">
-            <span className="hero-badge-tag red">Urgent Recovery</span>
-            <span className="hero-card-sub text-red">1.5%</span>
+            <span className="hero-badge-tag red">{breakdownCount > 0 ? 'Urgent Recovery' : 'All Clear'}</span>
           </div>
         </div>
 
         {/* Card 4: Driver On Leave */}
-        <div 
+        <div
           className={`fleet-hero-card ${activeFilter === 'leave' ? 'is-selected' : ''}`}
           onClick={() => setActiveFilter('leave')}
         >
@@ -188,14 +211,14 @@ export default function FleetControlTower({ onNavigate }) {
               <User size={16} />
             </div>
           </div>
-          <div className="hero-card-val text-purple">{metrics.driverOnLeave?.value || 1}</div>
+          <div className="hero-card-val text-purple">{leaveCount}</div>
           <div className="hero-card-foot">
-            <span className="hero-badge-tag purple">Substitute Assigned</span>
+            <span className="hero-badge-tag purple">Ready: {readyCount}</span>
           </div>
         </div>
 
         {/* Card 5: Fleet Utilization */}
-        <div 
+        <div
           className="fleet-hero-card utilization-hero-card"
           onClick={() => setActiveFilter('all')}
         >
@@ -205,28 +228,15 @@ export default function FleetControlTower({ onNavigate }) {
               <TrendingUp size={16} />
             </div>
           </div>
-          <div className="hero-card-val text-green">{metrics.utilization?.value || '83.6%'}</div>
+          <div className="hero-card-val text-green">{utilizationStr}</div>
           <div className="hero-card-foot">
-            <span className="hero-card-sub">Target 85% • Week Avg 87.2%</span>
-            <div className="hero-spark-bars">
-              {[45, 60, 68, 75, 84, 82, 84].map((v, i) => (
-                <span key={i} style={{ height: `${v}%` }}></span>
-              ))}
-            </div>
+            <span className="hero-card-sub">{onRoadCount} of {totalCount} deployed</span>
           </div>
         </div>
       </div>
 
-      {/* Section 1: Fleet Operations Command */}
-      <div className="fleet-section-header">
-        <div>
-          <h2 className="fleet-section-title">Live Fleet Registry & Dispatch</h2>
-          <p className="fleet-section-desc">Click any vehicle row to view full profile, telematics, and maintenance cards</p>
-        </div>
-      </div>
-
       {/* 3. Main Operational Split */}
-      <div className="fleet-main-split-grid">
+      <div className="fleet-main-split-grid" style={{ marginTop: '18px' }}>
         {/* Left Section: Live Fleet Table */}
         <div className="fleet-card-container table-card-flex">
           <div className="table-card-top-bar">
@@ -235,11 +245,11 @@ export default function FleetControlTower({ onNavigate }) {
               <span className="table-card-count-tag">{vehicles?.length || 0} Assets</span>
             </div>
 
-            <form className="fleet-search-form" onSubmit={handleSearchSubmit}>
+            <form className="fleet-search-form" style={{ maxWidth: '280px' }} onSubmit={handleSearchSubmit}>
               <Search size={14} className="search-icon-muted" />
               <input
                 type="text"
-                placeholder="Search vehicle number, driver, location..."
+                placeholder="Search plate, driver, hub..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
               />
@@ -249,12 +259,12 @@ export default function FleetControlTower({ onNavigate }) {
           <div className="table-card-toolbar">
             <div className="quick-filter-pills">
               {[
-                { id: 'all', label: 'All Fleet', count: summary?.metrics?.totalFleet?.value || 67 },
-                { id: 'onroad', label: 'On Road', count: summary?.metrics?.onRoad?.value || 56 },
-                { id: 'workshop', label: 'At Workshop', count: summary?.metrics?.atWorkshop?.value || 5 },
-                { id: 'ready', label: 'Ready to Deploy', count: summary?.metrics?.readyToDeploy?.value || 3 },
-                { id: 'breakdown', label: 'Breakdown', count: summary?.metrics?.breakdown?.value || 1 },
-                { id: 'leave', label: 'Driver Leave / Non-Ops', count: 2 }
+                { id: 'all', label: 'All Fleet', count: totalCount },
+                { id: 'onroad', label: 'On Road', count: onRoadCount },
+                { id: 'workshop', label: 'At Workshop', count: atWorkshopCount },
+                { id: 'ready', label: 'Ready to Deploy', count: readyCount },
+                { id: 'breakdown', label: 'Breakdown', count: breakdownCount },
+                { id: 'leave', label: 'Driver Leave', count: leaveCount }
               ].map(f => (
                 <button
                   key={f.id}
@@ -424,16 +434,16 @@ export default function FleetControlTower({ onNavigate }) {
             <div className="panel-title-row">
               <div className="panel-title-with-badge">
                 <h3>DRIVER AVAILABILITY</h3>
-                <span className="sub-text">{driverStatus?.total || 63} Drivers</span>
+                <span className="sub-text">{drvTotal} Drivers</span>
               </div>
             </div>
 
             {/* Visual Multi-Segment Duty Bar */}
             <div className="driver-duty-segmented-bar">
-              <div className="bar-segment seg-green" style={{ width: '88%' }} title="On Duty: 56"></div>
-              <div className="bar-segment seg-orange" style={{ width: '5%' }} title="On Leave: 3"></div>
-              <div className="bar-segment seg-red" style={{ width: '2%' }} title="Suspended: 1"></div>
-              <div className="bar-segment seg-purple" style={{ width: '5%' }} title="Standby: 3"></div>
+              <div className="bar-segment seg-green" style={{ width: `${pctNum(drvOnDuty)}%` }} title={`On Duty: ${drvOnDuty}`}></div>
+              <div className="bar-segment seg-orange" style={{ width: `${pctNum(drvOnLeave)}%` }} title={`On Leave: ${drvOnLeave}`}></div>
+              <div className="bar-segment seg-red" style={{ width: `${pctNum(drvSuspended)}%` }} title={`Suspended: ${drvSuspended}`}></div>
+              <div className="bar-segment seg-purple" style={{ width: `${pctNum(drvStandby)}%` }} title={`Standby: ${drvStandby}`}></div>
             </div>
 
             <div className="driver-status-rows">
@@ -442,28 +452,28 @@ export default function FleetControlTower({ onNavigate }) {
                   <span className="dot-indicator dot-green"></span>
                   <span>On Duty</span>
                 </span>
-                <strong>{driverStatus?.onDuty || 56} <span className="stat-pct">(88.9%)</span></strong>
+                <strong>{drvOnDuty} <span className="stat-pct">({pct(drvOnDuty)})</span></strong>
               </div>
               <div className="driver-stat-row">
                 <span className="driver-stat-left">
                   <span className="dot-indicator dot-orange"></span>
                   <span>On Leave</span>
                 </span>
-                <strong>{driverStatus?.onLeave || 3} <span className="stat-pct">(4.8%)</span></strong>
+                <strong>{drvOnLeave} <span className="stat-pct">({pct(drvOnLeave)})</span></strong>
               </div>
               <div className="driver-stat-row">
                 <span className="driver-stat-left">
                   <span className="dot-indicator dot-red"></span>
                   <span>Suspended</span>
                 </span>
-                <strong>{driverStatus?.suspended || 1} <span className="stat-pct">(1.6%)</span></strong>
+                <strong>{drvSuspended} <span className="stat-pct">({pct(drvSuspended)})</span></strong>
               </div>
               <div className="driver-stat-row">
                 <span className="driver-stat-left">
                   <span className="dot-indicator dot-purple"></span>
                   <span>Standby / Unassigned</span>
                 </span>
-                <strong>{driverStatus?.unassigned || 1} <span className="stat-pct">(1.6%)</span></strong>
+                <strong>{drvStandby} <span className="stat-pct">({pct(drvStandby)})</span></strong>
               </div>
             </div>
 
@@ -477,148 +487,7 @@ export default function FleetControlTower({ onNavigate }) {
         </div>
       </div>
 
-      {/* Section 2: Workshop Diagnostics & Compliance Matrix */}
-      <div className="fleet-section-header" style={{ marginTop: '24px' }}>
-        <div>
-          <h2 className="fleet-section-title">Workshop Diagnostics & Hub Compliance</h2>
-          <p className="fleet-section-desc">Live telemetry, workshop 6-gate maintenance progression, and RTO statutory compliance</p>
-        </div>
-      </div>
-
-      {/* 4. Bottom Row: 3 Operational Matrices */}
-      <div className="fleet-bottom-three-grid">
-        {/* Maintenance 6-Stage Gate-Controlled Pipeline (Matching User Reference Image) */}
-        <div className="fleet-card-container maint-pipeline-card">
-          <div className="panel-title-row">
-            <div className="pipeline-title-group">
-              <h3 className="pipeline-title-heading">MAINTENANCE PIPELINE</h3>
-              <span className="pipeline-gate-badge">Gate Controlled</span>
-            </div>
-            <span className="pipeline-turnaround-pill">
-              <strong>23</strong> Active Assets • 18.4h Turnaround
-            </span>
-          </div>
-
-          {/* 6 Clean Gate Pipeline Cards (Matching User Reference Image) */}
-          <div className="pipeline-six-gate-cards">
-            {[
-              {
-                step: '1',
-                stage: 'Service Due',
-                count: 7,
-                colorClass: 'color-amber',
-                filterTarget: 'workshop'
-              },
-              {
-                step: '2',
-                stage: 'Job Card Created',
-                count: 4,
-                colorClass: 'color-dark',
-                filterTarget: 'workshop'
-              },
-              {
-                step: '3',
-                stage: 'At Workshop',
-                count: 5,
-                colorClass: 'color-orange',
-                filterTarget: 'workshop'
-              },
-              {
-                step: '4',
-                stage: 'Work Completed',
-                count: 2,
-                colorClass: 'color-green',
-                filterTarget: 'workshop'
-              },
-              {
-                step: '5',
-                stage: 'Closure Pending',
-                count: 2,
-                colorClass: 'color-red',
-                filterTarget: 'workshop'
-              },
-              {
-                step: '6',
-                stage: 'Ready to Deploy',
-                count: 3,
-                colorClass: 'color-blue',
-                filterTarget: 'ready'
-              }
-            ].map((g) => (
-              <div 
-                key={g.step}
-                className={`pipeline-gate-box ${activeFilter === g.filterTarget ? 'is-active-gate' : ''}`}
-                onClick={() => g.filterTarget && setActiveFilter(g.filterTarget)}
-                title={`Filter by ${g.stage}: ${g.count} vehicles`}
-              >
-                <div className="pipeline-gate-step-circle">{g.step}</div>
-                <div className="pipeline-gate-stage-name">{g.stage}</div>
-                <div className={`pipeline-gate-count-num ${g.colorClass}`}>{g.count}</div>
-              </div>
-            ))}
-          </div>
-
-          {/* Bottom Notice Line */}
-          <div className="pipeline-notice-bar">
-            <span className="pipeline-notice-text">
-              ⓘ Vehicles progress automatically as mechanics pass inspection checklist and QC.
-            </span>
-            <button className="pipeline-open-flow-btn" onClick={() => onNavigate && onNavigate('maintenance')}>
-              Open Workshop Flow →
-            </button>
-          </div>
-        </div>
-
-        {/* Vehicle Compliance Matrix */}
-        <div className="fleet-card-container">
-          <div className="panel-title-row">
-            <h3>VEHICLE COMPLIANCE</h3>
-            <span className="badge-tag">RTO & Police</span>
-          </div>
-
-          <table className="compliance-mini-table">
-            <thead>
-              <tr>
-                <th>Compliance Obligation</th>
-                <th>Due</th>
-                <th>Breached</th>
-              </tr>
-            </thead>
-            <tbody>
-              {compliance?.map((c, i) => (
-                <tr key={i}>
-                  <td>{c.type}</td>
-                  <td className="text-amber"><strong>{c.due}</strong></td>
-                  <td className={c.breached > 0 ? 'text-red font-bold' : 'text-muted'}>
-                    {c.breached > 0 ? c.breached : '—'}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Vehicle Health & EV Telematics */}
-        <div className="fleet-card-container">
-          <div className="panel-title-row">
-            <h3>VEHICLE HEALTH & TELEMATICS</h3>
-            <span className="badge-tag green">IoT Live</span>
-          </div>
-
-          <div className="health-rows-list">
-            {healthSnapshot?.map((h, i) => (
-              <div key={i} className="health-stat-line">
-                <span className="health-label">{h.label}</span>
-                <span className={`health-count-badge ${h.status}`}>
-                  {h.count}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* 5. PERFECT PIXEL-ACCURATE VEHICLE DETAIL MODAL (Portaled directly to document.body for true center) */}
+      {/* 4. PERFECT PIXEL-ACCURATE VEHICLE DETAIL MODAL (Portaled directly to document.body for true center) */}
       {selectedVehicle && typeof document !== 'undefined' && createPortal(
         <div className="modal-overlay-backdrop" onClick={() => setSelectedVehicle(null)}>
           <div className="vehicle-profile-modal-window" onClick={(e) => e.stopPropagation()}>

@@ -656,69 +656,6 @@ export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
               </span>
             </div>
           </div>
-
-          {/* Bottom 3 Rule Panels (Matching wireframe) */}
-          <div className="grid3 wallet-rules-grid" style={{ marginTop: '16px' }}>
-            <div className="panel wallet-info-card">
-              <h3>WALLET RULES</h3>
-              <div className="row">
-                <span>Credit</span>
-                <b className="good">+ Money added / settlement received</b>
-              </div>
-              <div className="row">
-                <span>Debit</span>
-                <b className="bad">− Invoice / daily lease auto-deduction</b>
-              </div>
-              <div className="row">
-                <span>Hold</span>
-                <b className="blue">⏸ EV Charging reservation hold</b>
-              </div>
-              <div className="row">
-                <span>Adjustment</span>
-                <b>= Waiver / credit note correction</b>
-              </div>
-            </div>
-
-            <div className="panel wallet-info-card">
-              <h3>LOW BALANCE ACTIONS</h3>
-              <div className="row">
-                <span>Auto top-up</span>
-                <b className="good">Enabled where configured</b>
-              </div>
-              <div className="row">
-                <span>Alert</span>
-                <b>Driver notified via app / SMS</b>
-              </div>
-              <div className="row">
-                <span>Instant recharge</span>
-                <b>UPI payment link or admin credit</b>
-              </div>
-              <div className="row">
-                <span>Threshold check</span>
-                <b>Validated before vehicle unlock</b>
-              </div>
-            </div>
-
-            <div className="panel wallet-info-card">
-              <h3>COLLECTION LINK</h3>
-              <div className="row">
-                <span>Wallet → invoice</span>
-                <b className="good">Auto-clears pending dues</b>
-              </div>
-              <div className="row">
-                <span>Wallet → lease</span>
-                <b className="good">1:1 Linked to active deal</b>
-              </div>
-              <div className="row">
-                <span>Revenue share</span>
-                <b className="purple">Rapido settlement reconciliation</b>
-              </div>
-              <div className="row">
-                <span>Escrow security</span>
-                <b>Deposits kept separate from spendable funds</b>
-              </div>
-            </div>
-          </div>
         </>
       )}
 

@@ -10,7 +10,6 @@ import {
   MapPin,
   FileText,
   Phone,
-  Filter,
   X,
   ArrowLeft,
   ChevronRight,
@@ -19,7 +18,6 @@ import {
   Wrench,
   Wallet,
   Receipt,
-  Download,
   Activity,
   Check,
   Truck,
@@ -593,65 +591,29 @@ export default function EscalationMasterPage({ onNavigate, onBackToDashboard }) 
       )}
 
       {/* 1. Header Section */}
-      <div className="esc-header-row">
-        <div className="esc-title-group">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-            {onBackToDashboard && (
-              <button
-                className="btn small"
-                onClick={onBackToDashboard}
-                title="Back to Dashboard"
-                style={{ padding: '6px 10px', borderRadius: '8px', display: 'inline-flex', alignItems: 'center' }}
-              >
-                <ArrowLeft size={13} style={{ marginRight: '4px' }} />
-                <span>Dashboard</span>
-              </button>
-            )}
-            <h1>
-              <span style={{ color: '#ef3340', display: 'flex', alignItems: 'center' }}>
-                <AlertTriangle size={24} />
-              </span>
-              Escalation Master
-            </h1>
-          </div>
-          <div className="sub">
-            Central incident command &amp; SLA resolution center for driver grievances, vehicle breakdowns, maintenance, and finance escalations.
-          </div>
-        </div>
-
-        <div className="actions" style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-          {onNavigate && (
-            <>
-              <button className="btn small" onClick={() => onNavigate('fleet')} title="Open Live Fleet Control Tower">
-                <Truck size={13} style={{ marginRight: '4px' }} />
-                Control Tower
-              </button>
-              <button className="btn small" onClick={() => onNavigate('maintenance')} title="Open Vehicle Maintenance Center">
-                <Wrench size={13} style={{ marginRight: '4px' }} />
-                Maintenance
-              </button>
-              <button className="btn small" onClick={() => onNavigate('drivers')} title="Open Driver Control Tower">
-                <Users size={13} style={{ marginRight: '4px' }} />
-                Drivers
-              </button>
-              <button className="btn small" onClick={() => onNavigate('wallet')} title="Open Driver Wallet Health">
-                <Wallet size={13} style={{ marginRight: '4px' }} />
-                Wallet Health
-              </button>
-              <button className="btn small" onClick={() => onNavigate('vehicles')} title="Open Vehicle Master Registry">
-                <Car size={13} style={{ marginRight: '4px' }} />
-                Vehicle Master
-              </button>
-            </>
+      <div className="esc-header-row" style={{ marginBottom: '16px' }}>
+        <div className="esc-title-group" style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          {onBackToDashboard && (
+            <button
+              className="btn small"
+              onClick={onBackToDashboard}
+              title="Back to Dashboard"
+              style={{ padding: '6px 10px', borderRadius: '8px', display: 'inline-flex', alignItems: 'center' }}
+            >
+              <ArrowLeft size={13} style={{ marginRight: '4px' }} />
+              <span>Dashboard</span>
+            </button>
           )}
-          <button className="btn small" onClick={handleExport} title="Export Escalation Log to CSV">
-            <Download size={13} style={{ marginRight: '4px' }} />
-            Export
-          </button>
+          <h1 style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+            <span style={{ color: '#ef3340', display: 'flex', alignItems: 'center' }}>
+              <AlertTriangle size={22} />
+            </span>
+            Escalation Master
+          </h1>
           <button
             className="btn primary small"
             onClick={() => handleOpenCreateModal('Vehicle Breakdown')}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '7px 14px', borderRadius: '8px', fontWeight: 700 }}
           >
             <Plus size={14} />
             <span>+ Create Escalation</span>
@@ -716,81 +678,98 @@ export default function EscalationMasterPage({ onNavigate, onBackToDashboard }) 
           <div className="esc-kpi-num" style={{ color: '#059669' }}>{kpis.resolvedToday}</div>
           <div className="esc-kpi-sub">Closed successfully</div>
         </div>
-
-        <div className="esc-kpi-card">
-          <div className="esc-kpi-top">
-            <span className="esc-kpi-label">AVG RESOLUTION</span>
-            <div className="esc-kpi-icon-wrap" style={{ background: '#eff6ff', color: '#1d4ed8' }}>
-              <Activity size={15} />
-            </div>
-          </div>
-          <div className="esc-kpi-num" style={{ color: '#1e3a8a' }}>{kpis.avgResolution}</div>
-          <div className="esc-kpi-sub">Current month average</div>
-        </div>
       </div>
 
-      {/* 2.5 Blueprint 4-Step Incident Resolution Journey */}
-      <div className="esc-journey-strip">
-        <div className="esc-journey-card">
-          <div className="esc-journey-badge">1</div>
-          <div>
-            <div className="esc-journey-title">Raise &amp; Triage</div>
-            <div className="esc-journey-desc">Driver app or telematics triggers issue; capture GPS, severity &amp; fault symptoms.</div>
-          </div>
-        </div>
-        <div className="esc-journey-card">
-          <div className="esc-journey-badge">2</div>
-          <div>
-            <div className="esc-journey-title">Assign &amp; SLA Clock</div>
-            <div className="esc-journey-desc">Auto-routes to Fleet Ops, Maintenance, Finance or Support with active countdowns.</div>
-          </div>
-        </div>
-        <div className="esc-journey-card">
-          <div className="esc-journey-badge">3</div>
-          <div>
-            <div className="esc-journey-title">Investigate &amp; Cross-Link</div>
-            <div className="esc-journey-desc">Directly link to Vehicle Master, Job Cards, Lease agreements &amp; Wallet deductions.</div>
-          </div>
-        </div>
-        <div className="esc-journey-card">
-          <div className="esc-journey-badge">4</div>
-          <div>
-            <div className="esc-journey-title">Resolve, Confirm &amp; Close</div>
-            <div className="esc-journey-desc">Verify corrective repairs, obtain driver confirmation and preserve immutable audit trail.</div>
-          </div>
-        </div>
-      </div>
-
-      {/* 3. Sleek Dedicated Filter Hub */}
+      {/* 3. Compact Filter & Search Toolbar */}
       <div className="esc-filter-hub">
-        {/* Row 1: Search Input + Status Segmented Buttons */}
         <div className="esc-search-tabs-row">
-          <div className="esc-search-input-wrap">
-            <Search size={16} className="esc-search-icon" />
-            <input
-              type="text"
-              className="esc-search-input"
-              placeholder="Search by ticket ID (e.g. ESC-1024), driver, vehicle plate, or problem..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-            />
-            {searchQuery && (
-              <button className="esc-search-clear" onClick={() => setSearchQuery('')}>✕</button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <div className="esc-search-input-wrap">
+              <Search size={14} className="esc-search-icon" />
+              <input
+                type="text"
+                className="esc-search-input"
+                placeholder="Search ticket ID, driver, plate..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+              />
+              {searchQuery && (
+                <button className="esc-search-clear" onClick={() => setSearchQuery('')}>✕</button>
+              )}
+            </div>
+
+            <div className="esc-select-wrap">
+              <select
+                className="esc-select-custom"
+                style={{ height: '36px', fontSize: '12px', paddingRight: '26px' }}
+                value={priorityFilter}
+                onChange={(e) => setPriorityFilter(e.target.value)}
+              >
+                <option value="all">All Priorities</option>
+                <option value="P1">P1 — Critical (1h SLA)</option>
+                <option value="P2">P2 — High (4h SLA)</option>
+                <option value="P3">P3 — Normal (24h SLA)</option>
+              </select>
+              <ChevronDown size={13} className="esc-select-arrow" />
+            </div>
+
+            <div className="esc-select-wrap">
+              <select
+                className="esc-select-custom"
+                style={{ height: '36px', fontSize: '12px', paddingRight: '26px' }}
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+              >
+                <option value="all">All Categories</option>
+                <option value="Vehicle Breakdown">Vehicle Breakdown</option>
+                <option value="Wallet / Deduction">Wallet / Deduction</option>
+                <option value="Payment / Earnings">Payment / Earnings</option>
+                <option value="Driver Safety">Driver Safety</option>
+                <option value="Vehicle Assignment">Vehicle Assignment</option>
+                <option value="Lease / Agreement">Lease / Agreement</option>
+                <option value="Maintenance">Maintenance</option>
+                <option value="Compliance">Compliance</option>
+                <option value="Other">Other</option>
+              </select>
+              <ChevronDown size={13} className="esc-select-arrow" />
+            </div>
+
+            {(searchQuery || statusFilter !== 'all' || priorityFilter !== 'all' || categoryFilter !== 'all') && (
+              <button
+                className="btn small"
+                onClick={() => {
+                  setSearchQuery('');
+                  setStatusFilter('all');
+                  setPriorityFilter('all');
+                  setCategoryFilter('all');
+                }}
+                style={{
+                  fontSize: '11px',
+                  borderRadius: '7px',
+                  color: '#ef4444',
+                  borderColor: '#fca5a5',
+                  background: '#fff5f5',
+                  height: '34px'
+                }}
+              >
+                ✕ Reset
+              </button>
             )}
           </div>
 
-          <div className="esc-status-tabs">
+          <div className="esc-status-tabs" style={{ flexWrap: 'wrap' }}>
             {[
-              { id: 'all', label: 'All Tickets', count: statusCounts.all },
+              { id: 'all', label: 'All', count: statusCounts.all },
               { id: 'open', label: 'Open', count: statusCounts.open },
               { id: 'in review', label: 'In Review', count: statusCounts.inReview },
-              { id: 'waiting for driver', label: 'Waiting for Driver', count: statusCounts.waiting },
+              { id: 'waiting for driver', label: 'Waiting', count: statusCounts.waiting },
               { id: 'resolved', label: 'Resolved', count: statusCounts.resolved }
             ].map(tab => (
               <button
                 key={tab.id}
                 type="button"
                 className={`esc-status-tab-btn ${statusFilter === tab.id ? 'active' : ''}`}
+                style={{ padding: '5px 10px', fontSize: '11.5px' }}
                 onClick={() => setStatusFilter(tab.id)}
               >
                 <span>{tab.label}</span>
@@ -798,72 +777,6 @@ export default function EscalationMasterPage({ onNavigate, onBackToDashboard }) 
               </button>
             ))}
           </div>
-        </div>
-
-        {/* Row 2: Secondary Dropdown Filters + Category Filters */}
-        <div className="esc-secondary-filters">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#64748b', fontSize: '11.5px', fontWeight: 650 }}>
-            <Filter size={13} />
-            <span>Refine by:</span>
-          </div>
-
-          {/* Priority Select */}
-          <div className="esc-select-wrap">
-            <select
-              className="esc-select-custom"
-              value={priorityFilter}
-              onChange={(e) => setPriorityFilter(e.target.value)}
-            >
-              <option value="all">All Priorities</option>
-              <option value="P1">P1 — Critical (1h SLA)</option>
-              <option value="P2">P2 — High (4h SLA)</option>
-              <option value="P3">P3 — Normal (24h SLA)</option>
-            </select>
-            <ChevronDown size={14} className="esc-select-arrow" />
-          </div>
-
-          {/* Category Select */}
-          <div className="esc-select-wrap">
-            <select
-              className="esc-select-custom"
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
-            >
-              <option value="all">All Categories</option>
-              <option value="Vehicle Breakdown">Vehicle Breakdown</option>
-              <option value="Wallet / Deduction">Wallet / Deduction</option>
-              <option value="Payment / Earnings">Payment / Earnings</option>
-              <option value="Driver Safety">Driver Safety</option>
-              <option value="Vehicle Assignment">Vehicle Assignment</option>
-              <option value="Lease / Agreement">Lease / Agreement</option>
-              <option value="Maintenance">Maintenance</option>
-              <option value="Compliance">Compliance</option>
-              <option value="Other">Other</option>
-            </select>
-            <ChevronDown size={14} className="esc-select-arrow" />
-          </div>
-
-          {(searchQuery || statusFilter !== 'all' || priorityFilter !== 'all' || categoryFilter !== 'all') && (
-            <button
-              className="btn small"
-              onClick={() => {
-                setSearchQuery('');
-                setStatusFilter('all');
-                setPriorityFilter('all');
-                setCategoryFilter('all');
-              }}
-              style={{
-                marginLeft: 'auto',
-                fontSize: '11px',
-                borderRadius: '7px',
-                color: '#ef4444',
-                borderColor: '#fca5a5',
-                background: '#fff5f5'
-              }}
-            >
-              ✕ Reset All Filters
-            </button>
-          )}
         </div>
       </div>
 
@@ -1035,174 +948,6 @@ export default function EscalationMasterPage({ onNavigate, onBackToDashboard }) 
               )}
             </tbody>
           </table>
-        </div>
-      </div>
-
-      {/* 5. Master Routing Categories Grid */}
-      <div className="panel" style={{ marginTop: '20px', borderRadius: '12px', padding: '18px 20px' }}>
-        <div className="panel-head" style={{ marginBottom: '14px' }}>
-          <div>
-            <h3 style={{ fontSize: '13px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', margin: 0, color: '#0f172a' }}>
-              ESCALATION CATEGORIES &amp; SLA OWNERSHIP
-            </h3>
-            <span className="sub" style={{ fontSize: '11.5px', color: '#64748b' }}>
-              Master routing categories, response targets, and responsible teams as per operational blueprint
-            </span>
-          </div>
-          <button
-            className="btn small"
-            onClick={() => handleOpenCreateModal('Other')}
-            style={{ borderRadius: '7px', fontSize: '11px' }}
-          >
-            + Custom Issue
-          </button>
-        </div>
-
-        <div className="grid3" style={{ gap: '14px' }}>
-          {[
-            {
-              name: 'Vehicle Breakdown',
-              team: 'Fleet Operations',
-              priority: 'P1 Critical',
-              target: '1 Hour SLA',
-              icon: '🚨',
-              desc: 'Roadside halts, motor/battery faults, towing and emergency recovery',
-              moduleRoute: 'maintenance',
-              moduleLabel: 'Maintenance'
-            },
-            {
-              name: 'Wallet / Deduction',
-              team: 'Finance',
-              priority: 'P2 High',
-              target: '4 Hours SLA',
-              icon: '💳',
-              desc: 'Duplicate lease debits, charging holds, balance breaches and top-up disputes',
-              moduleRoute: 'wallet',
-              moduleLabel: 'Wallet Health'
-            },
-            {
-              name: 'Payment / Earnings',
-              team: 'Driver Support',
-              priority: 'P2 High',
-              target: '4 Hours SLA',
-              icon: '₹',
-              desc: 'Rapido revenue share splits, net entitlement calculations and incentive queries',
-              moduleRoute: 'invoices',
-              moduleLabel: 'Invoices'
-            },
-            {
-              name: 'Driver Safety',
-              team: 'Fleet Operations',
-              priority: 'P1 Critical',
-              target: '1 Hour SLA',
-              icon: '🛡️',
-              desc: 'Accidents, collisions, roadside assistance, SOS and driver welfare protocols',
-              moduleRoute: 'drivers',
-              moduleLabel: 'Driver Tower'
-            },
-            {
-              name: 'Vehicle Assignment',
-              team: 'Fleet Operations',
-              priority: 'P3 Normal',
-              target: '24 Hours SLA',
-              icon: '🔄',
-              desc: 'Primary driver swap, shift reassignment and EV inventory transfers',
-              moduleRoute: 'vehicle-assignments',
-              moduleLabel: 'Assignments'
-            },
-            {
-              name: 'Lease / Agreement',
-              team: 'Driver Support',
-              priority: 'P3 Normal',
-              target: '24 Hours SLA',
-              icon: '📝',
-              desc: 'Deal frequency changes, digital agreement addendums, deposit refunds',
-              moduleRoute: 'bookings',
-              moduleLabel: 'Bookings'
-            },
-            {
-              name: 'Maintenance',
-              team: 'Fleet Operations',
-              priority: 'P2 High',
-              target: '6 Hours SLA',
-              icon: '🔧',
-              desc: 'Workshop delays, parts stockouts, repeat defects and job card disputes',
-              moduleRoute: 'maintenance',
-              moduleLabel: 'Maintenance'
-            },
-            {
-              name: 'Compliance',
-              team: 'Fleet Operations',
-              priority: 'P3 Normal',
-              target: '24 Hours SLA',
-              icon: '⚖️',
-              desc: 'Traffic challans, insurance renewals, fitness certs and RTO compliance',
-              moduleRoute: 'fleet',
-              moduleLabel: 'Control Tower'
-            },
-            {
-              name: 'Other',
-              team: 'Driver Support',
-              priority: 'P3 Normal',
-              target: '24 Hours SLA',
-              icon: '📋',
-              desc: 'Mobile verification, telematics offline issues and general portal requests',
-              moduleRoute: 'drivers',
-              moduleLabel: 'Driver Ops'
-            }
-          ].map(cat => (
-            <div
-              key={cat.name}
-              className="card"
-              style={{
-                padding: '16px 18px',
-                cursor: 'pointer',
-                borderRadius: '11px',
-                transition: 'all 0.15s ease',
-                border: categoryFilter === cat.name ? '1.5px solid #1769ff' : '1px solid #e2e8f0',
-                background: categoryFilter === cat.name ? '#f8fbff' : '#ffffff'
-              }}
-              onClick={() => handleOpenCreateModal(cat.name)}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '8px' }}>
-                <span style={{ fontSize: '22px' }}>{cat.icon}</span>
-                <span className={`pill ${cat.priority.includes('P1') ? 'red' : cat.priority.includes('P2') ? 'orange' : 'blue'}`}>
-                  {cat.priority}
-                </span>
-              </div>
-              <strong style={{ fontSize: '13px', display: 'block', color: '#0d2140', fontWeight: 800 }}>{cat.name}</strong>
-              <div style={{ fontSize: '11px', color: '#64748b', marginTop: '4px', lineHeight: 1.45 }}>
-                {cat.desc}
-              </div>
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  marginTop: '12px',
-                  paddingTop: '10px',
-                  borderTop: '1px solid #f1f5f9',
-                  fontSize: '11px'
-                }}
-              >
-                <span style={{ color: '#475569', fontWeight: 650 }}>{cat.team} · <span style={{ color: '#1769ff', fontWeight: 750 }}>{cat.target}</span></span>
-                {onNavigate && (
-                  <button
-                    type="button"
-                    className="btn small"
-                    style={{ fontSize: '10px', padding: '3px 8px', borderRadius: '6px' }}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onNavigate(cat.moduleRoute);
-                    }}
-                    title={`Jump directly to ${cat.moduleLabel}`}
-                  >
-                    Open {cat.moduleLabel} ↗
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
         </div>
       </div>
 

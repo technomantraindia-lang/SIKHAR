@@ -76,6 +76,13 @@ function getStatusDisplay(status) {
   return { label: status || 'Available', pillClass: 'status-badge-ready' };
 }
 
+function formatPhoneClean(raw) {
+  const val = String(raw || '').trim();
+  if (!val) return '';
+  if (val.startsWith('+')) return val;
+  return `+91 ${val}`;
+}
+
 export default function DriverDetailPage({ driverId, initialTab = 'overview', onBack, onStatusUpdated, onEdit }) {
   const [driver, setDriver] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -279,24 +286,31 @@ export default function DriverDetailPage({ driverId, initialTab = 'overview', on
   const uploadedFilesList = (documents || []).filter(hasRealFile);
 
   const personalInfoRows = [
-    { label: 'Full Name', value: driver.name || '—' },
-    { label: 'Mobile Number', value: driver.phone ? `+91 ${driver.phone}` : '—' },
-    { label: 'Email Address', value: driver.email || 'Not added', isEmail: true },
-    { label: 'Alternate Mobile', value: driver.altPhone ? `+91 ${driver.altPhone}` : '—' },
-    { label: 'Date of Birth', value: driver.kyc?.dob || '—' },
-    { label: 'Gender', value: driver.kyc?.gender || '—' },
-    { label: 'Father / Spouse Name', value: driver.kyc?.fatherName || '—' },
-    { label: 'Residential Address', value: driver.kyc?.address || '—', fullWidth: true }
+    { label: 'Full Name', value: driver.name || '' },
+    { label: 'City / Hub', value: driver.city || driver.location || '' },
+    { label: 'Mobile Number', value: formatPhoneClean(driver.phone), mono: true },
+    { label: 'Alternate Mobile', value: formatPhoneClean(driver.altPhone), mono: true },
+    { label: 'Email Address', value: driver.email || '', isEmail: true },
+    { label: 'Date of Birth', value: driver.kyc?.dob || '' },
+    { label: 'Gender', value: driver.kyc?.gender || '' },
+    { label: 'Father / Spouse Name', value: driver.kyc?.fatherName || '' },
+    { label: 'Residential Address', value: driver.kyc?.address || '', fullWidth: true }
   ];
 
+  const kycStatusLabel = driver.kyc?.status || 'Submitted';
+  const policeStatus = driver.kyc?.policeVerification || 'Pending Review';
+
   const kycInfoRows = [
-    { label: 'Driving Licence Number', value: driver.kyc?.drivingLicence || '—', mono: true },
-    { label: 'Licence Expiry Date', value: driver.kyc?.dlExpiry || '—' },
-    { label: 'Licence Category', value: driver.kyc?.dlCategory || '—' },
-    { label: 'Aadhaar Card Number', value: driver.kyc?.aadhaar || '—', mono: true },
-    { label: 'PAN Card Number', value: driver.kyc?.panCard || '—', mono: true },
-    { label: 'Police Verification', value: driver.kyc?.policeVerification || 'Pending Review' },
-    { label: 'KYC Status', value: driver.kyc?.status || 'Submitted' }
+    { label: 'Driving Licence Number', value: driver.kyc?.drivingLicence || '', mono: true },
+    { label: 'Licence Expiry Date', value: driver.kyc?.dlExpiry || '' },
+    { label: 'Licence Category', value: driver.kyc?.dlCategory || '' },
+    { label: 'Aadhaar Card Number', value: driver.kyc?.aadhaar || '', mono: true, badge: driver.kyc?.aadhaar ? 'UIDAI' : '' },
+    { label: 'PAN Card Number', value: driver.kyc?.panCard || '', mono: true },
+    {
+      label: 'Police Verification',
+      value: policeStatus,
+      isSuccess: policeStatus.toLowerCase().includes('verified') || policeStatus.toLowerCase().includes('clear')
+    }
   ];
 
   return (
@@ -341,38 +355,82 @@ export default function DriverDetailPage({ driverId, initialTab = 'overview', on
         </div>
       </div>
 
-      {/* Clean Hero Header: Name, Status, Phone, Email Only */}
-      <div className="driver-detail-hero-banner">
-        <div className="hero-profile-primary">
-          <div className="driver-big-avatar-circle">
-            <span className="avatar-initials-text">{initials}</span>
+      {/* Executive Hero Header */}
+      <div
+        className="driver-detail-hero-banner"
+        style={{
+          background: 'linear-gradient(135deg, #ffffff 0%, #f8fafc 100%)',
+          borderTop: '3px solid #2563eb',
+          padding: '22px 26px'
+        }}
+      >
+        <div className="hero-profile-primary" style={{ gap: '18px' }}>
+          <div style={{ position: 'relative', flexShrink: 0 }}>
+            <div
+              className="driver-big-avatar-circle"
+              style={{
+                width: '66px',
+                height: '66px',
+                background: 'linear-gradient(135deg, #1d4ed8 0%, #3b82f6 100%)',
+                boxShadow: '0 8px 20px -4px rgba(37, 99, 235, 0.35)',
+                border: '3px solid #ffffff'
+              }}
+            >
+              <span className="avatar-initials-text" style={{ fontSize: '22px' }}>{initials}</span>
+            </div>
+            <span
+              title={statusDisplay.label}
+              style={{
+                position: 'absolute',
+                right: '2px',
+                bottom: '2px',
+                width: '14px',
+                height: '14px',
+                borderRadius: '50%',
+                border: '2.5px solid #ffffff',
+                background: driver.status === 'Ready' ? '#16a34a' : driver.status === 'Suspended' ? '#dc2626' : '#f59e0b'
+              }}
+            />
           </div>
 
           <div className="hero-driver-headings">
-            <div className="hero-title-row">
-              <h1 className="driver-hero-name">{driver.name}</h1>
+            <div className="hero-title-row" style={{ gap: '10px', flexWrap: 'wrap' }}>
+              <h1 className="driver-hero-name" style={{ fontSize: '21px', letterSpacing: '-0.02em' }}>{driver.name}</h1>
               <span className={`driver-status-pill-lg ${statusDisplay.pillClass}`}>
                 <span className="duty-dot">●</span> {statusDisplay.label}
               </span>
+              <span
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  fontFamily: 'monospace',
+                  color: '#475569',
+                  background: '#f1f5f9',
+                  border: '1px solid #e2e8f0',
+                  padding: '2px 8px',
+                  borderRadius: '6px'
+                }}
+              >
+                ID: {driver.id}
+              </span>
             </div>
 
-            <div className="hero-identity-meta-strip">
-              <span className="meta-item">
-                <Phone size={13} className="text-muted" />
-                <strong>{driver.phone || '—'}</strong>
+            <div className="hero-identity-meta-strip" style={{ marginTop: '6px', gap: '10px', flexWrap: 'wrap' }}>
+              <span className="meta-item" style={{ background: '#ffffff', border: '1px solid #e2e8f0', padding: '3px 9px', borderRadius: '6px', fontSize: '12.5px' }}>
+                <Phone size={12} className="text-muted" />
+                <strong style={{ color: '#0f172a' }}>{formatPhoneClean(driver.phone) || 'No phone'}</strong>
               </span>
-              <span className="meta-item-dot">•</span>
-              <span className="meta-item" style={{ color: driver.email ? '#2563eb' : '#64748b' }}>
+              <span className="meta-item" style={{ background: '#ffffff', border: '1px solid #e2e8f0', padding: '3px 9px', borderRadius: '6px', fontSize: '12.5px', color: driver.email ? '#1d4ed8' : '#64748b' }}>
                 <span>✉</span>
-                <strong>{driver.email || 'Not added'}</strong>
+                <strong>{driver.email || 'Email not added'}</strong>
                 {!driver.email && onEdit && (
                   <button
                     type="button"
                     onClick={() => onEdit(driver)}
                     style={{
-                      marginLeft: '6px',
-                      padding: '2px 8px',
-                      borderRadius: '5px',
+                      marginLeft: '4px',
+                      padding: '1px 7px',
+                      borderRadius: '4px',
                       border: '1px solid #bfdbfe',
                       background: '#eff6ff',
                       color: '#2563eb',
@@ -381,10 +439,16 @@ export default function DriverDetailPage({ driverId, initialTab = 'overview', on
                       cursor: 'pointer'
                     }}
                   >
-                    + Add Email
+                    + Add
                   </button>
                 )}
               </span>
+              {(driver.city || driver.location) && (
+                <span className="meta-item" style={{ background: '#ffffff', border: '1px solid #e2e8f0', padding: '3px 9px', borderRadius: '6px', fontSize: '12.5px', color: '#475569' }}>
+                  <span>📍</span>
+                  <strong>{driver.city || driver.location}</strong>
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -450,101 +514,197 @@ export default function DriverDetailPage({ driverId, initialTab = 'overview', on
           {/* Side-by-Side Personal Info & KYC Info Cards */}
           <div className="overview-two-col-layout">
             {/* Personal & Contact Card */}
-            <div className="overview-col-card">
-              <div className="card-section-header flex-between" style={{ marginBottom: '14px' }}>
-                <div className="flex-header-left">
-                  <User size={18} className="text-blue" />
-                  <h3>Personal &amp; Contact Details</h3>
+            <div className="overview-col-card" style={{ boxShadow: '0 2px 10px -2px rgba(15, 23, 42, 0.04)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: '12px', borderBottom: '1px solid #f1f5f9' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <div style={{
+                    width: '34px',
+                    height: '34px',
+                    borderRadius: '9px',
+                    background: '#eff6ff',
+                    border: '1px solid #dbeafe',
+                    display: 'grid',
+                    placeItems: 'center',
+                    flexShrink: 0
+                  }}>
+                    <User size={16} className="text-blue" />
+                  </div>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '14.5px', fontWeight: 750, color: '#0f172a' }}>Personal &amp; Contact Details</h3>
+                    <div style={{ fontSize: '11.5px', color: '#64748b' }}>Driver identity &amp; primary reachability</div>
+                  </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => onEdit?.(driver)}
                   style={{
-                    padding: '4px 10px',
-                    borderRadius: '6px',
-                    border: '1px solid #e2e8f0',
+                    padding: '5px 11px',
+                    borderRadius: '7px',
+                    border: '1px solid #dbeafe',
                     background: '#f8fafc',
-                    color: '#334155',
+                    color: '#2563eb',
                     fontSize: '12px',
-                    fontWeight: 600,
-                    cursor: 'pointer'
+                    fontWeight: 650,
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '5px'
                   }}
                 >
-                  Edit
+                  <Edit size={12} />
+                  <span>Edit</span>
                 </button>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
-                {personalInfoRows.map((item) => (
-                  <div
-                    key={item.label}
-                    style={{
-                      gridColumn: item.fullWidth ? '1 / -1' : undefined,
-                      background: item.isEmail ? '#eff6ff' : '#f8fafc',
-                      border: `1px solid ${item.isEmail ? '#bfdbfe' : '#e2e8f0'}`,
-                      borderRadius: '8px',
-                      padding: '10px 12px'
-                    }}
-                  >
-                    <div style={{ fontSize: '11px', fontWeight: 700, color: item.isEmail ? '#1e40af' : '#64748b', textTransform: 'uppercase', marginBottom: '3px' }}>
-                      {item.label}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '10px' }}>
+                {personalInfoRows.map((item) => {
+                  const hasVal = Boolean(item.value);
+                  return (
+                    <div
+                      key={item.label}
+                      style={{
+                        gridColumn: item.fullWidth ? '1 / -1' : undefined,
+                        background: '#f8fafc',
+                        border: '1px solid #e2e8f0',
+                        borderRadius: '10px',
+                        padding: '10px 13px'
+                      }}
+                    >
+                      <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '4px' }}>
+                        {item.label}
+                      </div>
+                      {item.isEmail && !hasVal && onEdit ? (
+                        <button
+                          type="button"
+                          onClick={() => onEdit(driver)}
+                          style={{
+                            border: 'none',
+                            background: 'transparent',
+                            padding: 0,
+                            color: '#2563eb',
+                            fontSize: '13px',
+                            fontWeight: 700,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          + Add Email Address
+                        </button>
+                      ) : (
+                        <div style={{
+                          fontSize: '13.5px',
+                          fontWeight: hasVal ? 700 : 500,
+                          color: hasVal ? '#0f172a' : '#94a3b8',
+                          fontFamily: item.mono ? 'ui-monospace, SFMono-Regular, Menlo, monospace' : undefined,
+                          wordBreak: 'break-word'
+                        }}>
+                          {hasVal ? item.value : 'Not provided'}
+                        </div>
+                      )}
                     </div>
-                    <div style={{ fontSize: '13.5px', fontWeight: 700, color: item.isEmail ? '#1d4ed8' : '#0f172a', wordBreak: 'break-word' }}>
-                      {item.value}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 
             {/* Driving Licence & KYC Card */}
-            <div className="overview-col-card">
-              <div className="card-section-header flex-between" style={{ marginBottom: '14px' }}>
-                <div className="flex-header-left">
-                  <Shield size={18} className="text-green" />
-                  <h3>Driving Licence &amp; KYC Details</h3>
+            <div className="overview-col-card" style={{ boxShadow: '0 2px 10px -2px rgba(15, 23, 42, 0.04)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: '12px', borderBottom: '1px solid #f1f5f9' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <div style={{
+                    width: '34px',
+                    height: '34px',
+                    borderRadius: '9px',
+                    background: '#ecfdf5',
+                    border: '1px solid #bbf7d0',
+                    display: 'grid',
+                    placeItems: 'center',
+                    flexShrink: 0
+                  }}>
+                    <Shield size={16} color="#059669" />
+                  </div>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '14.5px', fontWeight: 750, color: '#0f172a' }}>Driving Licence &amp; KYC Details</h3>
+                    <div style={{ fontSize: '11.5px', color: '#64748b' }}>Government ID, DL validity &amp; clearance</div>
+                  </div>
                 </div>
+                <span
+                  style={{
+                    padding: '4px 10px',
+                    borderRadius: '999px',
+                    fontSize: '11px',
+                    fontWeight: 750,
+                    background: kycStatusLabel.toLowerCase().includes('verif') || kycStatusLabel.toLowerCase().includes('clear') ? '#dcfce7' : '#eff6ff',
+                    color: kycStatusLabel.toLowerCase().includes('verif') || kycStatusLabel.toLowerCase().includes('clear') ? '#166534' : '#1d4ed8',
+                    border: '1px solid rgba(37, 99, 235, 0.15)'
+                  }}
+                >
+                  KYC: {kycStatusLabel}
+                </span>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
-                {kycInfoRows.map((item) => (
-                  <div
-                    key={item.label}
-                    style={{
-                      background: '#f8fafc',
-                      border: '1px solid #e2e8f0',
-                      borderRadius: '8px',
-                      padding: '10px 12px'
-                    }}
-                  >
-                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', marginBottom: '3px' }}>
-                      {item.label}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '10px' }}>
+                {kycInfoRows.map((item) => {
+                  const hasVal = Boolean(item.value);
+                  return (
+                    <div
+                      key={item.label}
+                      style={{
+                        background: item.isSuccess ? '#f0fdf4' : '#f8fafc',
+                        border: `1px solid ${item.isSuccess ? '#bbf7d0' : '#e2e8f0'}`,
+                        borderRadius: '10px',
+                        padding: '10px 13px'
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' }}>
+                        <span style={{ fontSize: '10.5px', fontWeight: 700, color: item.isSuccess ? '#15803d' : '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                          {item.label}
+                        </span>
+                        {item.badge && (
+                          <span style={{ fontSize: '9.5px', fontWeight: 800, color: '#059669', background: '#dcfce7', padding: '1px 5px', borderRadius: '4px' }}>
+                            {item.badge}
+                          </span>
+                        )}
+                      </div>
+                      <div style={{
+                        fontSize: '13.5px',
+                        fontWeight: hasVal ? 700 : 500,
+                        color: item.isSuccess ? '#166534' : hasVal ? '#0f172a' : '#94a3b8',
+                        fontFamily: item.mono ? 'ui-monospace, SFMono-Regular, Menlo, monospace' : undefined,
+                        wordBreak: 'break-word'
+                      }}>
+                        {hasVal ? item.value : 'Not provided'}
+                      </div>
                     </div>
-                    <div style={{
-                      fontSize: '13.5px',
-                      fontWeight: 700,
-                      color: '#0f172a',
-                      fontFamily: item.mono ? 'monospace' : undefined,
-                      wordBreak: 'break-word'
-                    }}>
-                      {item.value}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           </div>
 
           {/* Uploaded Documents & Files Card */}
-          <div className="detail-section-white-card" id="onpage-document-vault">
+          <div className="detail-section-white-card" id="onpage-document-vault" style={{ borderRadius: '16px', boxShadow: '0 2px 10px -2px rgba(15, 23, 42, 0.04)' }}>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
-              <div>
-                <h3 className="section-block-title" style={{ margin: 0 }}>
-                  Uploaded Documents &amp; Files ({uploadedFilesList.length})
-                </h3>
-                <p className="text-muted text-xs" style={{ margin: '3px 0 0' }}>
-                  Aadhaar card, PAN card, driving licence, PDFs, or any uploaded driver files.
-                </p>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div style={{
+                  width: '34px',
+                  height: '34px',
+                  borderRadius: '9px',
+                  background: '#eef2ff',
+                  border: '1px solid #c7d2fe',
+                  display: 'grid',
+                  placeItems: 'center',
+                  flexShrink: 0
+                }}>
+                  <FileText size={16} color="#4f46e5" />
+                </div>
+                <div>
+                  <h3 className="section-block-title" style={{ margin: 0, fontSize: '14.5px' }}>
+                    Uploaded Documents &amp; Files ({uploadedFilesList.length})
+                  </h3>
+                  <p className="text-muted text-xs" style={{ margin: '2px 0 0' }}>
+                    Aadhaar card, PAN card, driving licence, PDFs, or any uploaded driver files.
+                  </p>
+                </div>
               </div>
 
               <div>
@@ -564,14 +724,15 @@ export default function DriverDetailPage({ driverId, initialTab = 'overview', on
                     padding: '8px 16px',
                     borderRadius: '8px',
                     border: 'none',
-                    background: '#2563eb',
+                    background: 'linear-gradient(135deg, #2563eb, #1d4ed8)',
                     color: '#ffffff',
                     fontSize: '12.5px',
                     fontWeight: 700,
                     cursor: isUploadingFiles ? 'not-allowed' : 'pointer',
                     display: 'inline-flex',
                     alignItems: 'center',
-                    gap: '7px'
+                    gap: '7px',
+                    boxShadow: '0 3px 10px -2px rgba(37, 99, 235, 0.35)'
                   }}
                 >
                   <FileUp size={15} />
@@ -585,16 +746,57 @@ export default function DriverDetailPage({ driverId, initialTab = 'overview', on
                 Loading uploaded files...
               </div>
             ) : uploadedFilesList.length === 0 ? (
-              <div style={{
-                textAlign: 'center',
-                padding: '32px 20px',
-                background: '#f8fafc',
-                borderRadius: '10px',
-                border: '1.5px dashed #cbd5e1',
-                color: '#64748b',
-                fontSize: '13px'
-              }}>
-                No document files uploaded yet. Click <strong>+ Upload Multiple Files</strong> above to upload images or PDFs.
+              <div
+                onClick={() => multiUploadRef.current && multiUploadRef.current.click()}
+                style={{
+                  textAlign: 'center',
+                  padding: '28px 20px',
+                  background: 'linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%)',
+                  borderRadius: '12px',
+                  border: '1.5px dashed #cbd5e1',
+                  color: '#475569',
+                  fontSize: '13px',
+                  cursor: 'pointer'
+                }}
+              >
+                <div style={{
+                  width: '42px',
+                  height: '42px',
+                  margin: '0 auto 10px',
+                  borderRadius: '12px',
+                  background: '#ffffff',
+                  border: '1px solid #e2e8f0',
+                  display: 'grid',
+                  placeItems: 'center',
+                  color: '#2563eb',
+                  boxShadow: '0 2px 6px rgba(15, 23, 42, 0.05)'
+                }}>
+                  <FileUp size={18} />
+                </div>
+                <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: '4px' }}>
+                  No documents uploaded yet
+                </div>
+                <div style={{ fontSize: '12px', color: '#64748b', marginBottom: '12px' }}>
+                  Click here or <strong>+ Upload Multiple Files</strong> to attach KYC scans or PDFs.
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  {['Aadhaar Card', 'PAN Card', 'Driving Licence', 'Police Verification'].map((docLbl) => (
+                    <span
+                      key={docLbl}
+                      style={{
+                        fontSize: '11px',
+                        fontWeight: 600,
+                        color: '#475569',
+                        background: '#ffffff',
+                        border: '1px solid #e2e8f0',
+                        padding: '3px 9px',
+                        borderRadius: '999px'
+                      }}
+                    >
+                      {docLbl}
+                    </span>
+                  ))}
+                </div>
               </div>
             ) : (
               <div style={{
