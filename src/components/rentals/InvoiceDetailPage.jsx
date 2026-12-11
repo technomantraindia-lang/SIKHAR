@@ -23,6 +23,7 @@ import {
   waiveInvoiceApi
 } from '../../services/api';
 import AdminOptionSelect from '../common/AdminOptionSelect';
+import { getInvoiceChargeInfo } from '../../utils/invoiceChargeLabel';
 
 export default function InvoiceDetailPage({
   invoiceId,
@@ -347,10 +348,20 @@ export default function InvoiceDetailPage({
                   <tr>
                     <td>1</td>
                     <td>
-                      <strong>Commercial Passenger Vehicle Rental Fee</strong>
-                      <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
-                        Lease fee for {invoice.vehicleModel} [{invoice.vehicleRegistration}] · {invoice.period}
-                      </div>
+                      {(() => {
+                        const info = getInvoiceChargeInfo(invoice);
+                        return (
+                          <>
+                            <strong>{info.title}</strong>
+                            <div style={{ fontSize: '11px', color: '#475569', marginTop: '2px', fontWeight: 600 }}>
+                              {info.detail}
+                            </div>
+                            <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
+                              {invoice.notes || `For ${invoice.vehicleModel} [${invoice.vehicleRegistration}] · ${invoice.period}`}
+                            </div>
+                          </>
+                        );
+                      })()}
                     </td>
                     <td>996601</td>
                     <td>₹{invoice.baseAmount?.toLocaleString('en-IN')}</td>

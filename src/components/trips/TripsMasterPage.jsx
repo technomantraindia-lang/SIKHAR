@@ -1185,6 +1185,7 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
                   value={tripForm.splitType}
                   onChange={(e) => setTripForm({ ...tripForm, splitType: e.target.value })}
                 >
+                  <option value="Daily Earning Slabs (As per Driver Lease)">Daily Earning Slabs (As per Driver&apos;s Today Total)</option>
                   <option value="Revenue Share (75/25)">Revenue Share: 75% Driver Entitlement / 25% Sikhar Retained</option>
                   <option value="Fixed Lease (100% Driver)">Fixed Lease: 100% Driver Entitlement (Subscription Deal)</option>
                 </AdminOptionSelect>
@@ -1195,14 +1196,22 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
                 <div style={{ fontSize: '11px', textTransform: 'uppercase', color: '#64748b', fontWeight: 750 }}>
                   Calculated Settlement Preview
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px', flexWrap: 'wrap', gap: '8px' }}>
                   <span>Net Fare: <strong>₹{Math.max(0, (Number(tripForm.grossFare) || 0) - (Number(tripForm.partnerFee) || 0))}</strong></span>
-                  <span style={{ color: '#16a34a', fontWeight: 700 }}>
-                    Driver Share: ₹{(Math.max(0, (Number(tripForm.grossFare) || 0) - (Number(tripForm.partnerFee) || 0)) * (tripForm.splitType?.includes('Fixed') ? 1 : 0.75)).toFixed(1)}
-                  </span>
-                  <span style={{ color: '#1769ff', fontWeight: 700 }}>
-                    Sikhar Share: ₹{(Math.max(0, (Number(tripForm.grossFare) || 0) - (Number(tripForm.partnerFee) || 0)) * (tripForm.splitType?.includes('Fixed') ? 0 : 0.25)).toFixed(1)}
-                  </span>
+                  {tripForm.splitType?.includes('Slab') ? (
+                    <span style={{ color: '#6d28d9', fontWeight: 700, fontSize: '12px' }}>
+                      Split applied dynamically as per Driver&apos;s Daily Earning Slabs (see Rental Invoices → Rapido Sharing)
+                    </span>
+                  ) : (
+                    <>
+                      <span style={{ color: '#16a34a', fontWeight: 700 }}>
+                        Driver Share: ₹{(Math.max(0, (Number(tripForm.grossFare) || 0) - (Number(tripForm.partnerFee) || 0)) * (tripForm.splitType?.includes('Fixed') ? 1 : 0.75)).toFixed(1)}
+                      </span>
+                      <span style={{ color: '#1769ff', fontWeight: 700 }}>
+                        Sikhar Share: ₹{(Math.max(0, (Number(tripForm.grossFare) || 0) - (Number(tripForm.partnerFee) || 0)) * (tripForm.splitType?.includes('Fixed') ? 0 : 0.25)).toFixed(1)}
+                      </span>
+                    </>
+                  )}
                 </div>
               </div>
 

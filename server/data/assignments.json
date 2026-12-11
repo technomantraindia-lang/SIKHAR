@@ -1,5 +1,98 @@
 {
-  "activeAssignments": [],
+  "activeAssignments": [
+    {
+      "id": "ASG-2026-1085",
+      "driverId": "drv-18",
+      "driverName": "sujeet",
+      "driverPhone": "9632587414",
+      "originalVehicle": null,
+      "assignedVehicle": {
+        "registration": "HR55AZ5167",
+        "model": "WAGONR H3 CNG",
+        "type": "CNG",
+        "startOdometer": "0 km"
+      },
+      "assignmentType": "permanent",
+      "durationDays": 1,
+      "startDate": "2026-12-10T09:00:03.453Z",
+      "endDate": "2026-12-11T09:00:03.453Z",
+      "reason": "WagonR Under Routine Service",
+      "notes": "Assigned WAGONR H3 CNG to sujeet for 2 days.",
+      "oldVehicleAction": "yard_reserve",
+      "status": "Active",
+      "assignedBy": "Fleet Administrator",
+      "createdAt": "2026-12-10T09:00:03.797Z"
+    },
+    {
+      "id": "ASG-2026-1282",
+      "driverId": "drv-15",
+      "driverName": "Amit Kashyap",
+      "driverPhone": "9813763543",
+      "originalVehicle": null,
+      "assignedVehicle": {
+        "registration": "HR55AZ5576",
+        "model": "Maruti Suzuki CNG",
+        "type": "EV",
+        "startOdometer": "0 km"
+      },
+      "assignmentType": "permanent",
+      "durationDays": 1,
+      "startDate": "2026-12-09T15:48:35.100Z",
+      "endDate": "2026-12-10T15:48:35.100Z",
+      "reason": "WagonR Under Routine Service",
+      "notes": "Assigned Maruti Suzuki CNG to Amit Kashyap for 2 days.",
+      "oldVehicleAction": "yard_reserve",
+      "status": "Active",
+      "assignedBy": "Fleet Administrator",
+      "createdAt": "2026-12-09T15:48:35.262Z"
+    },
+    {
+      "id": "ASG-2026-6833",
+      "driverId": "drv-14",
+      "driverName": "Anil",
+      "driverPhone": "8800540407",
+      "originalVehicle": null,
+      "assignedVehicle": {
+        "registration": "HR55AV3676",
+        "model": "Maruti Suzuki CNG",
+        "type": "CNG",
+        "startOdometer": "8,888 km"
+      },
+      "assignmentType": "permanent",
+      "durationDays": 1,
+      "startDate": "2026-12-09T10:17:21.955Z",
+      "endDate": "2026-12-10T10:17:21.955Z",
+      "reason": "WagonR Under Routine Service",
+      "notes": "Assigned Maruti Suzuki CNG to Anil for 2 days.",
+      "oldVehicleAction": "yard_reserve",
+      "status": "Active",
+      "assignedBy": "Fleet Administrator",
+      "createdAt": "2026-12-09T10:17:22.309Z"
+    },
+    {
+      "id": "ASG-2026-9513",
+      "driverId": "drv-13",
+      "driverName": "Ashish",
+      "driverPhone": "8679537099",
+      "originalVehicle": null,
+      "assignedVehicle": {
+        "registration": "DL52GD6233",
+        "model": "TATA TIGOR EV XPRESS T",
+        "type": "EV",
+        "startOdometer": "120 km"
+      },
+      "assignmentType": "permanent",
+      "durationDays": 1,
+      "startDate": "2026-12-09T05:34:17.052Z",
+      "endDate": "2026-12-10T05:34:17.052Z",
+      "reason": "New allocation",
+      "notes": "Assigned TATA TIGOR EV XPRESS T to Ashish for 2 days.",
+      "oldVehicleAction": "yard_reserve",
+      "status": "Active",
+      "assignedBy": "Fleet Administrator",
+      "createdAt": "2026-12-09T05:34:17.401Z"
+    }
+  ],
   "history": [
     {
       "id": "ASG-2026-6395",

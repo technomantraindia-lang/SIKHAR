@@ -323,9 +323,20 @@ router.get('/wallet-health', (req, res) => {
       .filter(inv => !(inv.leaseId && pendingLeaseIdsInWallet.has(inv.leaseId)) && !(inv.leaseNumber && pendingLeaseIdsInWallet.has(inv.leaseNumber)))
       .reduce((sum, inv) => sum + inv.balanceDue, 0);
 
-    const pendingDepositDues = allLeases
-      .filter(l => l.depositStatus === 'Pending' && Number(l.depositPending ?? l.securityDeposit ?? 0) > 0 && matchesDriverRecord(d, l))
-      .reduce((sum, l) => sum + Number(l.depositPending ?? l.securityDeposit ?? 0), 0);
+    const driverLeasesAll = allLeases.filter(l => matchesDriverRecord(d, l));
+    const pendingDepositLeases = driverLeasesAll
+      .filter(l => l.depositStatus === 'Pending' && Number(l.depositPending ?? l.securityDeposit ?? 0) > 0)
+      .map(l => ({
+        leaseId: l.id,
+        leaseNumber: l.leaseNumber,
+        vehicleRegistration: l.vehicleRegistration,
+        securityDeposit: Number(l.securityDeposit || 0),
+        depositPaid: Number(l.depositPaid || 0),
+        depositPending: Math.round(Number(l.depositPending ?? l.securityDeposit ?? 0) * 100) / 100
+      }));
+    const pendingDepositDues = pendingDepositLeases.reduce((sum, l) => sum + l.depositPending, 0);
+    const escrowHeld = driverLeasesAll
+      .reduce((sum, l) => sum + (l.depositStatus === 'Held in Escrow' ? Number(l.depositPaid ?? l.securityDeposit ?? 0) : Number(l.depositPaid || 0)), 0);
 
     const walletDues = Math.max(
       Number(w.outstandingDues || 0),
@@ -393,6 +404,8 @@ router.get('/wallet-health', (req, res) => {
         pendingInvoiceDues: Math.round(matchingPendingInvoices.reduce((s, i) => s + i.balanceDue, 0) * 100) / 100,
         pendingInvoices: matchingPendingInvoices,
         pendingDepositDues: Math.round(pendingDepositDues * 100) / 100,
+        pendingDepositLeases,
+        escrowHeld: Math.round(escrowHeld * 100) / 100,
         autoTopup: w.autoTopup !== undefined ? w.autoTopup : true,
         status: statusComputed,
         lastTopup: w.lastTopup || '18 Aug 2026 · ₹1,200 (UPI)',
@@ -702,66 +715,30 @@ router.post('/:id/wallet/topup', (req, res) => {
     }
   };
 
+  driver.wallet.postedBalance = Math.round(((Number(driver.wallet.postedBalance) || 0) + numAmount) * 100) / 100;
+  driver.wallet.spendableBalance = Math.round(((Number(driver.wallet.spendableBalance) || 0) + numAmount) * 100) / 100;
+
   if (effectiveOutstanding > 0) {
-    if (numAmount >= effectiveOutstanding) {
-      const leftover = numAmount - effectiveOutstanding;
-      settlePendingLeasesFifo(effectiveOutstanding);
-      driver.wallet.outstandingDues = 0;
-      driver.wallet.pendingLeaseDues = 0;
-      driver.wallet.postedBalance = (driver.wallet.postedBalance || 0) + numAmount;
-      driver.wallet.spendableBalance = leftover;
-      driver.wallet.status = leftover > 500 ? 'Healthy' : (leftover > 0 ? 'Low Balance' : 'Zero Balance');
-
-      const clearTxn = {
-        id: `WTX-CLR-${Date.now().toString().slice(-4)}`,
-        date: dateStr,
-        type: pendingList.length > 0 ? 'Pending Lease Clearance' : 'Outstanding Rental Clearance',
-        amount: `-₹${effectiveOutstanding.toLocaleString('en-IN')}.00`,
-        method: 'Auto-Settled & Cleared from Top-Up',
-        status: 'Cleared & Settled'
-      };
-
-      driver.wallet.recentTransactions = [clearTxn, newTopupTxn, ...(driver.wallet.recentTransactions || [])];
-      driver.wallet.lastTopup = `${dateStr} · ₹${numAmount.toLocaleString('en-IN')} (Cleared ₹${effectiveOutstanding} Pending Dues)`;
-    } else {
-      // Partial clearance
-      settlePendingLeasesFifo(numAmount);
-      driver.wallet.outstandingDues = Math.round((effectiveOutstanding - numAmount) * 100) / 100;
-      driver.wallet.postedBalance = (driver.wallet.postedBalance || 0) + numAmount;
-      driver.wallet.spendableBalance = 0;
-      driver.wallet.status = (driver.wallet.pendingLeases || []).length > 0 ? 'Pending Lease' : 'Pending Payment';
-
-      const partialTxn = {
-        id: `WTX-PART-${Date.now().toString().slice(-4)}`,
-        date: dateStr,
-        type: pendingList.length > 0 ? 'Partial Pending Lease Clearance' : 'Partial Outstanding Clearance',
-        amount: `-₹${numAmount.toLocaleString('en-IN')}.00`,
-        method: `Remaining Pending Lease: ₹${driver.wallet.outstandingDues.toLocaleString('en-IN')}`,
-        status: 'Partial Clearance'
-      };
-
-      driver.wallet.recentTransactions = [partialTxn, newTopupTxn, ...(driver.wallet.recentTransactions || [])];
-      driver.wallet.lastTopup = `${dateStr} · ₹${numAmount.toLocaleString('en-IN')} (Remaining Due: ₹${driver.wallet.outstandingDues})`;
-    }
+    driver.wallet.status = (driver.wallet.pendingLeases || []).length > 0 ? 'Pending Lease' : 'Pending Payment';
+  } else if (driver.wallet.spendableBalance > 500) {
+    driver.wallet.status = 'Healthy';
+  } else if (driver.wallet.spendableBalance > 0) {
+    driver.wallet.status = 'Low Balance';
   } else {
-    driver.wallet.postedBalance = (driver.wallet.postedBalance || 0) + numAmount;
-    driver.wallet.spendableBalance = (driver.wallet.spendableBalance || 0) + numAmount;
-    if (driver.wallet.spendableBalance > 500) {
-      driver.wallet.status = 'Healthy';
-    } else if (driver.wallet.spendableBalance >= 0) {
-      driver.wallet.status = 'Low Balance';
-    }
-    driver.wallet.recentTransactions = [newTopupTxn, ...(driver.wallet.recentTransactions || [])];
-    driver.wallet.lastTopup = `${dateStr} · ₹${numAmount.toLocaleString('en-IN')}`;
+    driver.wallet.status = 'Zero Balance';
   }
+
+  driver.wallet.recentTransactions = [newTopupTxn, ...(driver.wallet.recentTransactions || [])];
+  if (Array.isArray(driver.wallet.transactionHistory)) {
+    driver.wallet.transactionHistory = [newTopupTxn, ...driver.wallet.transactionHistory];
+  }
+  driver.wallet.lastTopup = `${dateStr} · ₹${numAmount.toLocaleString('en-IN')}`;
 
   writeDriversData(data);
 
   res.json({
     success: true,
-    message: effectiveOutstanding > 0
-      ? `₹${numAmount.toLocaleString('en-IN')} credited. Pending lease dues of ₹${Math.min(numAmount, effectiveOutstanding).toLocaleString('en-IN')} settled.`
-      : `₹${numAmount.toLocaleString('en-IN')} successfully credited to ${driver.name}'s wallet.`,
+    message: `₹${numAmount.toLocaleString('en-IN')} successfully credited to ${driver.name}'s wallet.`,
     data: driver
   });
 });

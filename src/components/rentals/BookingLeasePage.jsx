@@ -132,6 +132,12 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
   const [securityDeposit, setSecurityDeposit] = useState('');
   const [driverSharePercent, setDriverSharePercent] = useState(75);
   const [sikharSharePercent, setSikharSharePercent] = useState(25);
+  const [useSlabs, setUseSlabs] = useState(true);
+  const [revenueSlabs, setRevenueSlabs] = useState([
+    { minAmount: 0, maxAmount: 2499, driverPercent: 20, sikharPercent: 80 },
+    { minAmount: 2500, maxAmount: 2999, driverPercent: 25, sikharPercent: 75 },
+    { minAmount: 3000, maxAmount: '', driverPercent: 30, sikharPercent: 70 }
+  ]);
   const [rapidoDriverId, setRapidoDriverId] = useState('RAPIDO-RJ1024');
   const [billingStartDate, setBillingStartDate] = useState(getLocalTodayIso());
   const [leaseEndDate, setLeaseEndDate] = useState('');
@@ -525,8 +531,84 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
     }
   };
 
+  // Overlap validation helper: checks if driver, phone, or vehicle is already assigned on an active/pending lease
+  const findActiveOverlapConflict = ({
+    checkDriver = false,
+    checkPhone = false,
+    checkVehicle = '',
+    startDate = billingStartDate,
+    endDate = leaseEndDate
+  } = {}) => {
+    const todayIso = getLocalTodayIso();
+    const s1 = startDate || todayIso;
+    const e1 = endDate || '9999-12-31';
+    const normPhone = (p) => {
+      const d = String(p || '').replace(/\D/g, '');
+      return d.length >= 10 ? d.slice(-10) : d;
+    };
+    const candPhone = normPhone(customerPhone);
+    const candName = String(customerName || '').trim().toLowerCase();
+    const candDriverId = String(selectedDriverId || '').trim().toLowerCase();
+    const candVeh = String(checkVehicle || '').trim().toUpperCase().replace(/\s+/g, '');
+
+    for (const l of (leases || [])) {
+      const st = String(l.status || '').toLowerCase();
+      if (st === 'ended' || st === 'expired' || st === 'cancelled') continue;
+      const e2 = String(l.endDate || '').slice(0, 10) || '9999-12-31';
+      if (e2 < todayIso) continue;
+      const s2 = String(l.startDate || '').slice(0, 10) || '1970-01-01';
+      if (!(s1 <= e2 && s2 <= e1)) continue;
+
+      if (candVeh) {
+        const exVeh = String(l.vehicleRegistration || '').trim().toUpperCase().replace(/\s+/g, '');
+        if (exVeh && exVeh === candVeh) {
+          return {
+            field: 'vehicle',
+            lease: l,
+            leaseNumber: l.leaseNumber,
+            endDate: l.endDate,
+            message: `Vehicle ${l.vehicleRegistration} is already assigned to ${l.driverName || l.customerName} (${l.leaseNumber}) until ${formatLeaseDate(l.endDate)}.`
+          };
+        }
+      }
+
+      if (checkPhone && candPhone) {
+        const exPhone = normPhone(l.driverPhone || l.customerPhone);
+        if (exPhone && exPhone === candPhone) {
+          return {
+            field: 'phone',
+            lease: l,
+            leaseNumber: l.leaseNumber,
+            endDate: l.endDate,
+            message: `Phone number ${customerPhone} is already assigned on ${l.leaseNumber} (${l.vehicleRegistration}) until ${formatLeaseDate(l.endDate)}.`
+          };
+        }
+      }
+
+      if (checkDriver) {
+        const exDriverId = String(l.driverId || '').trim().toLowerCase();
+        const exName = String(l.driverName || l.customerName || '').trim().toLowerCase();
+        if ((candDriverId && exDriverId && candDriverId === exDriverId) || (candName && exName && candName === exName)) {
+          return {
+            field: 'driver',
+            lease: l,
+            leaseNumber: l.leaseNumber,
+            endDate: l.endDate,
+            message: `Driver ${l.driverName || l.customerName} is already assigned on ${l.leaseNumber} (${l.vehicleRegistration}) until ${formatLeaseDate(l.endDate)}.`
+          };
+        }
+      }
+    }
+    return null;
+  };
+
   // Handle vehicle selection
   const handleSelectVehicle = (v) => {
+    const conflict = findActiveOverlapConflict({ checkVehicle: v.registration });
+    if (conflict) {
+      alert(conflict.message);
+      return;
+    }
     setSelectedVehicleReg(v.registration);
     setSelectedVehicleObj(v);
   };
@@ -600,6 +682,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
         rateAmount: normalizedRateAmount,
         driverSharePercent: Number(driverSharePercent) || 75,
         sikharSharePercent: Number(sikharSharePercent) || 25,
+        revenueSlabs: normalizedDealType.toLowerCase().includes('revenue') && useSlabs ? revenueSlabs : [],
         rapidoDriverId,
         taxPercent: Number(taxPercent) || 0,
         securityDeposit: normalizedSecurityDeposit,
@@ -1755,24 +1838,49 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                 </div>
               </div>
 
-                  <div className="assignment-submit-bar">
-                    <span className="dispatch-summary-text">
-                      Step 1 of 5: Customer identity &amp; assigned vehicle verified. Ready to configure commercial deal terms.
-                    </span>
-                    <button
-                      type="button"
-                      className="btn primary"
-                      onClick={() => {
-                        if (!customerName.trim()) {
-                          alert('Please select or enter a Customer / Driver name.');
-                          return;
-                        }
-                        setWizardStep(2);
-                      }}
-                    >
-                      <span>Continue to Deal Terms →</span>
-                    </button>
-                  </div>
+                  {(() => {
+                    const step1Conflict = findActiveOverlapConflict({ checkDriver: true, checkPhone: true });
+                    return (
+                      <>
+                        {step1Conflict && (
+                          <div style={{
+                            marginBottom: '12px',
+                            padding: '11px 14px',
+                            borderRadius: '8px',
+                            background: '#fef2f2',
+                            border: '1px solid #fecaca',
+                            color: '#b91c1c',
+                            fontSize: '12.5px',
+                            fontWeight: 650
+                          }}>
+                            ⛔ {step1Conflict.message} It cannot be assigned again until the end date is over.
+                          </div>
+                        )}
+                        <div className="assignment-submit-bar">
+                          <span className="dispatch-summary-text">
+                            Step 1 of 5: Customer identity &amp; assigned vehicle verified. Ready to configure commercial deal terms.
+                          </span>
+                          <button
+                            type="button"
+                            className="btn primary"
+                            onClick={() => {
+                              if (!customerName.trim()) {
+                                alert('Please select or enter a Customer / Driver name.');
+                                return;
+                              }
+                              if (step1Conflict) {
+                                alert(step1Conflict.message);
+                                return;
+                              }
+                              setWizardStep(2);
+                            }}
+                          >
+                            <span>Continue to Deal Terms →</span>
+                          </button>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </>
               )}
             </div>
@@ -1920,29 +2028,188 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                 /* Revenue Share (Rapido) Inputs */
                 <div className="assignment-grid-columns">
                   <div className="assignment-section-box">
-                    <h4 className="meta-card-subheading">Rapido Revenue Split Model (PDF Page 10)</h4>
-
-                    <div className="form-field-group">
-                      <label className="input-label">Driver Entitlement Share (%) *</label>
-                      <input
-                        type="number"
-                        className="styled-input-text font-mono"
-                        value={driverSharePercent}
-                        onChange={(e) => handleDriverShareChange(e.target.value)}
-                        min="50"
-                        max="90"
-                      />
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
+                      <h4 className="meta-card-subheading" style={{ margin: 0 }}>Rapido Revenue Split Model (PDF Page 10)</h4>
+                      <div style={{ display: 'inline-flex', background: '#f1f5f9', borderRadius: '8px', padding: '3px', gap: '3px' }}>
+                        <button
+                          type="button"
+                          onClick={() => setUseSlabs(true)}
+                          style={{
+                            padding: '4px 10px',
+                            borderRadius: '6px',
+                            border: 'none',
+                            fontSize: '11.5px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            background: useSlabs ? '#2563eb' : 'transparent',
+                            color: useSlabs ? '#ffffff' : '#475569'
+                          }}
+                        >
+                          Daily Earning Slabs
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setUseSlabs(false)}
+                          style={{
+                            padding: '4px 10px',
+                            borderRadius: '6px',
+                            border: 'none',
+                            fontSize: '11.5px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            background: !useSlabs ? '#2563eb' : 'transparent',
+                            color: !useSlabs ? '#ffffff' : '#475569'
+                          }}
+                        >
+                          Flat Split (%)
+                        </button>
+                      </div>
                     </div>
 
-                    <div className="form-field-group">
-                      <label className="input-label">Sikhar Retained Share (%)</label>
-                      <input
-                        type="number"
-                        className="styled-input-text font-mono"
-                        value={sikharSharePercent}
-                        readOnly
-                      />
-                    </div>
+                    {useSlabs ? (
+                      <div style={{ marginBottom: '12px' }}>
+                        <div style={{ fontSize: '11.5px', color: '#475569', marginBottom: '8px' }}>
+                          Set daily earning slabs (₹). Invoice &amp; wallet automatically split based on driver&apos;s total daily earnings.
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                          {revenueSlabs.map((slab, idx) => (
+                            <div
+                              key={idx}
+                              style={{
+                                display: 'grid',
+                                gridTemplateColumns: '1fr 1fr 0.85fr 0.85fr auto',
+                                gap: '6px',
+                                alignItems: 'center',
+                                background: '#f8fafc',
+                                border: '1px solid #e2e8f0',
+                                borderRadius: '8px',
+                                padding: '8px'
+                              }}
+                            >
+                              <div>
+                                <label style={{ fontSize: '10px', fontWeight: 700, color: '#64748b', display: 'block' }}>Min ₹</label>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  value={slab.minAmount}
+                                  onChange={(e) => {
+                                    const next = [...revenueSlabs];
+                                    next[idx] = { ...next[idx], minAmount: e.target.value === '' ? 0 : Number(e.target.value) };
+                                    setRevenueSlabs(next);
+                                  }}
+                                  style={{ width: '100%', padding: '5px 7px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px' }}
+                                />
+                              </div>
+                              <div>
+                                <label style={{ fontSize: '10px', fontWeight: 700, color: '#64748b', display: 'block' }}>Max ₹ (blank=∞)</label>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  placeholder="No limit"
+                                  value={slab.maxAmount === null ? '' : slab.maxAmount}
+                                  onChange={(e) => {
+                                    const next = [...revenueSlabs];
+                                    next[idx] = { ...next[idx], maxAmount: e.target.value === '' ? '' : Number(e.target.value) };
+                                    setRevenueSlabs(next);
+                                  }}
+                                  style={{ width: '100%', padding: '5px 7px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px' }}
+                                />
+                              </div>
+                              <div>
+                                <label style={{ fontSize: '10px', fontWeight: 700, color: '#15803d', display: 'block' }}>Driver %</label>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="100"
+                                  value={slab.driverPercent}
+                                  onChange={(e) => {
+                                    const dPct = Math.min(100, Math.max(0, Number(e.target.value) || 0));
+                                    const next = [...revenueSlabs];
+                                    next[idx] = { ...next[idx], driverPercent: dPct, sikharPercent: 100 - dPct };
+                                    setRevenueSlabs(next);
+                                  }}
+                                  style={{ width: '100%', padding: '5px 7px', borderRadius: '6px', border: '1px solid #bbf7d0', fontSize: '12px', fontWeight: 700, color: '#15803d' }}
+                                />
+                              </div>
+                              <div>
+                                <label style={{ fontSize: '10px', fontWeight: 700, color: '#6d28d9', display: 'block' }}>Sikhar %</label>
+                                <input
+                                  type="number"
+                                  value={slab.sikharPercent}
+                                  readOnly
+                                  style={{ width: '100%', padding: '5px 7px', borderRadius: '6px', border: '1px solid #ddd6fe', fontSize: '12px', fontWeight: 700, color: '#6d28d9', background: '#f5f3ff' }}
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                disabled={revenueSlabs.length <= 1}
+                                onClick={() => setRevenueSlabs(revenueSlabs.filter((_, i) => i !== idx))}
+                                style={{
+                                  marginTop: '14px',
+                                  padding: '5px 8px',
+                                  borderRadius: '6px',
+                                  border: '1px solid #fecaca',
+                                  background: '#fef2f2',
+                                  color: '#dc2626',
+                                  fontSize: '11px',
+                                  fontWeight: 700,
+                                  cursor: revenueSlabs.length <= 1 ? 'not-allowed' : 'pointer',
+                                  opacity: revenueSlabs.length <= 1 ? 0.45 : 1
+                                }}
+                                title="Remove slab"
+                              >
+                                ✕
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const last = revenueSlabs[revenueSlabs.length - 1];
+                            const nextMin = last && last.maxAmount !== '' && last.maxAmount !== null ? Number(last.maxAmount) + 1 : 3000;
+                            setRevenueSlabs([...revenueSlabs, { minAmount: nextMin, maxAmount: '', driverPercent: 25, sikharPercent: 75 }]);
+                          }}
+                          style={{
+                            marginTop: '8px',
+                            padding: '6px 12px',
+                            borderRadius: '7px',
+                            border: '1px dashed #2563eb',
+                            background: '#eff6ff',
+                            color: '#1d4ed8',
+                            fontSize: '12px',
+                            fontWeight: 700,
+                            cursor: 'pointer'
+                          }}
+                        >
+                          + Add Earning Slab
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="form-field-group">
+                          <label className="input-label">Driver Entitlement Share (%) *</label>
+                          <input
+                            type="number"
+                            className="styled-input-text font-mono"
+                            value={driverSharePercent}
+                            onChange={(e) => handleDriverShareChange(e.target.value)}
+                            min="10"
+                            max="90"
+                          />
+                        </div>
+
+                        <div className="form-field-group">
+                          <label className="input-label">Sikhar Retained Share (%)</label>
+                          <input
+                            type="number"
+                            className="styled-input-text font-mono"
+                            value={sikharSharePercent}
+                            readOnly
+                          />
+                        </div>
+                      </>
+                    )}
 
                     <div className="form-field-group">
                       <label className="input-label">Rapido Provider Driver ID</label>
@@ -1983,14 +2250,33 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                     </div>
 
                     <div className="summary-deal-preview-box">
-                      <div className="summary-row">
-                        <span>Example Gross Fares:</span>
-                        <strong>₹10,000</strong>
-                      </div>
-                      <div className="summary-row">
-                        <span>Driver Payout ({driverSharePercent}%):</span>
-                        <strong style={{ color: '#047857' }}>₹{Math.round(10000 * (Number(driverSharePercent) / 100)).toLocaleString('en-IN')} credited to wallet</strong>
-                      </div>
+                      {useSlabs ? (
+                        <>
+                          <div className="summary-row">
+                            <span>Configured Slabs:</span>
+                            <strong>{revenueSlabs.length} Daily Tiers</strong>
+                          </div>
+                          {revenueSlabs.map((s, idx) => (
+                            <div className="summary-row" key={idx} style={{ fontSize: '12px' }}>
+                              <span>
+                                ₹{Number(s.minAmount || 0).toLocaleString('en-IN')} – {s.maxAmount !== '' && s.maxAmount !== null ? `₹${Number(s.maxAmount).toLocaleString('en-IN')}` : 'Above'}:
+                              </span>
+                              <strong style={{ color: '#047857' }}>Driver {s.driverPercent}% · Sikhar {s.sikharPercent}%</strong>
+                            </div>
+                          ))}
+                        </>
+                      ) : (
+                        <>
+                          <div className="summary-row">
+                            <span>Example Gross Fares:</span>
+                            <strong>₹10,000</strong>
+                          </div>
+                          <div className="summary-row">
+                            <span>Driver Payout ({driverSharePercent}%):</span>
+                            <strong style={{ color: '#047857' }}>₹{Math.round(10000 * (Number(driverSharePercent) / 100)).toLocaleString('en-IN')} credited to wallet</strong>
+                          </div>
+                        </>
+                      )}
                       <div className="summary-row">
                         <span>Lease Period:</span>
                         <strong>
@@ -2004,7 +2290,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                     <div className="callout-notice-info">
                       <TrendingUp size={16} color="#7e22ce" />
                       <span>
-                        Automatic settlement: Rapido statement feed will ingest gross earnings, credit driver wallet with 75%, and log Sikhar's 25% entitlement.
+                        Automatic daily settlement: system checks driver&apos;s daily Rapido earnings against the configured slab/split, generates the daily invoice, and deducts or logs pending wallet dues.
                       </span>
                     </div>
                   </div>
@@ -2099,13 +2385,15 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                         })
                         .map((v) => {
                         const isSelected = selectedVehicleReg === v.registration;
+                        const vehConflict = findActiveOverlapConflict({ checkVehicle: v.registration });
                         return (
                           <tr
                             key={v.id || v.registration}
                             className="interactive-table-row"
-                            onClick={() => handleSelectVehicle(v)}
+                            onClick={() => !vehConflict && handleSelectVehicle(v)}
                             style={{
-                              cursor: 'pointer',
+                              cursor: vehConflict ? 'not-allowed' : 'pointer',
+                              opacity: vehConflict ? 0.65 : 1,
                               background: isSelected ? '#eff6ff' : undefined
                             }}
                           >
@@ -2124,20 +2412,28 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                               {v.hub || v.location || 'Central Yard'}
                             </td>
                             <td>
-                              <span className={`status-pill ${v.status === 'Ready to Deploy' ? 'good' : 'warn'}`}>
-                                {v.status || 'Available'}
-                              </span>
+                              {vehConflict ? (
+                                <span className="status-pill" style={{ background: '#fef2f2', color: '#dc2626', borderColor: '#fecaca' }}>
+                                  Assigned until {formatLeaseDate(vehConflict.endDate)} ({vehConflict.leaseNumber})
+                                </span>
+                              ) : (
+                                <span className={`status-pill ${v.status === 'Ready to Deploy' ? 'good' : 'warn'}`}>
+                                  {v.status || 'Available'}
+                                </span>
+                              )}
                             </td>
                             <td style={{ textAlign: 'right' }}>
                               <button
                                 type="button"
+                                disabled={Boolean(vehConflict)}
                                 className={`btn-action-pill ${isSelected ? 'primary-wallet' : 'outline-collect'}`}
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   handleSelectVehicle(v);
                                 }}
+                                style={vehConflict ? { opacity: 0.45, cursor: 'not-allowed' } : undefined}
                               >
-                                {isSelected ? '✓ Selected' : 'Select Vehicle'}
+                                {vehConflict ? 'Locked' : isSelected ? '✓ Selected' : 'Select Vehicle'}
                               </button>
                             </td>
                           </tr>
@@ -2561,6 +2857,36 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                     </span>
                   </div>
                 </div>
+
+                {Array.isArray(inspectLease.revenueSlabs) && inspectLease.revenueSlabs.length > 0 && (
+                  <div style={{ marginTop: '14px', border: '1px solid #e2e8f0', borderRadius: '10px', overflow: 'hidden', background: '#ffffff' }}>
+                    <div style={{ background: '#f5f3ff', padding: '8px 12px', fontSize: '11.5px', fontWeight: 800, color: '#6d28d9', textTransform: 'uppercase', letterSpacing: '0.04em', borderBottom: '1px solid #ddd6fe' }}>
+                      Configured Daily Earning Slabs ({inspectLease.revenueSlabs.length} Tiers)
+                    </div>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
+                      <thead>
+                        <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', textAlign: 'left' }}>
+                          <th style={{ padding: '7px 10px' }}>Tier</th>
+                          <th style={{ padding: '7px 10px' }}>Daily Earnings Range</th>
+                          <th style={{ padding: '7px 10px', textAlign: 'right' }}>Driver Share</th>
+                          <th style={{ padding: '7px 10px', textAlign: 'right' }}>Sikhar Share</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {inspectLease.revenueSlabs.map((s, idx) => (
+                          <tr key={idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                            <td style={{ padding: '7px 10px', fontWeight: 700, color: '#64748b' }}>#{idx + 1}</td>
+                            <td style={{ padding: '7px 10px', fontWeight: 700, color: '#0f172a' }}>
+                              ₹{Number(s.minAmount || 0).toLocaleString('en-IN')} – {s.maxAmount !== '' && s.maxAmount !== null && s.maxAmount !== undefined ? `₹${Number(s.maxAmount).toLocaleString('en-IN')}` : 'Above'}
+                            </td>
+                            <td style={{ padding: '7px 10px', textAlign: 'right', fontWeight: 750, color: '#15803d' }}>{s.driverPercent}%</td>
+                            <td style={{ padding: '7px 10px', textAlign: 'right', fontWeight: 750, color: '#6d28d9' }}>{s.sikharPercent}%</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             </div>
 

@@ -1,23 +1,21 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Car,
-  Shield,
   CreditCard,
   FileText,
   Clock,
   CheckCircle2,
   AlertTriangle,
-  Zap,
   Phone,
-  MapPin,
-  Award,
   ChevronRight,
   TrendingUp,
   Receipt,
-  Download,
-  Eye,
-  RefreshCw
+  RefreshCw,
+  User
 } from '../common/Icons';
+import { fetchDriverRentalSummaryApi } from '../../services/api';
+
+const formatInr = (num) => `₹${(Number(num) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
 
 export default function DriverDashboardOverview({
   driverUser,
@@ -28,14 +26,13 @@ export default function DriverDashboardOverview({
   refreshing
 }) {
   const driver = driverUser || {};
-  const kyc = driver.kyc || {};
   const todayVehicle = driver.todayVehicle;
   const isTodaySwapped = Boolean(todayVehicle && todayVehicle.registration);
   const vehicle = isTodaySwapped ? todayVehicle : (driver.vehicle || {});
   const deal = driver.deal || {};
   const wallet = driver.wallet || {};
-  const attendance = driver.attendance || {};
 
+  const [rentalSummary, setRentalSummary] = useState(null);
   const [checklistOpen, setChecklistOpen] = useState(false);
   const [checklist, setChecklist] = useState({
     tyres: true,
@@ -45,836 +42,451 @@ export default function DriverDashboardOverview({
     cleanliness: true
   });
 
+  const loadSummary = useCallback(async () => {
+    if (!driver.id && !driver.phone) return;
+    try {
+      const res = await fetchDriverRentalSummaryApi(driver.id || '', driver.phone || '', driver.name || '');
+      if (res) setRentalSummary(res);
+    } catch (err) {
+      console.warn('Could not load driver dashboard summary:', err);
+    }
+  }, [driver.id, driver.phone, driver.name]);
+
+  useEffect(() => {
+    loadSummary();
+  }, [loadSummary]);
+
+  const handleRefreshAll = async () => {
+    if (onRefresh) await onRefresh();
+    await loadSummary();
+  };
+
   const toggleCheck = (item) => {
     setChecklist((prev) => ({ ...prev, [item]: !prev[item] }));
   };
 
-  const allChecksPassed = Object.values(checklist).every(Boolean);
+  const spendable = Number(wallet.spendableBalance || 0);
+  const outstanding = Number(wallet.outstandingDues || wallet.pendingLeaseDues || 0);
+  const todayRapido = rentalSummary?.rapidoSummary?.today || { tripCount: 0, grossEarnings: 0, driverShare: 0, sikharShare: 0 };
+  const activeLease = rentalSummary?.activeLease || null;
+  const todayInvoices = rentalSummary?.todayInvoices || [];
+  const allInvoices = rentalSummary?.invoices || driver.invoices || [];
+  const pendingInvoicesCount = allInvoices.filter((i) => i.status !== 'Paid' && i.status !== 'Waived').length;
+  const recentTx = Array.isArray(wallet.transactionHistory)
+    ? wallet.transactionHistory.slice(0, 4)
+    : Array.isArray(wallet.recentTransactions)
+      ? wallet.recentTransactions.slice(0, 4)
+      : [];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      {/* 1. Hero Cockpit Greeting Banner */}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+      {/* 1. Clean Hero Greeting Banner */}
       <div
-        className="driver-hero-card"
         style={{
-          background: 'linear-gradient(135deg, #07132e 0%, #0c204c 60%, #061129 100%)',
+          background: 'linear-gradient(135deg, #07132e 0%, #0c204c 65%, #102a63 100%)',
           borderRadius: '16px',
-          padding: '24px 28px',
+          padding: '22px 24px',
           color: '#ffffff',
-          position: 'relative',
-          overflow: 'hidden',
           border: '1px solid rgba(56, 189, 248, 0.25)',
-          boxShadow: '0 10px 25px -5px rgba(2, 6, 23, 0.4)'
-        }}
-      >
-        {/* Subtle decorative background glow */}
-        <div style={{
-          position: 'absolute',
-          top: '-40px',
-          right: '-40px',
-          width: '220px',
-          height: '220px',
-          borderRadius: '50%',
-          background: 'radial-gradient(circle, rgba(56, 189, 248, 0.2) 0%, transparent 70%)',
-          pointerEvents: 'none'
-        }} />
-
-        <div style={{
-          position: 'relative',
-          zIndex: 2,
+          boxShadow: '0 8px 20px -6px rgba(2, 6, 23, 0.35)',
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
           flexWrap: 'wrap',
           gap: '16px'
-        }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-              <span style={{
-                fontSize: '11px',
-                fontWeight: 800,
-                color: '#38bdf8',
-                letterSpacing: '0.08em',
-                textTransform: 'uppercase',
-                background: 'rgba(56, 189, 248, 0.15)',
-                padding: '3px 9px',
-                borderRadius: '6px'
-              }}>
-                Driver Cockpit
-              </span>
-              <span style={{ color: '#64748b' }}>•</span>
-              <span style={{ fontSize: '12px', color: '#94a3b8' }}>
-                ID: <strong style={{ color: '#f8fafc' }}>{driver.id || 'DRV-14'}</strong>
-              </span>
-              <span style={{ color: '#64748b' }}>•</span>
-              <span style={{ fontSize: '12px', color: '#94a3b8' }}>
-                Hub: <strong style={{ color: '#f8fafc' }}>{driver.city || 'Gurgaon Operations Hub'}</strong>
-              </span>
-            </div>
-
-            <h1 style={{
-              fontSize: '24px',
-              fontWeight: 850,
-              margin: '0 0 6px',
-              letterSpacing: '-0.3px',
-              color: '#ffffff'
-            }}>
-              Welcome to Your Shift, {driver.name || 'Driver'}! 👋
-            </h1>
-
-            <p style={{
-              fontSize: '13px',
-              color: '#cbd5e1',
-              margin: 0,
-              maxWidth: '620px',
-              lineHeight: 1.5
-            }}>
-              {isTodaySwapped ? (
-                <>
-                  ⚡ Operating Today's Allocated Car: <strong style={{ color: '#fef08a' }}>{vehicle.registration}</strong> ({vehicle.model || 'TATA TIGOR EV'}).
-                  <span style={{ display: 'block', fontSize: '11.5px', color: '#94a3b8', marginTop: '2px' }}>
-                    Reason: {todayVehicle.reason || 'Admin shift allocation'} · Regular Contract Car: {driver.vehicle?.registration || '—'}
-                  </span>
-                </>
-              ) : (
-                <>
-                  Assigned to <strong>{vehicle.registration || 'DL52GD6605'}</strong> ({vehicle.model || 'Tata Tigor EV Xpress-T'}).
-                  Your statutory KYC is verified, and your 3-pocket wallet is active and healthy.
-                </>
-              )}
-            </p>
+        }}
+      >
+        <div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
+            <span style={{ fontSize: '11px', fontWeight: 800, color: '#38bdf8', letterSpacing: '0.06em', textTransform: 'uppercase', background: 'rgba(56, 189, 248, 0.14)', padding: '3px 9px', borderRadius: '999px' }}>
+              Sikhar Driver Console
+            </span>
+            <span style={{ fontSize: '11.5px', color: '#cbd5e1', fontFamily: 'monospace' }}>
+              ID: {driver.id || 'DRV'} · {vehicle.registration || 'Unassigned'}
+            </span>
           </div>
+          <h2 style={{ margin: 0, fontSize: '22px', fontWeight: 850, color: '#ffffff' }}>
+            Welcome back, {driver.name || 'Driver'}
+          </h2>
+          <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#94a3b8' }}>
+            {activeLease
+              ? `Active ${activeLease.dealType || 'Lease'} (${activeLease.leaseNumber}) · Term: ${activeLease.startDate || '—'} to ${activeLease.endDate || 'Open'}`
+              : deal.type
+                ? `Plan: ${deal.type} · ${deal.rate || ''}`
+                : 'Your live vehicle, earnings, wallet and rental invoices'}
+          </p>
+        </div>
 
-          {/* Quick Action Badges */}
-          <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              onClick={onToggleDuty}
-              style={{
-                background: dutyStatus === 'On Duty' ? '#16a34a' : '#d97706',
-                color: '#ffffff',
-                border: 'none',
-                borderRadius: '8px',
-                padding: '10px 16px',
-                fontSize: '13px',
-                fontWeight: 750,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                boxShadow: '0 4px 12px rgba(0,0,0,0.25)'
-              }}
-            >
-              <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#ffffff' }} />
-              <span>Status: {dutyStatus}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onNavigate('wallet')}
-              style={{
-                background: 'rgba(255, 255, 255, 0.1)',
-                color: '#ffffff',
-                border: '1px solid rgba(255, 255, 255, 0.2)',
-                borderRadius: '8px',
-                padding: '10px 16px',
-                fontSize: '13px',
-                fontWeight: 700,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                backdropFilter: 'blur(5px)'
-              }}
-            >
-              <CreditCard size={15} />
-              <span>Wallet: ₹{(wallet.spendableBalance || 0).toLocaleString('en-IN')}</span>
-            </button>
-          </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={onToggleDuty}
+            style={{
+              padding: '8px 14px',
+              borderRadius: '8px',
+              border: 'none',
+              background: dutyStatus === 'On Duty' ? '#16a34a' : '#f59e0b',
+              color: '#ffffff',
+              fontSize: '12.5px',
+              fontWeight: 750,
+              cursor: 'pointer'
+            }}
+          >
+            {dutyStatus || 'On Duty'}
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate && onNavigate('invoices')}
+            style={{
+              padding: '8px 14px',
+              borderRadius: '8px',
+              border: '1px solid rgba(255,255,255,0.22)',
+              background: 'rgba(255,255,255,0.1)',
+              color: '#ffffff',
+              fontSize: '12.5px',
+              fontWeight: 700,
+              cursor: 'pointer'
+            }}
+          >
+            Rental Invoices {pendingInvoicesCount > 0 ? `(${pendingInvoicesCount} Due)` : ''}
+          </button>
+          <button
+            type="button"
+            onClick={handleRefreshAll}
+            disabled={refreshing}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '5px',
+              padding: '8px 12px',
+              borderRadius: '8px',
+              border: '1px solid rgba(255,255,255,0.2)',
+              background: 'transparent',
+              color: '#e2e8f0',
+              fontSize: '12.5px',
+              fontWeight: 650,
+              cursor: 'pointer'
+            }}
+          >
+            <RefreshCw size={13} className={refreshing ? 'spinning-icon' : ''} />
+            <span>Sync</span>
+          </button>
         </div>
       </div>
 
-      {/* 2. Top 5 Key Metric KPI Cards */}
-      <div className="driver-kpis-grid" style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
-        gap: '14px'
-      }}>
-        {/* KPI 1: Gross Shift Earnings */}
-        <div style={{
-          background: '#ffffff',
-          borderRadius: '12px',
-          padding: '16px 18px',
-          border: '1px solid #e2e8f0',
-          boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
-          position: 'relative'
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-            <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 750, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Today's Gross Fares
+      {/* 2. 4 Clean KPI Cards */}
+      <div className="driver-kpis-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 210px), 1fr))', gap: '14px' }}>
+        <div
+          onClick={() => onNavigate && onNavigate('invoices')}
+          style={{
+            background: '#ffffff',
+            border: '1px solid #e2e8f0',
+            borderRadius: '14px',
+            padding: '16px 18px',
+            cursor: 'pointer',
+            boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)'
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+            <span style={{ fontSize: '11px', fontWeight: 750, color: '#64748b', textTransform: 'uppercase' }}>
+              Today&apos;s Rapido Earnings
             </span>
-            <div style={{ width: '28px', height: '28px', borderRadius: '7px', background: '#ecfdf5', color: '#059669', display: 'grid', placeItems: 'center' }}>
-              <TrendingUp size={15} />
-            </div>
+            <TrendingUp size={16} style={{ color: '#7c3aed' }} />
           </div>
-          <div style={{ fontSize: '24px', fontWeight: 850, color: '#0f172a', marginBottom: '4px' }}>
-            {driver.todayGross || '₹0'}
+          <div style={{ fontSize: '24px', fontWeight: 850, color: '#0f172a' }}>
+            {formatInr(todayRapido.driverShare)}
           </div>
-          <div style={{ fontSize: '11.5px', color: '#10b981', fontWeight: 650 }}>
-            {driver.todayTrips || 0} Trips Completed · Shift Target: 12
+          <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
+            {todayRapido.tripCount} trip{todayRapido.tripCount === 1 ? '' : 's'} · Gross {formatInr(todayRapido.grossEarnings)}
           </div>
         </div>
 
-        {/* KPI 2: Spendable Wallet */}
-        <div style={{
-          background: '#ffffff',
-          borderRadius: '12px',
-          padding: '16px 18px',
-          border: '1.5px solid #bfdbfe',
-          boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
-          cursor: 'pointer'
-        }}
-        onClick={() => onNavigate('wallet')}
-        title="Click to view wallet breakdown"
+        <div
+          onClick={() => onNavigate && onNavigate('wallet')}
+          style={{
+            background: '#ffffff',
+            border: outstanding > 0 ? '1.5px solid #fecaca' : '1px solid #e2e8f0',
+            borderRadius: '14px',
+            padding: '16px 18px',
+            cursor: 'pointer',
+            boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)'
+          }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-            <span style={{ fontSize: '11px', color: '#1e40af', fontWeight: 750, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+            <span style={{ fontSize: '11px', fontWeight: 750, color: '#64748b', textTransform: 'uppercase' }}>
               Spendable Wallet
             </span>
-            <div style={{ width: '28px', height: '28px', borderRadius: '7px', background: '#eff6ff', color: '#2563eb', display: 'grid', placeItems: 'center' }}>
-              <CreditCard size={15} />
-            </div>
+            <CreditCard size={16} style={{ color: '#2563eb' }} />
           </div>
-          <div style={{ fontSize: '24px', fontWeight: 850, color: '#1d4ed8', marginBottom: '4px' }}>
-            ₹{(wallet.spendableBalance || 0).toLocaleString('en-IN')}
+          <div style={{ fontSize: '24px', fontWeight: 850, color: spendable > 0 ? '#16a34a' : '#0f172a' }}>
+            {formatInr(spendable)}
           </div>
-          <div style={{ fontSize: '11.5px', color: '#16a34a', fontWeight: 650 }}>
-            ✓ Healthy · Dues Cleared (₹0)
+          <div style={{ fontSize: '12px', color: outstanding > 0 ? '#dc2626' : '#64748b', fontWeight: outstanding > 0 ? 700 : 500, marginTop: '3px' }}>
+            {outstanding > 0 ? `Pending Dues: ${formatInr(outstanding)}` : 'No pending dues'}
           </div>
         </div>
 
-        {/* KPI 3: Allocated Vehicle Asset */}
-        <div style={{
-          background: '#ffffff',
-          borderRadius: '12px',
-          padding: '16px 18px',
-          border: '1px solid #e2e8f0',
-          boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
-          cursor: 'pointer'
-        }}
-        onClick={() => onNavigate('vehicle')}
-        title="Click to view vehicle telemetry"
+        <div
+          onClick={() => onNavigate && onNavigate('invoices')}
+          style={{
+            background: '#ffffff',
+            border: '1px solid #e2e8f0',
+            borderRadius: '14px',
+            padding: '16px 18px',
+            cursor: 'pointer',
+            boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)'
+          }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-            <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 750, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Allocated Car
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+            <span style={{ fontSize: '11px', fontWeight: 750, color: '#64748b', textTransform: 'uppercase' }}>
+              Today&apos;s Invoices
             </span>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              {isTodaySwapped && (
-                <span style={{
-                  fontSize: '9px',
-                  background: '#fef3c7',
-                  color: '#b45309',
-                  padding: '2px 5px',
-                  borderRadius: '4px',
-                  fontWeight: 800,
-                  border: '1px solid #fde68a'
-                }}>
-                  TODAY
-                </span>
-              )}
-              <div style={{ width: '28px', height: '28px', borderRadius: '7px', background: '#f0fdf4', color: '#16a34a', display: 'grid', placeItems: 'center' }}>
-                <Car size={15} />
-              </div>
-            </div>
+            <Receipt size={16} style={{ color: '#0284c7' }} />
           </div>
-          <div style={{ fontSize: '20px', fontWeight: 850, color: '#0f172a', marginBottom: '4px', letterSpacing: '0.5px' }}>
-            {vehicle.registration || 'DL52GD6605'}
+          <div style={{ fontSize: '24px', fontWeight: 850, color: '#0f172a' }}>
+            {todayInvoices.length}
           </div>
-          <div style={{ fontSize: '11.5px', color: '#0284c7', fontWeight: 650 }}>
-            {vehicle.type || 'EV'} Fleet · {deal.rate || '₹1,000 / day'}
+          <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
+            {pendingInvoicesCount > 0 ? `${pendingInvoicesCount} pending payment` : 'All invoices settled'}
           </div>
         </div>
 
-        {/* KPI 4: Statutory KYC Badges */}
-        <div style={{
-          background: '#ffffff',
-          borderRadius: '12px',
-          padding: '16px 18px',
-          border: '1px solid #e2e8f0',
-          boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
-          cursor: 'pointer'
-        }}
-        onClick={() => onNavigate('kyc')}
-        title="Click to open KYC badge hub"
+        <div
+          onClick={() => onNavigate && onNavigate('vehicle')}
+          style={{
+            background: '#ffffff',
+            border: '1px solid #e2e8f0',
+            borderRadius: '14px',
+            padding: '16px 18px',
+            cursor: 'pointer',
+            boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)'
+          }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-            <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 750, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Statutory KYC
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+            <span style={{ fontSize: '11px', fontWeight: 750, color: '#64748b', textTransform: 'uppercase' }}>
+              Allocated Vehicle
             </span>
-            <div style={{ width: '28px', height: '28px', borderRadius: '7px', background: '#ecfdf5', color: '#059669', display: 'grid', placeItems: 'center' }}>
-              <Shield size={15} />
-            </div>
+            <Car size={16} style={{ color: '#16a34a' }} />
           </div>
-          <div style={{ fontSize: '24px', fontWeight: 850, color: '#16a34a', marginBottom: '4px' }}>
-            3 of 3 Badges
+          <div style={{ fontSize: '20px', fontWeight: 850, color: '#0f172a', fontFamily: 'monospace' }}>
+            {vehicle.registration || 'Unassigned'}
           </div>
-          <div style={{ fontSize: '11.5px', color: '#64748b', fontWeight: 650 }}>
-            UIDAI · Commercial DL · PAN
-          </div>
-        </div>
-
-        {/* KPI 5: Shift Punctuality */}
-        <div style={{
-          background: '#ffffff',
-          borderRadius: '12px',
-          padding: '16px 18px',
-          border: '1px solid #e2e8f0',
-          boxShadow: '0 1px 3px rgba(0,0,0,0.04)'
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-            <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 750, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Punctuality Score
-            </span>
-            <div style={{ width: '28px', height: '28px', borderRadius: '7px', background: '#eff6ff', color: '#0284c7', display: 'grid', placeItems: 'center' }}>
-              <Clock size={15} />
-            </div>
-          </div>
-          <div style={{ fontSize: '24px', fontWeight: 850, color: '#0f172a', marginBottom: '4px' }}>
-            {attendance.punctuality || '100%'}
-          </div>
-          <div style={{ fontSize: '11.5px', color: '#0284c7', fontWeight: 650 }}>
-            Grade A Fleet · {attendance.presentDays || 1} Present Day
+          <div style={{ fontSize: '12px', color: '#64748b', marginTop: '4px' }}>
+            {vehicle.model || 'Fleet Vehicle'}
           </div>
         </div>
       </div>
 
-      {/* 3. Main 2-Column Responsive Operational Grid */}
-      <div className="driver-ops-grid" style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))',
-        gap: '20px'
-      }}>
-        {/* ================= LEFT COLUMN ================= */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          {/* Card A: Active Vehicle & Telematics */}
-          <div style={{
-            background: '#ffffff',
-            borderRadius: '14px',
-            border: '1px solid #e2e8f0',
-            padding: '20px',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.04)'
-          }}>
-            <div style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              marginBottom: '16px',
-              paddingBottom: '12px',
-              borderBottom: '1px solid #f1f5f9'
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <div style={{ width: '34px', height: '34px', borderRadius: '8px', background: '#eff6ff', color: '#0284c7', display: 'grid', placeItems: 'center' }}>
-                  <Car size={18} />
-                </div>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
-                    Active Vehicle Telematics & Asset
-                  </h3>
-                  <span style={{ fontSize: '11.5px', color: '#64748b' }}>
-                    Handover status and onboard system telemetry
-                  </span>
-                </div>
-              </div>
-
+      {/* 3. Clean 2-Column Operational Grid */}
+      <div className="driver-two-col-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))', gap: '16px' }}>
+        {/* Left Column: Today's Auto-Generated Invoices + Vehicle Check */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div style={{ background: '#ffffff', borderRadius: '14px', border: '1px solid #e2e8f0', padding: '18px 20px', boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                {isTodaySwapped && (
-                  <span style={{
-                    background: '#fef3c7',
-                    color: '#92400e',
-                    padding: '4px 9px',
-                    borderRadius: '6px',
-                    fontSize: '11px',
-                    fontWeight: 750,
-                    border: '1px solid #fde68a'
-                  }}>
-                    ⚡ Today's Shift Swap
-                  </span>
-                )}
-                <span style={{
-                  background: '#dcfce7',
-                  color: '#15803d',
-                  padding: '4px 10px',
-                  borderRadius: '6px',
-                  fontSize: '11px',
-                  fontWeight: 750
-                }}>
-                  ✓ Handover Active
-                </span>
+                <FileText size={16} style={{ color: '#2563eb' }} />
+                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
+                  Today&apos;s Auto-Generated Invoices
+                </h3>
               </div>
-            </div>
-
-            {/* Vehicle Card Body */}
-            <div style={{
-              background: '#f8fafc',
-              border: '1px solid #e2e8f0',
-              borderRadius: '10px',
-              padding: '16px',
-              marginBottom: '14px'
-            }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                <div>
-                  <span style={{
-                    fontSize: '17px',
-                    fontWeight: 900,
-                    letterSpacing: '1px',
-                    color: '#0f172a',
-                    background: '#ffffff',
-                    padding: '4px 10px',
-                    borderRadius: '6px',
-                    border: '1px solid #cbd5e1',
-                    display: 'inline-block'
-                  }}>
-                    {vehicle.registration || 'DL52GD6605'}
-                  </span>
-                  <div style={{ fontSize: '13px', fontWeight: 700, color: '#334155', marginTop: '6px' }}>
-                    {vehicle.model || 'TATA TIGOR EV XPRESS T'}
-                  </div>
-                </div>
-
-                <div style={{ textAlign: 'right' }}>
-                  <span style={{
-                    background: '#e0f2fe',
-                    color: '#0369a1',
-                    padding: '3px 8px',
-                    borderRadius: '5px',
-                    fontSize: '11px',
-                    fontWeight: 750
-                  }}>
-                    {vehicle.type || 'EV Commercial'}
-                  </span>
-                  <div style={{ fontSize: '11px', color: '#64748b', marginTop: '4px' }}>
-                    Dedicated 24-Hour
-                  </div>
-                </div>
-              </div>
-
-              {/* EV Battery / Fuel Bar */}
-              <div style={{ marginBottom: '12px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11.5px', fontWeight: 700, marginBottom: '4px' }}>
-                  <span style={{ color: '#475569' }}>Traction Battery State of Charge (SoC)</span>
-                  <span style={{ color: '#059669' }}>84% • ~168 km Range</span>
-                </div>
-                <div style={{ width: '100%', height: '8px', background: '#e2e8f0', borderRadius: '4px', overflow: 'hidden' }}>
-                  <div style={{ width: '84%', height: '100%', background: 'linear-gradient(90deg, #10b981, #059669)', borderRadius: '4px' }} />
-                </div>
-              </div>
-
-              {/* Sub-specs */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', paddingTop: '8px', borderTop: '1px solid #e2e8f0' }}>
-                <div>
-                  <span style={{ fontSize: '10px', color: '#64748b', display: 'block', textTransform: 'uppercase', fontWeight: 700 }}>GPS Telematics</span>
-                  <strong style={{ fontSize: '12px', color: '#16a34a' }}>● Online & Live</strong>
-                </div>
-                <div>
-                  <span style={{ fontSize: '10px', color: '#64748b', display: 'block', textTransform: 'uppercase', fontWeight: 700 }}>Odometer</span>
-                  <strong style={{ fontSize: '12px', color: '#0f172a' }}>24,850 km</strong>
-                </div>
-                <div>
-                  <span style={{ fontSize: '10px', color: '#64748b', display: 'block', textTransform: 'uppercase', fontWeight: 700 }}>Operating Hub</span>
-                  <strong style={{ fontSize: '12px', color: '#0284c7' }}>Gurgaon Terminal</strong>
-                </div>
-              </div>
-            </div>
-
-            {/* Pre-Trip Inspection Accordion */}
-            <div style={{ border: '1px solid #e2e8f0', borderRadius: '9px', padding: '12px', marginBottom: '12px' }}>
-              <div
-                onClick={() => setChecklistOpen(!checklistOpen)}
-                style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer' }}
+              <button
+                type="button"
+                onClick={() => onNavigate && onNavigate('invoices')}
+                style={{ background: 'none', border: 'none', color: '#2563eb', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '3px' }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <CheckCircle2 size={16} className={allChecksPassed ? 'text-green' : 'text-amber'} />
-                  <strong style={{ fontSize: '12.5px', color: '#0f172a' }}>
-                    Pre-Shift Safety Inspection Checklist
-                  </strong>
-                </div>
-                <span style={{ fontSize: '11px', color: '#0284c7', fontWeight: 700 }}>
-                  {checklistOpen ? 'Hide ▲' : 'Inspect (5/5 OK) ▼'}
-                </span>
-              </div>
-
-              {checklistOpen && (
-                <div style={{ marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #f1f5f9', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  {[
-                    { key: 'tyres', label: 'Tyre Pressure & Tread Condition' },
-                    { key: 'brakes', label: 'Brake Pedal & Handbrake Engagement' },
-                    { key: 'lights', label: 'Headlights, Indicators & Brake Lamps' },
-                    { key: 'battery', label: 'High Voltage Battery & Charging Port Lock' },
-                    { key: 'cleanliness', label: 'Interior Passenger Sanitization & AC' }
-                  ].map((chk) => (
-                    <label key={chk.key} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: '#334155', cursor: 'pointer' }}>
-                      <input
-                        type="checkbox"
-                        checked={checklist[chk.key]}
-                        onChange={() => toggleCheck(chk.key)}
-                        style={{ accentColor: '#16a34a', width: '15px', height: '15px' }}
-                      />
-                      <span>{chk.label}</span>
-                    </label>
-                  ))}
-                </div>
-              )}
+                <span>Open Invoices</span>
+                <ChevronRight size={14} />
+              </button>
             </div>
 
+            {todayInvoices.length > 0 ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {todayInvoices.map((inv) => {
+                  const paid = inv.status === 'Paid' || inv.status === 'Waived';
+                  return (
+                    <div
+                      key={inv.id || inv.invoiceNumber}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '10px 12px',
+                        borderRadius: '10px',
+                        background: '#f8fafc',
+                        border: '1px solid #e2e8f0'
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 750, fontSize: '13px', color: '#0f172a', fontFamily: 'monospace' }}>
+                          {inv.invoiceNumber || inv.id}
+                        </div>
+                        <div style={{ fontSize: '11.5px', color: '#64748b' }}>
+                          {inv.dealType || inv.category || 'Daily Rental'} · {inv.invoiceDate}
+                        </div>
+                      </div>
+                      <div style={{ textAlign: 'right' }}>
+                        <div style={{ fontWeight: 800, fontSize: '13.5px', color: '#0f172a' }}>
+                          {formatInr(inv.totalAmount)}
+                        </div>
+                        <span style={{
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          background: paid ? '#dcfce7' : '#fee2e2',
+                          color: paid ? '#15803d' : '#dc2626'
+                        }}>
+                          {inv.status}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div style={{ padding: '16px', background: '#f8fafc', borderRadius: '10px', fontSize: '12.5px', color: '#64748b', textAlign: 'center' }}>
+                No invoice generated for today ({rentalSummary?.todayDate || 'Today'}) yet.
+              </div>
+            )}
+          </div>
+
+          {/* Compact Vehicle & Pre-Trip Check */}
+          <div style={{ background: '#ffffff', borderRadius: '14px', border: '1px solid #e2e8f0', padding: '18px 20px', boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Car size={16} style={{ color: '#16a34a' }} />
+                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
+                  Pre-Trip Vehicle Inspection
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setChecklistOpen((v) => !v)}
+                style={{ background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1d4ed8', padding: '4px 10px', borderRadius: '6px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}
+              >
+                {checklistOpen ? 'Hide' : 'Checklist'}
+              </button>
+            </div>
+            <div style={{ fontSize: '12.5px', color: '#475569' }}>
+              Vehicle <strong>{vehicle.registration || 'Unassigned'}</strong> · {vehicle.fuelType || 'EV / CNG'} · {Object.values(checklist).filter(Boolean).length}/5 checks ready
+            </div>
+            {checklistOpen && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px', marginTop: '12px' }}>
+                {[
+                  { key: 'tyres', label: 'Tyres & Pressure' },
+                  { key: 'brakes', label: 'Brakes & Handbrake' },
+                  { key: 'lights', label: 'Headlights & Indicators' },
+                  { key: 'battery', label: 'Battery / CNG Level' },
+                  { key: 'cleanliness', label: 'Cabin Cleanliness' }
+                ].map((item) => (
+                  <label
+                    key={item.key}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '7px',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      color: '#0f172a',
+                      background: '#f8fafc',
+                      padding: '7px 10px',
+                      borderRadius: '8px',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checklist[item.key]}
+                      onChange={() => toggleCheck(item.key)}
+                    />
+                    <span>{item.label}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right Column: Recent Wallet Activity + Profile & Support */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <div style={{ background: '#ffffff', borderRadius: '14px', border: '1px solid #e2e8f0', padding: '18px 20px', boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Clock size={16} style={{ color: '#16a34a' }} />
+                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
+                  Recent Wallet Activity
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate && onNavigate('wallet')}
+                style={{ background: 'none', border: 'none', color: '#2563eb', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '3px' }}
+              >
+                <span>Open Wallet</span>
+                <ChevronRight size={14} />
+              </button>
+            </div>
+
+            {recentTx.length > 0 ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {recentTx.map((tx, idx) => {
+                  const amt = String(tx.amount || '');
+                  const isCredit = amt.startsWith('+');
+                  return (
+                    <div
+                      key={tx.id || idx}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '9px 12px',
+                        borderRadius: '9px',
+                        background: '#f8fafc',
+                        border: '1px solid #f1f5f9',
+                        fontSize: '12.5px'
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontWeight: 700, color: '#0f172a' }}>{tx.type || 'Transaction'}</div>
+                        <div style={{ fontSize: '11px', color: '#64748b' }}>{tx.date || '—'}</div>
+                      </div>
+                      <strong style={{ color: isCredit ? '#16a34a' : '#dc2626' }}>{amt}</strong>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <div style={{ padding: '16px', background: '#f8fafc', borderRadius: '10px', fontSize: '12.5px', color: '#64748b', textAlign: 'center' }}>
+                No recent wallet transactions recorded.
+              </div>
+            )}
+          </div>
+
+          <div style={{ background: '#ffffff', borderRadius: '14px', border: '1px solid #e2e8f0', padding: '18px 20px', boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '14px', fontWeight: 800, color: '#0f172a' }}>
+                <User size={15} style={{ color: '#2563eb' }} />
+                <span>Driver Profile &amp; 24/7 Hub Support</span>
+              </div>
+              <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
+                View your KYC photos or contact Dispatch at +91 98187 78654
+              </div>
+            </div>
             <div style={{ display: 'flex', gap: '8px' }}>
               <button
                 type="button"
-                onClick={() => onNavigate('vehicle')}
-                style={{
-                  flex: 1,
-                  padding: '8px 12px',
-                  background: '#f1f5f9',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '7px',
-                  color: '#0f172a',
-                  fontSize: '12px',
-                  fontWeight: 700,
-                  cursor: 'pointer'
-                }}
+                onClick={() => onNavigate && onNavigate('kyc')}
+                style={{ padding: '7px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#f8fafc', color: '#0f172a', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
               >
-                Full Vehicle Specs & Documents
+                Driver Profile
               </button>
-            </div>
-          </div>
-
-          {/* Card B: 3-Pocket Smart Wallet */}
-          <div style={{
-            background: '#ffffff',
-            borderRadius: '14px',
-            border: '1px solid #e2e8f0',
-            padding: '20px',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.04)'
-          }}>
-            <div style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              marginBottom: '16px',
-              paddingBottom: '12px',
-              borderBottom: '1px solid #f1f5f9'
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <div style={{ width: '34px', height: '34px', borderRadius: '8px', background: '#eff6ff', color: '#2563eb', display: 'grid', placeItems: 'center' }}>
-                  <CreditCard size={18} />
-                </div>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
-                    Smart 3-Pocket Driver Wallet
-                  </h3>
-                  <span style={{ fontSize: '11.5px', color: '#64748b' }}>
-                    Spendable balance, holds & automated rental settlements
-                  </span>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => onNavigate('wallet')}
-                style={{
-                  background: '#f1f5f9',
-                  color: '#1d4ed8',
-                  border: '1px solid #bfdbfe',
-                  borderRadius: '6px',
-                  padding: '5px 12px',
-                  fontSize: '11.5px',
-                  fontWeight: 700,
-                  cursor: 'pointer'
-                }}
+              <a
+                href="tel:+919818778654"
+                style={{ padding: '7px 12px', borderRadius: '8px', background: '#fef2f2', border: '1px solid #fecaca', color: '#dc2626', fontSize: '12px', fontWeight: 750, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
               >
-                View Smart Wallet →
-              </button>
-            </div>
-
-            {/* 3-Pocket Triplet Cards */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px', marginBottom: '14px' }}>
-              <div style={{ background: '#eff6ff', border: '1.5px solid #bfdbfe', borderRadius: '9px', padding: '12px 10px' }}>
-                <span style={{ fontSize: '10px', color: '#1e40af', fontWeight: 750, textTransform: 'uppercase', display: 'block', marginBottom: '2px' }}>
-                  Spendable
-                </span>
-                <strong style={{ fontSize: '18px', color: '#1d4ed8' }}>
-                  ₹{(wallet.spendableBalance || 0).toLocaleString('en-IN')}
-                </strong>
-                <span style={{ fontSize: '10px', color: '#2563eb', display: 'block', marginTop: '2px' }}>
-                  Ready to withdraw
-                </span>
-              </div>
-
-              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '9px', padding: '12px 10px' }}>
-                <span style={{ fontSize: '10px', color: '#64748b', fontWeight: 750, textTransform: 'uppercase', display: 'block', marginBottom: '2px' }}>
-                  Posted Balance
-                </span>
-                <strong style={{ fontSize: '18px', color: '#0f172a' }}>
-                  ₹{(wallet.postedBalance || 0).toLocaleString('en-IN')}
-                </strong>
-                <span style={{ fontSize: '10px', color: '#64748b', display: 'block', marginTop: '2px' }}>
-                  Total on deposit
-                </span>
-              </div>
-
-              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '9px', padding: '12px 10px' }}>
-                <span style={{ fontSize: '10px', color: '#64748b', fontWeight: 750, textTransform: 'uppercase', display: 'block', marginBottom: '2px' }}>
-                  Active Holds
-                </span>
-                <strong style={{ fontSize: '18px', color: wallet.activeHolds > 0 ? '#ea580c' : '#16a34a' }}>
-                  ₹{(wallet.activeHolds || 0).toLocaleString('en-IN')}
-                </strong>
-                <span style={{ fontSize: '10px', color: '#64748b', display: 'block', marginTop: '2px' }}>
-                  {wallet.activeHolds > 0 ? 'Pending toll/fine' : 'No active holds'}
-                </span>
-              </div>
-            </div>
-
-            {/* Recent Transactions List */}
-            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '9px', padding: '10px 12px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                <span style={{ fontSize: '11px', fontWeight: 750, color: '#475569', textTransform: 'uppercase' }}>
-                  Recent Transactions
-                </span>
-                <span style={{ fontSize: '11px', color: '#0284c7', fontWeight: 700, cursor: 'pointer' }} onClick={() => onNavigate('wallet')}>
-                  Full Ledger →
-                </span>
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                {(wallet.recentTransactions || [
-                  { id: 'WTX-5767', date: '18 Nov, 06:36 AM', type: 'Wallet Top-up', amount: '+₹2,000', method: 'UPI' },
-                  { id: 'WTX-INV-0083', date: '18 Nov, 06:34 AM', type: 'Invoice Auto-Debit', amount: '-₹1,000', method: 'Daily Rent' }
-                ]).slice(0, 3).map((tx, idx) => (
-                  <div key={tx.id || idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px', padding: '4px 0', borderBottom: idx < 2 ? '1px solid #f1f5f9' : 'none' }}>
-                    <div>
-                      <strong style={{ color: '#0f172a', display: 'block' }}>{tx.type}</strong>
-                      <span style={{ fontSize: '10px', color: '#64748b' }}>{tx.date} • {tx.method}</span>
-                    </div>
-                    <span style={{ fontWeight: 800, color: tx.amount?.startsWith('+') ? '#16a34a' : '#b91c1c' }}>
-                      {tx.amount}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* ================= RIGHT COLUMN ================= */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-          {/* Card C: Statutory KYC Badges */}
-          <div style={{
-            background: '#ffffff',
-            borderRadius: '14px',
-            border: '1px solid #e2e8f0',
-            padding: '20px',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.04)'
-          }}>
-            <div style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              marginBottom: '16px',
-              paddingBottom: '12px',
-              borderBottom: '1px solid #f1f5f9'
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <div style={{ width: '34px', height: '34px', borderRadius: '8px', background: '#ecfdf5', color: '#059669', display: 'grid', placeItems: 'center' }}>
-                  <Shield size={18} />
-                </div>
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
-                    My Statutory KYC Verification Badges
-                  </h3>
-                  <span style={{ fontSize: '11.5px', color: '#64748b' }}>
-                    Government verified identity credentials
-                  </span>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => onNavigate('kyc')}
-                style={{
-                  background: '#f1f5f9',
-                  color: '#0f172a',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: '6px',
-                  padding: '5px 10px',
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  cursor: 'pointer'
-                }}
-              >
-                View KYC Hub →
-              </button>
-            </div>
-
-            {/* Badges List */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '14px' }}>
-              {/* Badge 1: Commercial DL */}
-              <div style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                padding: '10px 12px',
-                background: '#f8fafc',
-                border: '1px solid #e2e8f0',
-                borderRadius: '8px'
-              }}>
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <strong style={{ fontSize: '12.5px', color: '#0f172a' }}>Commercial Driving Licence</strong>
-                    <span style={{ background: '#dcfce7', color: '#15803d', fontSize: '9.5px', padding: '1px 5px', borderRadius: '4px', fontWeight: 700 }}>
-                      ✓ Verified
-                    </span>
-                  </div>
-                  <span style={{ fontSize: '11px', color: '#64748b', display: 'block', marginTop: '2px' }}>
-                    Number: <strong className="font-mono">{kyc.drivingLicence || 'DFGH76214+675'}</strong> · Valid until {kyc.dlExpiry || '2030-11-14'}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('kyc')}
-                  style={{ background: 'none', border: 'none', color: '#0284c7', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                >
-                  Download DL
-                </button>
-              </div>
-
-              {/* Badge 2: UIDAI Aadhaar */}
-              <div style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                padding: '10px 12px',
-                background: '#f8fafc',
-                border: '1px solid #e2e8f0',
-                borderRadius: '8px'
-              }}>
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <strong style={{ fontSize: '12.5px', color: '#0f172a' }}>UIDAI Aadhaar Card</strong>
-                    <span style={{ background: '#dcfce7', color: '#15803d', fontSize: '9.5px', padding: '1px 5px', borderRadius: '4px', fontWeight: 700 }}>
-                      ✓ Biometric Verified
-                    </span>
-                  </div>
-                  <span style={{ fontSize: '11px', color: '#64748b', display: 'block', marginTop: '2px' }}>
-                    Number: <strong className="font-mono">{kyc.aadhaar || 'XXXX-XXXX-9821'}</strong> · UIDAI Central Auth
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('kyc')}
-                  style={{ background: 'none', border: 'none', color: '#0284c7', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                >
-                  Download Card
-                </button>
-              </div>
-
-              {/* Badge 3: Income Tax PAN */}
-              <div style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                padding: '10px 12px',
-                background: '#f8fafc',
-                border: '1px solid #e2e8f0',
-                borderRadius: '8px'
-              }}>
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <strong style={{ fontSize: '12.5px', color: '#0f172a' }}>Income Tax PAN Card</strong>
-                    <span style={{ background: '#dcfce7', color: '#15803d', fontSize: '9.5px', padding: '1px 5px', borderRadius: '4px', fontWeight: 700 }}>
-                      ✓ NSDL Active
-                    </span>
-                  </div>
-                  <span style={{ fontSize: '11px', color: '#64748b', display: 'block', marginTop: '2px' }}>
-                    Number: <strong className="font-mono">{kyc.panCard || 'ABCV1234R'}</strong> · Tax Compliance Clear
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('kyc')}
-                  style={{ background: 'none', border: 'none', color: '#0284c7', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                >
-                  Download PAN
-                </button>
-              </div>
-
-              {/* Badge 4: Police Verification */}
-              <div style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                padding: '10px 12px',
-                background: '#f8fafc',
-                border: '1px solid #e2e8f0',
-                borderRadius: '8px'
-              }}>
-                <div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <strong style={{ fontSize: '12.5px', color: '#0f172a' }}>Police Verification</strong>
-                    <span style={{ background: '#fef3c7', color: '#b45309', fontSize: '9.5px', padding: '1px 5px', borderRadius: '4px', fontWeight: 700 }}>
-                      {kyc.policeVerification || 'In Verification'}
-                    </span>
-                  </div>
-                  <span style={{ fontSize: '11px', color: '#64748b', display: 'block', marginTop: '2px' }}>
-                    Jurisdiction: District Police Commissionerate · No Adverse Incident
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('kyc')}
-                  style={{ background: 'none', border: 'none', color: '#0284c7', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                >
-                  View Report
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Card E: Emergency Hub Escalation Box */}
-          <div style={{
-            background: '#ffffff',
-            borderRadius: '14px',
-            border: '1px solid #fecaca',
-            padding: '18px 20px',
-            boxShadow: '0 1px 3px rgba(0,0,0,0.04)'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '12px' }}>
-              <div style={{ width: '32px', height: '32px', borderRadius: '8px', background: '#fee2e2', color: '#dc2626', display: 'grid', placeItems: 'center' }}>
-                <Phone size={16} />
-              </div>
-              <div>
-                <h4 style={{ margin: 0, fontSize: '14px', fontWeight: 800, color: '#991b1b' }}>
-                  24/7 Operations Hub & Emergency Reference
-                </h4>
-                <span style={{ fontSize: '11px', color: '#64748b' }}>
-                  Gurgaon Terminal Dispatch Supervisor on Duty
-                </span>
-              </div>
-            </div>
-
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid #f1f5f9' }}>
-                <span style={{ color: '#64748b' }}>Hub Central Desk:</span>
-                <strong style={{ color: '#0284c7' }}>+91 98187 78654</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid #f1f5f9' }}>
-                <span style={{ color: '#64748b' }}>Emergency Contact:</span>
-                <strong style={{ color: '#dc2626' }}>{kyc.emergencyContact || '7986451320 (Brother)'}</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '6px 0' }}>
-                <span style={{ color: '#64748b' }}>Guarantor Reference:</span>
-                <strong style={{ color: '#0f172a' }}>{kyc.reference?.name || 'Suresh Verma'} ({kyc.reference?.phone || '98101 88990'})</strong>
-              </div>
+                <Phone size={12} />
+                <span>SOS Call</span>
+              </a>
             </div>
           </div>
         </div>

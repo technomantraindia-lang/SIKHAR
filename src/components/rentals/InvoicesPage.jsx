@@ -27,6 +27,7 @@ import {
   fetchDriversApi
 } from '../../services/api';
 import AdminOptionSelect from '../common/AdminOptionSelect';
+import { getInvoiceChargeInfo } from '../../utils/invoiceChargeLabel';
 
 function formatShortDatePart(raw) {
   if (!raw) return '';
@@ -208,6 +209,13 @@ export default function InvoicesPage({ onNavigate, onBackToDashboard }) {
         </div>
 
         <div className="command-actions-row">
+          <button
+            className="btn secondary"
+            onClick={() => onNavigate && onNavigate('rapido-sharing')}
+            style={{ background: '#f5f3ff', color: '#6d28d9', borderColor: '#ddd6fe', fontWeight: 700 }}
+          >
+            <span>Rapido Sharing Data</span>
+          </button>
           <button
             className="btn primary"
             onClick={() => onNavigate && onNavigate('generate-invoice')}
@@ -405,6 +413,26 @@ export default function InvoicesPage({ onNavigate, onBackToDashboard }) {
                         </div>
                       )}
                       <div className="sub-cell-text">Due: {inv.dueDate}</div>
+                      {(() => {
+                        const info = getInvoiceChargeInfo(inv);
+                        return (
+                          <span
+                            style={{
+                              display: 'inline-block',
+                              marginTop: '3px',
+                              padding: '2px 7px',
+                              borderRadius: '999px',
+                              fontSize: '10.5px',
+                              fontWeight: 700,
+                              background: info.bg,
+                              color: info.color
+                            }}
+                            title={info.detail}
+                          >
+                            {info.shortLabel}
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td>
                       <strong style={{ color: '#0f172a' }}>{inv.customerName}</strong>

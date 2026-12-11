@@ -22,7 +22,8 @@ import {
   deleteDriverApi,
   fetchDriverDocumentsApi,
   addDriverDocumentApi,
-  deleteDriverDocumentApi
+  deleteDriverDocumentApi,
+  fetchDriverRentalSummaryApi
 } from '../../services/api';
 
 function detectFileCategory(fileName = '') {
@@ -103,6 +104,7 @@ export default function DriverDetailPage({ driverId, initialTab = 'overview', on
   // Modals
   const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [rentalSummary, setRentalSummary] = useState(null);
 
   useEffect(() => {
     if (initialTab === 'wallet') {
@@ -139,6 +141,11 @@ export default function DriverDetailPage({ driverId, initialTab = 'overview', on
       const res = await fetchDriverByIdApi(driverId);
       setDriver(res);
       loadDriverDocuments();
+      if (res) {
+        fetchDriverRentalSummaryApi(res.id || driverId, res.phone || '', res.name || '')
+          .then((summary) => setRentalSummary(summary))
+          .catch((e) => console.warn('Could not load driver rental summary:', e.message));
+      }
     } catch (err) {
       console.error('Failed to load driver details:', err);
     } finally {
@@ -678,6 +685,138 @@ export default function DriverDetailPage({ driverId, initialTab = 'overview', on
                   );
                 })}
               </div>
+            </div>
+          </div>
+
+          {/* Lease, Today's Invoices & Rapido Revenue Share Card */}
+          <div className="detail-section-white-card" style={{ borderRadius: '16px', boxShadow: '0 2px 10px -2px rgba(15, 23, 42, 0.04)', marginBottom: '20px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', marginBottom: '14px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                <div style={{
+                  width: '34px',
+                  height: '34px',
+                  borderRadius: '10px',
+                  background: '#eef2ff',
+                  color: '#4f46e5',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}>
+                  <FileText size={17} />
+                </div>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 750, color: '#0f172a' }}>
+                    Lease Agreement, Daily Invoices &amp; Rapido Sharing
+                  </h3>
+                  <div style={{ fontSize: '12px', color: '#64748b' }}>
+                    Live rental &amp; Rapido trip share summary ({rentalSummary?.todayDate || 'Today'})
+                  </div>
+                </div>
+              </div>
+              {rentalSummary?.activeLease && (
+                <span style={{
+                  background: '#dcfce7',
+                  color: '#15803d',
+                  fontSize: '11.5px',
+                  fontWeight: 700,
+                  padding: '4px 10px',
+                  borderRadius: '999px'
+                }}>
+                  {rentalSummary.activeLease.leaseNumber} · {rentalSummary.activeLease.dealType || 'Active'}
+                </span>
+              )}
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', marginBottom: '14px' }}>
+              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '12px' }}>
+                <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Active Lease / Vehicle</div>
+                {rentalSummary?.activeLease ? (
+                  <>
+                    <div style={{ fontSize: '14px', fontWeight: 750, color: '#0f172a', marginTop: '4px' }}>
+                      {rentalSummary.activeLease.vehicleRegistration || 'Unassigned'} · {rentalSummary.activeLease.dealType}
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#475569', marginTop: '2px' }}>
+                      {String(rentalSummary.activeLease.dealType || '').toLowerCase().includes('revenue')
+                        ? (Array.isArray(rentalSummary.activeLease.revenueSlabs) && rentalSummary.activeLease.revenueSlabs.length > 0
+                            ? `${rentalSummary.activeLease.revenueSlabs.length} Daily Slabs (${rentalSummary.rapidoSummary?.driverSharePercent}% Driver / ${rentalSummary.rapidoSummary?.sikharSharePercent}% Sikhar)`
+                            : `Share: ${rentalSummary.activeLease.driverSharePercent || 75}% Driver / ${rentalSummary.activeLease.sikharSharePercent || 25}% Sikhar`)
+                        : `Daily Rate: ₹${Number(rentalSummary.activeLease.rateAmount || rentalSummary.activeLease.dailyRate || 0).toLocaleString('en-IN')}/day`}
+                    </div>
+                    <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
+                      Term: {rentalSummary.activeLease.startDate || '—'} to {rentalSummary.activeLease.endDate || 'Open'}
+                    </div>
+                  </>
+                ) : (
+                  <div style={{ fontSize: '12.5px', color: '#94a3b8', marginTop: '6px' }}>No active lease agreement</div>
+                )}
+              </div>
+
+              <div style={{ background: '#f5f3ff', border: '1px solid #ddd6fe', borderRadius: '10px', padding: '12px' }}>
+                <div style={{ fontSize: '11px', fontWeight: 700, color: '#6d28d9', textTransform: 'uppercase' }}>Rapido Today ({rentalSummary?.rapidoSummary?.today?.tripCount || 0} trips)</div>
+                <div style={{ fontSize: '16px', fontWeight: 800, color: '#4c1d95', marginTop: '4px' }}>
+                  ₹{Number(rentalSummary?.rapidoSummary?.today?.grossEarnings || 0).toLocaleString('en-IN')} Gross
+                </div>
+                <div style={{ fontSize: '12px', color: '#5b21b6', marginTop: '2px' }}>
+                  Driver {rentalSummary?.rapidoSummary?.driverSharePercent || 75}%: <strong>₹{Number(rentalSummary?.rapidoSummary?.today?.driverShare || 0).toLocaleString('en-IN')}</strong> · Sikhar: <strong>₹{Number(rentalSummary?.rapidoSummary?.today?.sikharShare || 0).toLocaleString('en-IN')}</strong>
+                </div>
+              </div>
+
+              <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '10px', padding: '12px' }}>
+                <div style={{ fontSize: '11px', fontWeight: 700, color: '#15803d', textTransform: 'uppercase' }}>Rapido All-Time ({rentalSummary?.rapidoSummary?.allTime?.tripCount || 0} trips)</div>
+                <div style={{ fontSize: '16px', fontWeight: 800, color: '#14532d', marginTop: '4px' }}>
+                  ₹{Number(rentalSummary?.rapidoSummary?.allTime?.grossEarnings || 0).toLocaleString('en-IN')} Gross
+                </div>
+                <div style={{ fontSize: '12px', color: '#166534', marginTop: '2px' }}>
+                  Driver Earned: <strong>₹{Number(rentalSummary?.rapidoSummary?.allTime?.driverShare || 0).toLocaleString('en-IN')}</strong> · Sikhar: <strong>₹{Number(rentalSummary?.rapidoSummary?.allTime?.sikharShare || 0).toLocaleString('en-IN')}</strong>
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div style={{ fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '8px' }}>
+                Today&apos;s Generated Invoices ({rentalSummary?.todayInvoices?.length || 0})
+              </div>
+              {rentalSummary?.todayInvoices && rentalSummary.todayInvoices.length > 0 ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                  {rentalSummary.todayInvoices.map((inv) => (
+                    <div
+                      key={inv.id}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        padding: '8px 12px',
+                        borderRadius: '8px',
+                        background: '#f8fafc',
+                        border: '1px solid #e2e8f0',
+                        fontSize: '12.5px'
+                      }}
+                    >
+                      <div>
+                        <strong style={{ color: '#0f172a' }}>{inv.invoiceNumber || inv.id}</strong>
+                        <span style={{ color: '#64748b', marginLeft: '8px' }}>{inv.dealType || inv.category || 'Daily Rental'}</span>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                        <span style={{ fontWeight: 700, color: '#0f172a' }}>₹{Number(inv.totalAmount || 0).toLocaleString('en-IN')}</span>
+                        <span style={{
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          background: inv.status === 'Paid' ? '#dcfce7' : '#fef3c7',
+                          color: inv.status === 'Paid' ? '#15803d' : '#b45309'
+                        }}>
+                          {inv.status}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ fontSize: '12px', color: '#94a3b8', padding: '8px 12px', background: '#f8fafc', borderRadius: '8px' }}>
+                  No invoice generated for today yet.
+                </div>
+              )}
             </div>
           </div>
 

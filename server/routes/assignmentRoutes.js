@@ -209,6 +209,28 @@ router.post('/', (req, res) => {
       });
     }
 
+    // Check active/pending leases overlap for target vehicle and driver/phone
+    const leasesPath = path.join(__dirname, '../data/leases.json');
+    const leasesData = readJson(leasesPath, { leases: [] });
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const drvPhone10 = String(driver.phone || '').replace(/\D/g, '').slice(-10);
+    const conflictingLease = (leasesData.leases || []).find((l) => {
+      const st = String(l.status || '').toLowerCase();
+      if (st === 'ended' || st === 'expired' || st === 'cancelled') return false;
+      if (l.endDate && String(l.endDate).slice(0, 10) < todayIso) return false;
+      const lVeh = String(l.vehicleRegistration || '').trim().toUpperCase().replace(/\s+/g, '');
+      const lPhone10 = String(l.driverPhone || l.customerPhone || '').replace(/\D/g, '').slice(-10);
+      const vehConflict = lVeh && lVeh === normNewVehicleId && String(l.driverName || l.customerName || '').toLowerCase() !== driver.name.toLowerCase();
+      const drvConflict = assignmentType === 'permanent' && ((l.driverId && l.driverId === driver.id) || (drvPhone10 && lPhone10 === drvPhone10));
+      return vehConflict || drvConflict;
+    });
+    if (conflictingLease) {
+      return res.status(409).json({
+        success: false,
+        message: `⛔ Allocation Blocked: ${conflictingLease.vehicleRegistration} / ${conflictingLease.driverName || conflictingLease.customerName} has an active lease (${conflictingLease.leaseNumber}) until ${conflictingLease.endDate || 'lease ends'}.`
+      });
+    }
+
     const prevVehicleOfDriver = driver.vehicle ? { ...driver.vehicle } : null;
 
     // Calculate dates

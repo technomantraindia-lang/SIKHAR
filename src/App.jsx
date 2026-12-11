@@ -7,6 +7,7 @@ import DriverControlTower from './components/drivers/DriverControlTower';
 import VehicleManager from './components/vehicles/VehicleManager';
 import BookingLeasePage from './components/rentals/BookingLeasePage';
 import InvoicesPage from './components/rentals/InvoicesPage';
+import RapidoSharingPage from './components/rentals/RapidoSharingPage';
 import GenerateInvoicePage from './components/rentals/GenerateInvoicePage';
 import InvoiceDetailPage from './components/rentals/InvoiceDetailPage';
 import WalletHealthPage from './components/wallet/WalletHealthPage';
@@ -228,6 +229,10 @@ export default function App() {
             <InvoicesPage
               onNavigate={(target) => navigateTo(target)}
               onBackToDashboard={() => navigateTo('dashboard')}
+            />
+          ) : activeRoute === 'rapido-sharing' ? (
+            <RapidoSharingPage
+              onNavigate={(target) => navigateTo(target)}
             />
           ) : activeRoute === 'generate-invoice' ? (
             <GenerateInvoicePage

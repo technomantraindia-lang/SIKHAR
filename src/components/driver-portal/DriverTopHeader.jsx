@@ -46,9 +46,9 @@ export default function DriverTopHeader({
 
   const routeTitles = {
     overview: 'Dashboard Overview',
-    kyc: 'KYC & Document Locker',
-    documents: 'KYC & Document Locker',
-    wallet: '3-Pocket Smart Wallet',
+    kyc: 'Driver Profile',
+    documents: 'Driver Profile',
+    wallet: 'Smart Wallet',
     invoices: 'Rental Invoices',
     vehicle: 'Allocated Vehicle Asset',
     shifts: 'Attendance & Shift Logs',

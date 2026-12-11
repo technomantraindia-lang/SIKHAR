@@ -183,6 +183,8 @@ export default function DriverPortalShell({ user, onLogout }) {
           {activeRoute === 'invoices' && (
             <DriverInvoicesView
               driverUser={driverUser}
+              onRefresh={refreshProfile}
+              refreshing={refreshing}
             />
           )}
 
@@ -211,7 +213,7 @@ export default function DriverPortalShell({ user, onLogout }) {
         <nav className="driver-mobile-bottom-nav">
           {[
             { id: 'overview', label: 'Home', icon: Home },
-            { id: 'kyc', label: 'KYC Hub', icon: Shield },
+            { id: 'kyc', label: 'Profile', icon: Shield },
             { id: 'wallet', label: 'Wallet', icon: CreditCard },
             { id: 'vehicle', label: 'Vehicle', icon: Car },
             { id: 'invoices', label: 'Invoices', icon: Receipt }

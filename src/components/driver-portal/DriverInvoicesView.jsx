@@ -1,62 +1,219 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Receipt,
   Download,
   Eye,
-  CheckCircle2,
-  FileText,
-  IndianRupee,
-  Clock,
   RefreshCw,
-  AlertTriangle
+  Printer
 } from '../common/Icons';
-import { fetchDriverInvoicesApi } from '../../services/api';
+import {
+  fetchDriverInvoicesApi,
+  fetchDriverRentalSummaryApi,
+  payInvoiceRazorpayDemoApi
+} from '../../services/api';
+import { getInvoiceChargeInfo } from '../../utils/invoiceChargeLabel';
+
+const formatInr = (val) => `₹${(Number(val) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }) {
   const driver = driverUser || {};
   const [invoices, setInvoices] = useState(() => driver.invoices || []);
+  const [rentalSummary, setRentalSummary] = useState(null);
   const [loadingInvoices, setLoadingInvoices] = useState(false);
   const [selectedInvoice, setSelectedInvoice] = useState(null);
+  const [razorpayTarget, setRazorpayTarget] = useState(null);
+  const [razorpayMode, setRazorpayMode] = useState('UPI');
+  const [payingId, setPayingId] = useState(null);
+  const [payNotice, setPayNotice] = useState(null);
 
-  const loadLiveInvoices = async () => {
+  const loadLiveInvoices = useCallback(async () => {
     try {
       setLoadingInvoices(true);
-      const liveList = await fetchDriverInvoicesApi(driver.id, driver.phone);
+      const [liveList, summary] = await Promise.all([
+        fetchDriverInvoicesApi(driver.id, driver.phone),
+        fetchDriverRentalSummaryApi(driver.id, driver.phone, driver.name).catch(() => null)
+      ]);
+      if (summary) setRentalSummary(summary);
       if (liveList && liveList.length > 0) {
         setInvoices(liveList);
+      } else if (summary?.invoices && summary.invoices.length > 0) {
+        setInvoices(summary.invoices);
       } else if (driver.invoices && driver.invoices.length > 0) {
         setInvoices(driver.invoices);
       } else {
-        // Fallback default record if no invoices recorded yet
-        setInvoices([
-          {
-            id: 'INV-26-633552',
-            invoiceNumber: 'INV-26-633552',
-            invoiceDate: '2026-11-18',
-            dueDate: '2026-11-18',
-            vehicleRegistration: driver.vehicle?.registration || 'DL52GD6605',
-            vehicleModel: driver.vehicle?.model || 'TATA TIGOR EV XPRESS T',
-            baseAmount: 952.38,
-            gstAmount: 47.62,
-            totalAmount: 1000.0,
-            amountPaid: 1000.0,
-            balanceDue: 0.0,
-            status: 'Paid',
-            paymentMethod: 'Driver Spendable Wallet',
-            receiptReference: 'WTX-INV-0083'
-          }
-        ]);
+        setInvoices([]);
       }
     } catch (err) {
       console.warn('Could not load live driver invoices:', err);
     } finally {
       setLoadingInvoices(false);
     }
-  };
+  }, [driver.id, driver.phone, driver.name, driver.invoices]);
 
   useEffect(() => {
     loadLiveInvoices();
-  }, [driver.id, driver.phone]);
+  }, [loadLiveInvoices]);
+
+  const handleConfirmRazorpayDemo = async () => {
+    if (!razorpayTarget) return;
+    const id = razorpayTarget.id || razorpayTarget.invoiceNumber;
+    const due = Number(
+      razorpayTarget.balanceDue !== undefined
+        ? razorpayTarget.balanceDue
+        : Number(razorpayTarget.totalAmount || 0) - Number(razorpayTarget.amountPaid || 0)
+    );
+    try {
+      setPayingId(id);
+      setPayNotice(null);
+      const res = await payInvoiceRazorpayDemoApi(id, {
+        amount: due,
+        paymentMode: razorpayMode
+      });
+      setRazorpayTarget(null);
+      setPayNotice({
+        type: 'success',
+        text: res?.message || `Razorpay payment successful for ${razorpayTarget.invoiceNumber || id}.`
+      });
+      await loadLiveInvoices();
+      if (onRefresh) await onRefresh();
+    } catch (err) {
+      setPayNotice({
+        type: 'error',
+        text: err.message || 'Razorpay demo payment failed.'
+      });
+    } finally {
+      setPayingId(null);
+    }
+  };
+
+  const handleDownloadInvoicePdf = (inv) => {
+    if (!inv) return;
+    const invNo = inv.invoiceNumber || inv.id;
+    const total = Number(inv.totalAmount || 0);
+    const paid = Number(inv.amountPaid || 0);
+    const due = Number(inv.balanceDue !== undefined ? inv.balanceDue : Math.max(0, total - paid));
+    const isPaid = inv.status === 'Paid' || inv.status === 'Waived' || due <= 0;
+    const chargeInfo = getInvoiceChargeInfo(inv);
+    const win = window.open('', '_blank', 'width=860,height=900');
+    if (!win) {
+      alert('Please allow pop-ups in your browser to download/print the invoice PDF.');
+      return;
+    }
+
+    const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Invoice ${invNo} - Sikhar Fleet</title>
+  <style>
+    body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; margin: 0; padding: 28px; background: #ffffff; }
+    .sheet { max-width: 780px; margin: 0 auto; border: 1px solid #cbd5e1; border-radius: 10px; padding: 28px; }
+    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 16px; margin-bottom: 20px; gap: 16px; }
+    .corp { font-size: 20px; font-weight: 800; margin: 0 0 6px; }
+    .meta { font-size: 12px; color: #475569; line-height: 1.5; }
+    .badge { text-align: right; }
+    .badge-title { display: inline-block; background: #0f172a; color: #fff; font-size: 11px; font-weight: 800; padding: 4px 10px; border-radius: 4px; letter-spacing: 0.06em; }
+    .badge-no { display: block; font-size: 17px; font-weight: 800; margin-top: 6px; }
+    .badge-date { display: block; font-size: 12px; color: #475569; margin-top: 3px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 22px; }
+    .box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px; font-size: 12.5px; line-height: 1.6; }
+    .label { font-size: 10.5px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.05em; display: block; margin-bottom: 4px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 20px; font-size: 13px; }
+    th { background: #0f172a; color: #ffffff; text-align: left; padding: 10px 12px; font-size: 11.5px; text-transform: uppercase; }
+    td { padding: 12px; border-bottom: 1px solid #e2e8f0; }
+    .totals { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+    .stamp { border: 2px solid ${isPaid ? '#16a34a' : '#dc2626'}; color: ${isPaid ? '#15803d' : '#dc2626'}; border-radius: 8px; padding: 10px 16px; font-weight: 800; font-size: 13px; }
+    .summary { min-width: 260px; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; }
+    .row { display: flex; justify-content: space-between; padding: 9px 12px; font-size: 13px; border-bottom: 1px solid #f1f5f9; }
+    .row:last-child { border-bottom: none; }
+    .row.total { background: #f8fafc; font-weight: 800; font-size: 14px; }
+    .footer { margin-top: 26px; padding-top: 12px; border-top: 1px dashed #cbd5e1; font-size: 11px; color: #64748b; text-align: center; }
+    @media print { body { padding: 0; } .sheet { border: none; } }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="header">
+      <div>
+        <h1 class="corp">SIKHAR FLEET PRIVATE LIMITED</h1>
+        <div class="meta">
+          CIN: U60200HR2026PTC099882 · GSTIN: 06AAACS8899F1ZU<br/>
+          Central Operations Hub: Sector 44, Gurgaon, Haryana - 122003<br/>
+          Email: billing@sikharfleet.com · Support: +91 124 498 7700
+        </div>
+      </div>
+      <div class="badge">
+        <span class="badge-title">RENTAL INVOICE</span>
+        <strong class="badge-no">${invNo}</strong>
+        <span class="badge-date">Invoice Date: ${inv.invoiceDate || inv.date || '—'}</span>
+        <span class="badge-date">Due Date: ${inv.dueDate || inv.invoiceDate || '—'}</span>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="box">
+        <span class="label">Billed To (Driver / Lessee)</span>
+        <strong>${inv.driverName || inv.customerName || driver.name || 'Driver'}</strong><br/>
+        Mobile: ${inv.driverPhone || driver.phone || '—'}<br/>
+        Driver ID: ${inv.driverId || driver.id || '—'}<br/>
+        Address: ${driver.address || 'Delhi NCR Operations Hub'}
+      </div>
+      <div class="box">
+        <span class="label">Vehicle &amp; Lease Details</span>
+        <strong>${inv.vehicleRegistration || driver.vehicle?.registration || '—'}</strong><br/>
+        Model: ${inv.vehicleModel || driver.vehicle?.model || 'Commercial Fleet Vehicle'}<br/>
+        Agreement: ${inv.leaseNumber || 'Standard Lease'} (${inv.dealType || 'Commercial Lease'})<br/>
+        Billing Period: ${inv.period || inv.invoiceDate || 'Daily'}
+      </div>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Description</th>
+          <th>HSN / SAC</th>
+          <th style="text-align:right;">Amount (₹)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>1</td>
+          <td>
+            <strong>${chargeInfo.title}</strong><br/>
+            <span style="font-size:11.5px;color:#334155;">${chargeInfo.detail}</span><br/>
+            <span style="font-size:11px;color:#64748b;">${inv.notes || `Vehicle ${inv.vehicleRegistration || driver.vehicle?.registration || ''} · ${inv.period || inv.invoiceDate || ''}`}</span>
+          </td>
+          <td>996601</td>
+          <td style="text-align:right;"><strong>${formatInr(total)}</strong></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="totals">
+      <div class="stamp">
+        ${isPaid ? 'PAID &amp; SETTLED' : 'PAYMENT PENDING'}<br/>
+        <span style="font-size:11px;font-weight:600;">${inv.paymentMethod || (isPaid ? 'Settled' : 'Awaiting Payment')}</span>
+      </div>
+      <div class="summary">
+        <div class="row total"><span>Total Invoice Amount</span><span>${formatInr(total)}</span></div>
+        <div class="row" style="color:#15803d;"><span>Amount Paid</span><span>${formatInr(paid)}</span></div>
+        <div class="row" style="color:${due > 0 ? '#dc2626' : '#15803d'};font-weight:700;"><span>Balance Due</span><span>${formatInr(due)}</span></div>
+      </div>
+    </div>
+
+    <div class="footer">
+      This is a computer-generated invoice from Sikhar Fleet Operations Terminal and requires no physical signature.
+    </div>
+  </div>
+  <script>window.onload = function() { window.print(); };</script>
+</body>
+</html>`;
+
+    win.document.open();
+    win.document.write(html);
+    win.document.close();
+  };
 
   // Compute live aggregates from real invoices
   const totalOutstanding = invoices.reduce((sum, inv) => {
@@ -68,18 +225,18 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
   const totalPaid = invoices.reduce((sum, inv) => sum + Number(inv.amountPaid || 0), 0);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
       {/* Top Invoice Stat Cards */}
       <div className="driver-kpis-grid" style={{
         display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
         gap: '14px'
       }}>
         {/* Card 1: Outstanding */}
         <div style={{
           background: '#ffffff',
           borderRadius: '14px',
-          padding: '20px',
+          padding: '18px 20px',
           border: totalOutstanding > 0 ? '1.5px solid #fecaca' : '1px solid #e2e8f0',
           boxShadow: '0 1px 3px rgba(0,0,0,0.04)'
         }}>
@@ -87,38 +244,46 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
             Current Outstanding Balance
           </span>
           <div style={{
-            fontSize: '30px',
+            fontSize: '26px',
             fontWeight: 900,
             color: totalOutstanding > 0 ? '#dc2626' : '#16a34a',
             marginBottom: '4px'
           }}>
-            ₹{totalOutstanding.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+            {formatInr(totalOutstanding)}
           </div>
           <span style={{ fontSize: '12px', color: totalOutstanding > 0 ? '#b91c1c' : '#15803d', fontWeight: 650 }}>
-            {totalOutstanding > 0 ? `⚠️ Outstanding Rental Dues Pending` : `✓ All Rental Invoices Settled`}
+            {totalOutstanding > 0 ? 'Outstanding Rental Dues Pending' : 'All Rental Invoices Settled'}
           </span>
         </div>
 
         {/* Card 2: Commercial Rate */}
-        <div style={{ background: '#ffffff', borderRadius: '14px', padding: '20px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
+        <div style={{ background: '#ffffff', borderRadius: '14px', padding: '18px 20px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
           <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 750, textTransform: 'uppercase', display: 'block', marginBottom: '4px' }}>
             Commercial Lease Rate
           </span>
-          <div style={{ fontSize: '30px', fontWeight: 900, color: '#0f172a', marginBottom: '4px' }}>
-            {driver.deal?.rate || '₹1,000 / day'}
+          <div style={{ fontSize: '24px', fontWeight: 900, color: '#0f172a', marginBottom: '4px' }}>
+            {rentalSummary?.activeLease
+              ? (String(rentalSummary.activeLease.dealType || '').toLowerCase().includes('revenue')
+                ? (Array.isArray(rentalSummary.activeLease.revenueSlabs) && rentalSummary.activeLease.revenueSlabs.length > 0
+                  ? `Driver ${rentalSummary.rapidoSummary?.driverSharePercent}% · Sikhar ${rentalSummary.rapidoSummary?.sikharSharePercent}%`
+                  : `Driver ${rentalSummary.activeLease.driverSharePercent || 75}% · Sikhar ${rentalSummary.activeLease.sikharSharePercent || 25}%`)
+                : `₹${Number(rentalSummary.activeLease.rateAmount || rentalSummary.activeLease.dailyRate || 0).toLocaleString('en-IN')} / day`)
+              : (driver.deal?.rate || 'Not Assigned')}
           </div>
           <span style={{ fontSize: '12px', color: '#64748b' }}>
-            Fixed Commercial Lease · Auto-Debited Daily
+            {rentalSummary?.rapidoSummary?.appliedSlab
+              ? `Active Slab: ${rentalSummary.rapidoSummary.appliedSlab.label}`
+              : `${rentalSummary?.activeLease?.dealType || driver.deal?.type || 'Commercial Lease'} · Auto-Synced Daily`}
           </span>
         </div>
 
         {/* Card 3: Total Collected */}
-        <div style={{ background: '#ffffff', borderRadius: '14px', padding: '20px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
+        <div style={{ background: '#ffffff', borderRadius: '14px', padding: '18px 20px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
           <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 750, textTransform: 'uppercase', display: 'block', marginBottom: '4px' }}>
-            Total Invoices Paid & Settled
+            Total Invoices Paid &amp; Settled
           </span>
-          <div style={{ fontSize: '30px', fontWeight: 850, color: '#0284c7', marginBottom: '4px' }}>
-            ₹{totalPaid.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+          <div style={{ fontSize: '26px', fontWeight: 900, color: '#0284c7', marginBottom: '4px' }}>
+            {formatInr(totalPaid)}
           </div>
           <span style={{ fontSize: '12px', color: '#64748b' }}>
             {invoices.length} Total Issued Invoices Synced with Admin
@@ -126,12 +291,93 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
         </div>
       </div>
 
+      {payNotice && (
+        <div style={{
+          padding: '12px 16px',
+          borderRadius: '10px',
+          fontSize: '13px',
+          fontWeight: 650,
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          background: payNotice.type === 'error' ? '#fef2f2' : '#f0fdf4',
+          color: payNotice.type === 'error' ? '#b91c1c' : '#15803d',
+          border: `1px solid ${payNotice.type === 'error' ? '#fecaca' : '#bbf7d0'}`
+        }}>
+          <span>{payNotice.text}</span>
+          <button
+            type="button"
+            onClick={() => setPayNotice(null)}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', fontWeight: 800 }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {rentalSummary && (
+        <div style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
+          gap: '12px',
+          background: '#ffffff',
+          borderRadius: '14px',
+          border: '1px solid #e2e8f0',
+          padding: '14px 16px',
+          boxShadow: '0 1px 3px rgba(0,0,0,0.04)'
+        }}>
+          <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '12px' }}>
+            <div style={{ fontSize: '11px', fontWeight: 750, color: '#64748b', textTransform: 'uppercase' }}>
+              Active Lease Plan
+            </div>
+            {rentalSummary.activeLease ? (
+              <>
+                <div style={{ fontSize: '14px', fontWeight: 800, color: '#0f172a', marginTop: '4px' }}>
+                  {rentalSummary.activeLease.leaseNumber} · {rentalSummary.activeLease.dealType}
+                </div>
+                <div style={{ fontSize: '12px', color: '#475569', marginTop: '2px' }}>
+                  {rentalSummary.activeLease.vehicleRegistration} · Term: {rentalSummary.activeLease.startDate || '—'} → {rentalSummary.activeLease.endDate || 'Open'}
+                </div>
+              </>
+            ) : (
+              <div style={{ fontSize: '12.5px', color: '#94a3b8', marginTop: '4px' }}>No active lease assigned</div>
+            )}
+          </div>
+
+          <div style={{ background: '#f5f3ff', border: '1px solid #ddd6fe', borderRadius: '10px', padding: '12px' }}>
+            <div style={{ fontSize: '11px', fontWeight: 750, color: '#6d28d9', textTransform: 'uppercase' }}>
+              Today&apos;s Rapido Earnings ({rentalSummary.rapidoSummary?.today?.tripCount || 0} trips)
+            </div>
+            <div style={{ fontSize: '15px', fontWeight: 850, color: '#4c1d95', marginTop: '4px' }}>
+              ₹{Number(rentalSummary.rapidoSummary?.today?.grossEarnings || 0).toLocaleString('en-IN')} Gross
+            </div>
+            <div style={{ fontSize: '12px', color: '#5b21b6', marginTop: '2px' }}>
+              Your {rentalSummary.rapidoSummary?.driverSharePercent || 75}%: <strong>₹{Number(rentalSummary.rapidoSummary?.today?.driverShare || 0).toLocaleString('en-IN')}</strong> · Sikhar {rentalSummary.rapidoSummary?.sikharSharePercent || 25}%: <strong>₹{Number(rentalSummary.rapidoSummary?.today?.sikharShare || 0).toLocaleString('en-IN')}</strong>
+            </div>
+          </div>
+
+          <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '10px', padding: '12px' }}>
+            <div style={{ fontSize: '11px', fontWeight: 750, color: '#1d4ed8', textTransform: 'uppercase' }}>
+              Today&apos;s Generated Invoices ({rentalSummary.todayDate})
+            </div>
+            <div style={{ fontSize: '15px', fontWeight: 850, color: '#1e3a8a', marginTop: '4px' }}>
+              {rentalSummary.todayInvoices?.length || 0} Invoice{(rentalSummary.todayInvoices?.length || 0) === 1 ? '' : 's'} Generated Today
+            </div>
+            <div style={{ fontSize: '12px', color: '#1e40af', marginTop: '2px' }}>
+              {rentalSummary.todayInvoices && rentalSummary.todayInvoices.length > 0
+                ? rentalSummary.todayInvoices.map((i) => `${i.invoiceNumber} (${i.status})`).join(', ')
+                : 'No invoice generated for today yet'}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Invoices Table Card */}
       <div style={{
         background: '#ffffff',
         borderRadius: '14px',
         border: '1px solid #e2e8f0',
-        padding: '24px',
+        padding: '18px 20px',
         boxShadow: '0 1px 3px rgba(0,0,0,0.04)'
       }}>
         <div style={{
@@ -140,8 +386,8 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
           alignItems: 'center',
           flexWrap: 'wrap',
           gap: '12px',
-          marginBottom: '18px',
-          paddingBottom: '14px',
+          marginBottom: '16px',
+          paddingBottom: '12px',
           borderBottom: '1px solid #f1f5f9'
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -149,11 +395,11 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
               <Receipt size={18} />
             </div>
             <div>
-              <h3 style={{ margin: 0, fontSize: '17px', fontWeight: 850, color: '#0f172a' }}>
-                Rental Invoices & Official Tax Receipts
+              <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 850, color: '#0f172a' }}>
+                Rental Invoices &amp; Official Receipts
               </h3>
               <span style={{ fontSize: '12px', color: '#64748b' }}>
-                Live billing ledger directly synchronized with Sikhar Fleet Admin Console
+                Live billing ledger synchronized with Sikhar Fleet Admin Console
               </span>
             </div>
           </div>
@@ -163,44 +409,44 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
             onClick={loadLiveInvoices}
             style={{
               padding: '7px 12px',
-              background: '#f8fafc',
+              background: '#ffffff',
               border: '1px solid #cbd5e1',
-              borderRadius: '7px',
+              borderRadius: '8px',
               fontSize: '12px',
               fontWeight: 700,
+              color: '#0f172a',
               cursor: 'pointer',
-              display: 'flex',
+              display: 'inline-flex',
               alignItems: 'center',
-              gap: '6px',
-              color: '#334155'
+              gap: '6px'
             }}
           >
             <RefreshCw size={13} className={loadingInvoices || refreshing ? 'spinning-icon' : ''} />
-            <span>Sync Live Invoices</span>
+            <span>{loadingInvoices ? 'Syncing...' : 'Sync Live Invoices'}</span>
           </button>
         </div>
 
-        {/* Invoices Table (Desktop) */}
+        {/* Desktop Table View */}
         <div className="driver-invoices-desktop-table" style={{ overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12.5px' }}>
             <thead>
-              <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', textAlign: 'left', color: '#64748b', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+              <tr style={{ borderBottom: '1.5px solid #e2e8f0', textAlign: 'left', color: '#64748b', fontSize: '11px', textTransform: 'uppercase' }}>
                 <th style={{ padding: '10px 12px' }}>Invoice ID</th>
                 <th style={{ padding: '10px 12px' }}>Billing Date</th>
                 <th style={{ padding: '10px 12px' }}>Vehicle Plate</th>
-                <th style={{ padding: '10px 12px' }}>Taxable Base + GST</th>
                 <th style={{ padding: '10px 12px' }}>Total Amount</th>
                 <th style={{ padding: '10px 12px' }}>Status</th>
-                <th style={{ padding: '10px 12px', textAlign: 'right' }}>Tax Receipt</th>
+                <th style={{ padding: '10px 12px', textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
             <tbody>
               {invoices.map((inv) => {
                 const total = Number(inv.totalAmount || 0);
                 const paid = Number(inv.amountPaid || 0);
-                const due = inv.balanceDue !== undefined ? Number(inv.balanceDue) : (total - paid);
-                const isPaid = inv.status === 'Paid' || (due <= 0 && paid > 0);
-                const isPartial = inv.status === 'Partially Paid' || (paid > 0 && due > 0);
+                const due = Number(inv.balanceDue !== undefined ? inv.balanceDue : (total - paid));
+                const isPaid = inv.status === 'Paid' || inv.status === 'Waived' || due <= 0;
+                const isPartial = !isPaid && paid > 0;
+                const chargeInfo = getInvoiceChargeInfo(inv);
 
                 return (
                   <tr key={inv.id || inv.invoiceNumber} style={{ borderBottom: '1px solid #f1f5f9' }}>
@@ -208,21 +454,34 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
                       <strong style={{ color: '#0f172a', fontFamily: 'monospace' }}>
                         {inv.invoiceNumber || inv.id}
                       </strong>
+                      <div style={{ marginTop: '4px' }}>
+                        <span style={{
+                          display: 'inline-block',
+                          padding: '2px 7px',
+                          borderRadius: '999px',
+                          fontSize: '10.5px',
+                          fontWeight: 700,
+                          background: chargeInfo.bg,
+                          color: chargeInfo.color
+                        }}>
+                          {chargeInfo.shortLabel}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
+                        {chargeInfo.detail}
+                      </div>
                     </td>
                     <td style={{ padding: '12px', color: '#475569' }}>
                       {inv.invoiceDate || inv.dueDate || inv.date || '—'}
                     </td>
                     <td style={{ padding: '12px' }}>
                       <span style={{ background: '#f1f5f9', padding: '2px 8px', borderRadius: '4px', fontWeight: 700, fontFamily: 'monospace' }}>
-                        {inv.vehicleRegistration || driver.vehicle?.registration || 'DL52GD6605'}
+                        {inv.vehicleRegistration || driver.vehicle?.registration || '—'}
                       </span>
-                    </td>
-                    <td style={{ padding: '12px', color: '#64748b' }}>
-                      ₹{Number(inv.baseAmount || (total / 1.05)).toFixed(2)} + ₹{Number(inv.gstAmount || (total - (total / 1.05))).toFixed(2)} GST
                     </td>
                     <td style={{ padding: '12px' }}>
                       <strong style={{ color: '#0f172a', fontSize: '14px' }}>
-                        ₹{total.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        {formatInr(total)}
                       </strong>
                       {isPartial && (
                         <span style={{ display: 'block', fontSize: '11px', color: '#ea580c', fontWeight: 650 }}>
@@ -235,34 +494,75 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
                         background: isPaid ? '#dcfce7' : isPartial ? '#ffedd5' : '#fee2e2',
                         color: isPaid ? '#15803d' : isPartial ? '#c2410c' : '#dc2626',
                         padding: '3px 9px',
-                        borderRadius: '5px',
+                        borderRadius: '999px',
                         fontSize: '11px',
                         fontWeight: 750
                       }}>
-                        {isPaid ? '✓ Paid & Settled' : isPartial ? `⚡ Partially Paid (₹${paid})` : '⚠️ Pending Due'}
+                        {isPaid ? 'Paid & Settled' : isPartial ? `Partial (₹${paid})` : 'Pending Due'}
                       </span>
                     </td>
                     <td style={{ padding: '12px', textAlign: 'right' }}>
-                      <button
-                        type="button"
-                        onClick={() => setSelectedInvoice(inv)}
-                        style={{
-                          padding: '5px 11px',
-                          background: '#eff6ff',
-                          color: '#1d4ed8',
-                          border: '1px solid #bfdbfe',
-                          borderRadius: '6px',
-                          fontSize: '11.5px',
-                          fontWeight: 750,
-                          cursor: 'pointer',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: '4px'
-                        }}
-                      >
-                        <Eye size={12} />
-                        <span>View Receipt</span>
-                      </button>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        {!isPaid && due > 0 && (
+                          <button
+                            type="button"
+                            disabled={payingId === (inv.id || inv.invoiceNumber)}
+                            onClick={() => { setRazorpayMode('UPI'); setRazorpayTarget(inv); }}
+                            style={{
+                              padding: '5px 10px',
+                              background: '#072654',
+                              color: '#ffffff',
+                              border: 'none',
+                              borderRadius: '6px',
+                              fontSize: '11.5px',
+                              fontWeight: 750,
+                              cursor: 'pointer'
+                            }}
+                          >
+                            Pay via Razorpay
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setSelectedInvoice(inv)}
+                          style={{
+                            padding: '5px 10px',
+                            background: '#eff6ff',
+                            color: '#1d4ed8',
+                            border: '1px solid #bfdbfe',
+                            borderRadius: '6px',
+                            fontSize: '11.5px',
+                            fontWeight: 750,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px'
+                          }}
+                        >
+                          <Eye size={12} />
+                          <span>View</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadInvoicePdf(inv)}
+                          style={{
+                            padding: '5px 10px',
+                            background: '#f0fdf4',
+                            color: '#15803d',
+                            border: '1px solid #bbf7d0',
+                            borderRadius: '6px',
+                            fontSize: '11.5px',
+                            fontWeight: 750,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px'
+                          }}
+                        >
+                          <Download size={12} />
+                          <span>Download</span>
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -270,7 +570,7 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
 
               {invoices.length === 0 && (
                 <tr>
-                  <td colSpan={7} style={{ textAlign: 'center', padding: '30px', color: '#94a3b8' }}>
+                  <td colSpan={6} style={{ textAlign: 'center', padding: '30px', color: '#94a3b8' }}>
                     No rental invoices found for this driver account.
                   </td>
                 </tr>
@@ -279,102 +579,142 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
           </table>
         </div>
 
-        {/* Mobile-Friendly Invoices Card List (Shown on Phones) */}
-        <div className="driver-invoices-mobile-list" style={{ marginTop: '12px' }}>
+        {/* Mobile Cards View (< 768px) */}
+        <div className="driver-invoices-mobile-list">
           {invoices.map((inv) => {
             const total = Number(inv.totalAmount || 0);
             const paid = Number(inv.amountPaid || 0);
-            const due = inv.balanceDue !== undefined ? Number(inv.balanceDue) : (total - paid);
-            const isPaid = inv.status === 'Paid' || (due <= 0 && paid > 0);
-            const isPartial = inv.status === 'Partially Paid' || (paid > 0 && due > 0);
+            const due = Number(inv.balanceDue !== undefined ? inv.balanceDue : (total - paid));
+            const isPaid = inv.status === 'Paid' || inv.status === 'Waived' || due <= 0;
+            const isPartial = !isPaid && paid > 0;
+            const chargeInfo = getInvoiceChargeInfo(inv);
 
             return (
               <div
                 key={inv.id || inv.invoiceNumber}
                 style={{
-                  background: '#f8fafc',
-                  border: isPaid ? '1px solid #e2e8f0' : '1.5px solid #fecaca',
+                  border: '1px solid #e2e8f0',
                   borderRadius: '12px',
-                  padding: '16px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '12px'
+                  padding: '14px',
+                  background: '#ffffff'
                 }}
               >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <Receipt size={16} color="#0284c7" />
-                    <strong style={{ fontSize: '14px', fontFamily: 'monospace', color: '#0f172a' }}>
-                      {inv.invoiceNumber || inv.id}
-                    </strong>
-                  </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                  <strong style={{ fontSize: '14px', color: '#0f172a', fontFamily: 'monospace' }}>
+                    {inv.invoiceNumber || inv.id}
+                  </strong>
                   <span style={{
                     background: isPaid ? '#dcfce7' : isPartial ? '#ffedd5' : '#fee2e2',
                     color: isPaid ? '#15803d' : isPartial ? '#c2410c' : '#dc2626',
-                    padding: '3px 8px',
-                    borderRadius: '5px',
+                    padding: '3px 9px',
+                    borderRadius: '999px',
                     fontSize: '11px',
                     fontWeight: 750
                   }}>
-                    {isPaid ? '✓ Paid' : isPartial ? 'Partially Paid' : '⚠️ Pending Due'}
+                    {isPaid ? 'Paid' : isPartial ? 'Partial' : 'Pending Due'}
                   </span>
                 </div>
 
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
-                  <div>
-                    <span style={{ fontSize: '11px', color: '#64748b', display: 'block' }}>Date & Vehicle</span>
-                    <span style={{ fontSize: '12.5px', color: '#334155', fontWeight: 650 }}>
-                      {inv.invoiceDate || inv.dueDate || '—'} · <span style={{ fontFamily: 'monospace' }}>{inv.vehicleRegistration || driver.vehicle?.registration || 'DL52GD6605'}</span>
-                    </span>
-                  </div>
-
-                  <div style={{ textAlign: 'right' }}>
-                    <span style={{ fontSize: '11px', color: '#64748b', display: 'block' }}>Total Amount</span>
-                    <strong style={{ fontSize: '18px', color: '#0f172a', fontWeight: 900 }}>
-                      ₹{total.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                    </strong>
-                  </div>
+                <div style={{ marginBottom: '8px' }}>
+                  <span style={{
+                    display: 'inline-block',
+                    padding: '2px 8px',
+                    borderRadius: '999px',
+                    fontSize: '10.5px',
+                    fontWeight: 700,
+                    background: chargeInfo.bg,
+                    color: chargeInfo.color
+                  }}>
+                    {chargeInfo.shortLabel}
+                  </span>
+                  <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '3px' }}>{chargeInfo.detail}</div>
                 </div>
 
-                {due > 0 && (
-                  <div style={{
-                    background: '#fff1f2',
-                    border: '1px solid #fecaca',
-                    padding: '6px 10px',
-                    borderRadius: '6px',
-                    fontSize: '11.5px',
-                    color: '#b91c1c',
-                    fontWeight: 700,
-                    display: 'flex',
-                    justifyContent: 'space-between'
-                  }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: '#64748b', marginBottom: '6px' }}>
+                  <span>Date: {inv.invoiceDate || inv.dueDate || '—'}</span>
+                  <span style={{ fontFamily: 'monospace', fontWeight: 700, color: '#0f172a' }}>
+                    {inv.vehicleRegistration || driver.vehicle?.registration || '—'}
+                  </span>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '8px', borderTop: '1px solid #f1f5f9', marginBottom: '10px' }}>
+                  <span style={{ fontSize: '12px', color: '#64748b' }}>Total Invoice</span>
+                  <strong style={{ fontSize: '16px', color: '#0f172a' }}>{formatInr(total)}</strong>
+                </div>
+
+                {due > 0 && !isPaid && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: '#dc2626', fontWeight: 700, marginBottom: '10px' }}>
                     <span>Balance Due:</span>
-                    <span>₹{due.toLocaleString('en-IN')}</span>
+                    <span>{formatInr(due)}</span>
                   </div>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => setSelectedInvoice(inv)}
-                  style={{
-                    width: '100%',
-                    padding: '10px',
-                    background: '#eff6ff',
-                    color: '#1d4ed8',
-                    border: '1.5px solid #bfdbfe',
-                    borderRadius: '8px',
-                    fontSize: '13px',
-                    fontWeight: 750,
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '6px'
-                  }}
-                >
-                  <Eye size={14} />
-                  <span>View Official Tax Receipt</span>
-                </button>
+                {!isPaid && due > 0 && (
+                  <button
+                    type="button"
+                    disabled={payingId === (inv.id || inv.invoiceNumber)}
+                    onClick={() => { setRazorpayMode('UPI'); setRazorpayTarget(inv); }}
+                    style={{
+                      width: '100%',
+                      padding: '10px',
+                      marginBottom: '8px',
+                      background: '#072654',
+                      color: '#ffffff',
+                      border: 'none',
+                      borderRadius: '8px',
+                      fontSize: '13px',
+                      fontWeight: 750,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {payingId === (inv.id || inv.invoiceNumber) ? 'Processing...' : 'Pay via Razorpay'}
+                  </button>
+                )}
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedInvoice(inv)}
+                    style={{
+                      padding: '9px',
+                      background: '#eff6ff',
+                      color: '#1d4ed8',
+                      border: '1px solid #bfdbfe',
+                      borderRadius: '8px',
+                      fontSize: '12.5px',
+                      fontWeight: 750,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '5px'
+                    }}
+                  >
+                    <Eye size={13} />
+                    <span>View Invoice</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadInvoicePdf(inv)}
+                    style={{
+                      padding: '9px',
+                      background: '#f0fdf4',
+                      color: '#15803d',
+                      border: '1px solid #bbf7d0',
+                      borderRadius: '8px',
+                      fontSize: '12.5px',
+                      fontWeight: 750,
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '5px'
+                    }}
+                  >
+                    <Download size={13} />
+                    <span>Download PDF</span>
+                  </button>
+                </div>
               </div>
             );
           })}
@@ -387,123 +727,298 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
         </div>
       </div>
 
-      {/* Official Tax Receipt Modal */}
-      {selectedInvoice && (
+      {/* Razorpay Demo Checkout Modal */}
+      {razorpayTarget && (
         <div style={{
           position: 'fixed',
           inset: 0,
-          background: 'rgba(15, 23, 42, 0.75)',
+          background: 'rgba(15, 23, 42, 0.72)',
           backdropFilter: 'blur(4px)',
           display: 'grid',
           placeItems: 'center',
-          zIndex: 2000,
-          padding: '20px'
+          zIndex: 2100,
+          padding: '16px'
         }}>
           <div style={{
             background: '#ffffff',
             borderRadius: '14px',
-            maxWidth: '520px',
+            maxWidth: '420px',
             width: '100%',
-            padding: '24px',
-            boxShadow: '0 20px 40px rgba(0, 0, 0, 0.3)',
+            overflow: 'hidden',
+            boxShadow: '0 24px 48px rgba(0, 0, 0, 0.35)',
             border: '1px solid #cbd5e1'
           }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '16px', paddingBottom: '12px', borderBottom: '1px solid #e2e8f0' }}>
+            <div style={{ background: '#072654', color: '#ffffff', padding: '18px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
-                <span style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                  Commercial Lease Tax Invoice Receipt
-                </span>
-                <h3 style={{ margin: '2px 0 0', fontSize: '18px', fontWeight: 850, color: '#0f172a' }}>
-                  {selectedInvoice.invoiceNumber || selectedInvoice.id}
-                </h3>
+                <div style={{ fontSize: '10.5px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#93c5fd' }}>
+                  Razorpay Secure Checkout (Demo)
+                </div>
+                <div style={{ fontSize: '17px', fontWeight: 850, marginTop: '2px' }}>
+                  Sikhar Fleet Private Limited
+                </div>
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedInvoice(null)}
-                style={{ background: 'none', border: 'none', fontSize: '20px', cursor: 'pointer', color: '#64748b' }}
+                onClick={() => setRazorpayTarget(null)}
+                style={{ background: 'none', border: 'none', color: '#cbd5e1', fontSize: '18px', cursor: 'pointer' }}
               >
                 ✕
               </button>
             </div>
 
-            <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '9px', padding: '14px', marginBottom: '16px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', padding: '4px 0' }}>
-                <span style={{ color: '#64748b' }}>Billed Driver:</span>
-                <strong style={{ color: '#0f172a' }}>{selectedInvoice.driverName || selectedInvoice.customerName || driver.name} ({driver.id})</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', padding: '4px 0' }}>
-                <span style={{ color: '#64748b' }}>Allocated Car:</span>
-                <strong style={{ color: '#0284c7' }}>{selectedInvoice.vehicleRegistration || driver.vehicle?.registration}</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', padding: '4px 0' }}>
-                <span style={{ color: '#64748b' }}>Billing Date:</span>
-                <span>{selectedInvoice.invoiceDate || selectedInvoice.dueDate || selectedInvoice.date}</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', padding: '4px 0' }}>
-                <span style={{ color: '#64748b' }}>Settlement Method:</span>
-                <span style={{ color: '#16a34a', fontWeight: 650 }}>
-                  {selectedInvoice.paymentMethod || 'Driver Spendable Wallet Auto-Debit'}
-                </span>
-              </div>
-            </div>
-
-            <div style={{ border: '1px solid #e2e8f0', borderRadius: '8px', overflow: 'hidden', marginBottom: '16px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 12px', background: '#f1f5f9', fontSize: '12px', fontWeight: 700, color: '#475569' }}>
-                <span>Line Item Description</span>
-                <span>Amount (INR)</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 12px', fontSize: '12.5px', borderBottom: '1px solid #f1f5f9' }}>
-                <span>Commercial Vehicle Lease Rental</span>
-                <span>₹{Number(selectedInvoice.baseAmount || (Number(selectedInvoice.totalAmount || 0) / 1.05)).toFixed(2)}</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 12px', fontSize: '12px', color: '#64748b', borderBottom: '1px solid #f1f5f9' }}>
-                <span>GST @ 5% (SAC 996601)</span>
-                <span>₹{Number(selectedInvoice.gstAmount || (Number(selectedInvoice.totalAmount || 0) - (Number(selectedInvoice.totalAmount || 0) / 1.05))).toFixed(2)}</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 12px', fontSize: '14px', fontWeight: 850, background: '#f8fafc' }}>
-                <span>Total Invoice Value</span>
-                <span>₹{Number(selectedInvoice.totalAmount || 0).toFixed(2)}</span>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 12px', fontSize: '13px', fontWeight: 750, color: '#16a34a', background: '#f0fdf4' }}>
-                <span>Amount Paid</span>
-                <span>₹{Number(selectedInvoice.amountPaid || 0).toFixed(2)}</span>
-              </div>
-              {Number(selectedInvoice.balanceDue || 0) > 0 && (
-                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 12px', fontSize: '13px', fontWeight: 750, color: '#dc2626', background: '#fef2f2' }}>
-                  <span>Remaining Due Balance</span>
-                  <span>₹{Number(selectedInvoice.balanceDue).toFixed(2)}</span>
+            <div style={{ padding: '18px 20px' }}>
+              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '12px 14px', marginBottom: '14px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', color: '#64748b' }}>
+                  <span>Invoice</span>
+                  <strong style={{ color: '#0f172a' }}>{razorpayTarget.invoiceNumber || razorpayTarget.id}</strong>
                 </div>
-              )}
-            </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '15px', fontWeight: 850, color: '#0f172a', marginTop: '6px' }}>
+                  <span>Payable Amount</span>
+                  <span style={{ color: '#1d4ed8' }}>
+                    {formatInr(
+                      razorpayTarget.balanceDue !== undefined
+                        ? razorpayTarget.balanceDue
+                        : Number(razorpayTarget.totalAmount || 0) - Number(razorpayTarget.amountPaid || 0)
+                    )}
+                  </span>
+                </div>
+              </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+              <div style={{ fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '8px' }}>
+                Select Payment Method
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', marginBottom: '16px' }}>
+                {['UPI', 'Card', 'NetBanking'].map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setRazorpayMode(mode)}
+                    style={{
+                      padding: '9px 6px',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      border: razorpayMode === mode ? '2px solid #2563eb' : '1px solid #cbd5e1',
+                      background: razorpayMode === mode ? '#eff6ff' : '#ffffff',
+                      color: razorpayMode === mode ? '#1d4ed8' : '#475569'
+                    }}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+
+              <div style={{ fontSize: '11px', color: '#64748b', marginBottom: '14px', background: '#fffbeb', border: '1px solid #fde68a', padding: '8px 10px', borderRadius: '7px' }}>
+                Demo mode: Simulates instant Razorpay settlement to Sikhar Admin and clears pending dues from your wallet.
+              </div>
+
               <button
                 type="button"
-                onClick={() => {
-                  alert(`Official tax invoice receipt ${selectedInvoice.invoiceNumber || selectedInvoice.id} downloaded.`);
-                  setSelectedInvoice(null);
-                }}
+                disabled={payingId === (razorpayTarget.id || razorpayTarget.invoiceNumber)}
+                onClick={handleConfirmRazorpayDemo}
                 style={{
-                  padding: '9px 16px',
-                  background: '#16a34a',
+                  width: '100%',
+                  padding: '11px',
+                  background: '#2563eb',
                   color: '#ffffff',
                   border: 'none',
-                  borderRadius: '7px',
-                  fontSize: '12.5px',
-                  fontWeight: 750,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px'
+                  borderRadius: '8px',
+                  fontSize: '13.5px',
+                  fontWeight: 800,
+                  cursor: 'pointer'
                 }}
               >
-                <Download size={14} />
-                <span>Download Tax Receipt PDF</span>
+                {payingId === (razorpayTarget.id || razorpayTarget.invoiceNumber)
+                  ? 'Processing Razorpay Payment...'
+                  : `Pay Now via Razorpay (${razorpayMode})`}
               </button>
             </div>
           </div>
         </div>
       )}
+
+      {/* Official Admin-Style Invoice View & Download Modal */}
+      {selectedInvoice && (() => {
+        const total = Number(selectedInvoice.totalAmount || 0);
+        const paid = Number(selectedInvoice.amountPaid || 0);
+        const due = Number(selectedInvoice.balanceDue !== undefined ? selectedInvoice.balanceDue : Math.max(0, total - paid));
+        const isPaid = selectedInvoice.status === 'Paid' || selectedInvoice.status === 'Waived' || due <= 0;
+
+        return (
+          <div
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(15, 23, 42, 0.75)',
+              backdropFilter: 'blur(4px)',
+              display: 'grid',
+              placeItems: 'center',
+              zIndex: 2000,
+              padding: '16px'
+            }}
+            onClick={() => setSelectedInvoice(null)}
+          >
+            <div
+              style={{
+                background: '#ffffff',
+                borderRadius: '14px',
+                maxWidth: '680px',
+                width: '100%',
+                maxHeight: '90vh',
+                overflowY: 'auto',
+                padding: '24px',
+                boxShadow: '0 24px 48px rgba(0, 0, 0, 0.35)',
+                border: '1px solid #cbd5e1'
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Corporate Letterhead matching Admin InvoiceDetailPage */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px', paddingBottom: '14px', marginBottom: '16px', borderBottom: '2px solid #0f172a' }}>
+                <div>
+                  <h2 style={{ margin: '0 0 4px', fontSize: '18px', fontWeight: 850, color: '#0f172a' }}>
+                    SIKHAR FLEET PRIVATE LIMITED
+                  </h2>
+                  <div style={{ fontSize: '11.5px', color: '#475569', lineHeight: 1.45 }}>
+                    CIN: U60200HR2026PTC099882 · GSTIN: 06AAACS8899F1ZU<br />
+                    Central Operations Hub: Sector 44, Gurgaon, Haryana - 122003<br />
+                    Email: billing@sikharfleet.com · Support: +91 124 498 7700
+                  </div>
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  <span style={{ display: 'inline-block', background: '#0f172a', color: '#ffffff', fontSize: '10.5px', fontWeight: 800, padding: '3px 9px', borderRadius: '4px', letterSpacing: '0.06em' }}>
+                    RENTAL INVOICE
+                  </span>
+                  <div style={{ fontSize: '16px', fontWeight: 850, color: '#0f172a', marginTop: '4px', fontFamily: 'monospace' }}>
+                    {selectedInvoice.invoiceNumber || selectedInvoice.id}
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '2px' }}>
+                    Date: {selectedInvoice.invoiceDate || selectedInvoice.date || '—'}
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: isPaid ? '#16a34a' : '#ea580c', fontWeight: 700 }}>
+                    Due: {selectedInvoice.dueDate || selectedInvoice.invoiceDate || '—'}
+                  </div>
+                </div>
+              </div>
+
+              {/* Billed To & Vehicle Info Grid */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: '12px', marginBottom: '16px' }}>
+                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px', fontSize: '12px', lineHeight: 1.55 }}>
+                  <span style={{ fontSize: '10px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', display: 'block', marginBottom: '3px' }}>
+                    Billed To (Lessee / Driver)
+                  </span>
+                  <strong style={{ fontSize: '13.5px', color: '#0f172a' }}>{selectedInvoice.driverName || selectedInvoice.customerName || driver.name}</strong><br />
+                  Mobile: {selectedInvoice.driverPhone || driver.phone || '—'}<br />
+                  Driver ID: {selectedInvoice.driverId || driver.id || '—'}<br />
+                  Address: {driver.address || 'Delhi NCR Operations Hub'}
+                </div>
+
+                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px', fontSize: '12px', lineHeight: 1.55 }}>
+                  <span style={{ fontSize: '10px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', display: 'block', marginBottom: '3px' }}>
+                    Commercial Vehicle &amp; Lease Details
+                  </span>
+                  <strong style={{ fontSize: '13.5px', color: '#0284c7', fontFamily: 'monospace' }}>{selectedInvoice.vehicleRegistration || driver.vehicle?.registration || '—'}</strong><br />
+                  Model: {selectedInvoice.vehicleModel || driver.vehicle?.model || 'Fleet Vehicle'}<br />
+                  Agreement: {selectedInvoice.leaseNumber || 'Commercial Lease'}<br />
+                  Period: {selectedInvoice.period || selectedInvoice.invoiceDate || 'Daily'}
+                </div>
+              </div>
+
+              {/* Line Item Table (Clean - No Taxable Base + GST) */}
+              <div style={{ border: '1px solid #e2e8f0', borderRadius: '8px', overflow: 'hidden', marginBottom: '16px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '9px 12px', background: '#0f172a', fontSize: '11.5px', fontWeight: 750, color: '#ffffff' }}>
+                  <span>Description</span>
+                  <span>Total (INR)</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '12px', fontSize: '13px', borderBottom: '1px solid #f1f5f9' }}>
+                  {(() => {
+                    const chargeInfo = getInvoiceChargeInfo(selectedInvoice);
+                    return (
+                      <div>
+                        <strong>{chargeInfo.title}</strong>
+                        <div style={{ fontSize: '11.5px', color: '#334155', marginTop: '2px', fontWeight: 600 }}>
+                          {chargeInfo.detail}
+                        </div>
+                        <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
+                          {selectedInvoice.notes || `${selectedInvoice.vehicleRegistration || driver.vehicle?.registration || ''} · ${selectedInvoice.period || selectedInvoice.invoiceDate || ''}`}
+                        </div>
+                      </div>
+                    );
+                  })()}
+                  <strong style={{ color: '#0f172a' }}>{formatInr(total)}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 12px', fontSize: '14px', fontWeight: 850, background: '#f8fafc' }}>
+                  <span>Total Invoice Amount</span>
+                  <span>{formatInr(total)}</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 12px', fontSize: '13px', fontWeight: 750, color: '#16a34a', background: '#f0fdf4' }}>
+                  <span>Amount Paid</span>
+                  <span>{formatInr(paid)}</span>
+                </div>
+                {due > 0 && !isPaid && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 12px', fontSize: '13px', fontWeight: 750, color: '#dc2626', background: '#fef2f2' }}>
+                    <span>Remaining Balance Due</span>
+                    <span>{formatInr(due)}</span>
+                  </div>
+                )}
+              </div>
+
+              {/* Modal Actions */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+                <span style={{
+                  border: `1.5px solid ${isPaid ? '#16a34a' : '#dc2626'}`,
+                  color: isPaid ? '#15803d' : '#dc2626',
+                  padding: '5px 12px',
+                  borderRadius: '6px',
+                  fontSize: '11.5px',
+                  fontWeight: 800
+                }}>
+                  {isPaid ? `PAID & SETTLED (${selectedInvoice.paymentMethod || 'Settled'})` : 'PAYMENT PENDING'}
+                </span>
+
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedInvoice(null)}
+                    style={{
+                      padding: '8px 14px',
+                      background: '#f8fafc',
+                      color: '#334155',
+                      border: '1px solid #cbd5e1',
+                      borderRadius: '8px',
+                      fontSize: '12.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadInvoicePdf(selectedInvoice)}
+                    style={{
+                      padding: '8px 16px',
+                      background: '#16a34a',
+                      color: '#ffffff',
+                      border: 'none',
+                      borderRadius: '8px',
+                      fontSize: '12.5px',
+                      fontWeight: 750,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px'
+                    }}
+                  >
+                    <Printer size={14} />
+                    <span>Download / Print Invoice PDF</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

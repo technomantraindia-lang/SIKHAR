@@ -8,7 +8,7 @@ import dashboardRoutes from './routes/dashboardRoutes.js';
 import fleetRoutes from './routes/fleetRoutes.js';
 import driverRoutes from './routes/driverRoutes.js';
 import assignmentRoutes from './routes/assignmentRoutes.js';
-import rentalRoutes, { reconcileExpiredLeases } from './routes/rentalRoutes.js';
+import rentalRoutes, { reconcileExpiredLeases, reconcileDailyLeaseInvoices } from './routes/rentalRoutes.js';
 import escalationRoutes from './routes/escalationRoutes.js';
 import tripRoutes from './routes/tripRoutes.js';
 import maintenanceRoutes from './routes/maintenanceRoutes.js';
@@ -116,11 +116,13 @@ const server = app.listen(PORT, '0.0.0.0', async () => {
     const dbResult = await testDbConnection();
     if (dbResult.success && process.env.SKIP_OPERATIONAL_HYDRATION !== 'true') await hydrateOperationalDomains();
     reconcileExpiredLeases();
+    reconcileDailyLeaseInvoices();
     setInterval(() => {
       try {
         reconcileExpiredLeases();
+        reconcileDailyLeaseInvoices();
       } catch (err) {
-        console.error('Periodic lease expiry check error:', err);
+        console.error('Periodic lease/invoice check error:', err);
       }
     }, 15 * 60 * 1000).unref();
   } catch (err) {

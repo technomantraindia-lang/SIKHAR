@@ -1,7 +1,7 @@
 import React from 'react';
 import {
   Home,
-  Shield,
+  User,
   FileText,
   CreditCard,
   Receipt,
@@ -38,7 +38,7 @@ export default function DriverSidebar({
       title: 'MAIN COCKPIT',
       items: [
         { id: 'overview', label: 'Dashboard Overview', icon: Home, badge: null },
-        { id: 'kyc', label: 'KYC & Document Locker', icon: Shield, badge: '5 Verified' }
+        { id: 'kyc', label: 'Driver Profile', icon: User, badge: driver.id || null }
       ]
     },
     {
@@ -46,7 +46,7 @@ export default function DriverSidebar({
       items: [
         {
           id: 'wallet',
-          label: '3-Pocket Smart Wallet',
+          label: 'Smart Wallet',
           icon: CreditCard,
           badge: `₹${(driver.wallet?.spendableBalance || 0).toLocaleString('en-IN')}`
         },
@@ -61,8 +61,7 @@ export default function DriverSidebar({
           label: 'Allocated Vehicle Asset',
           icon: Car,
           badge: vehicle?.registration || 'Assigned'
-        },
-        { id: 'shifts', label: 'Attendance & Shift Logs', icon: Clock, badge: '100%' }
+        }
       ]
     },
     {
@@ -289,26 +288,6 @@ export default function DriverSidebar({
                 <span>{dutyStatus}</span>
               </button>
             </div>
-
-            {/* Assigned Vehicle Quick Tag */}
-            {vehicle?.registration && (
-              <div style={{
-                marginTop: '8px',
-                fontSize: '10.5px',
-                color: '#cbd5e1',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '5px',
-                padding: '4px 6px',
-                background: 'rgba(56, 189, 248, 0.08)',
-                borderRadius: '5px'
-              }}>
-                <Car size={12} className="text-cyan" />
-                <span style={{ fontWeight: 700, color: '#38bdf8' }}>{vehicle.registration}</span>
-                <span style={{ color: '#64748b' }}>•</span>
-                <span style={{ color: '#94a3b8', fontSize: '10px' }}>{vehicle.type || 'EV'}</span>
-              </div>
-            )}
           </div>
 
           {/* Navigation Menu Sections */}

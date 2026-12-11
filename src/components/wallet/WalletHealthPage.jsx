@@ -18,7 +18,7 @@ import {
   Info,
   X
 } from '../common/Icons';
-import { fetchWalletHealthApi, topupDriverWalletApi, deductDriverWalletApi } from '../../services/api';
+import { fetchWalletHealthApi, topupDriverWalletApi, deductDriverWalletApi, payEscrowFromWalletApi } from '../../services/api';
 import AdminOptionSelect from '../common/AdminOptionSelect';
 
 export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
@@ -101,6 +101,22 @@ export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
   useEffect(() => {
     loadData();
   }, [statusFilter, searchQuery]);
+
+  // Handle paying remaining escrow directly from wallet
+  const [payingEscrowId, setPayingEscrowId] = useState(null);
+  const handlePayEscrowFromWallet = async (leaseId) => {
+    try {
+      setPayingEscrowId(leaseId);
+      const res = await payEscrowFromWalletApi(leaseId);
+      setToastMessage(res?.message || 'Escrow deposit settled from wallet.');
+      setTimeout(() => setToastMessage(null), 3500);
+      await loadData();
+    } catch (err) {
+      alert(err.message || 'Unable to pay remaining escrow from wallet.');
+    } finally {
+      setPayingEscrowId(null);
+    }
+  };
 
   // Handle opening a driver's detailed wallet
   const handleOpenDriverWallet = (driver) => {
@@ -843,11 +859,76 @@ export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
               <span className="pocket-tag pocket-tag-blue">SEPARATE ESCROW</span>
               <div className="pocket-title">Security Deposit</div>
               <div className="pocket-amount text-blue">
-                ₹75,000.00
+                ₹{(selectedDriver.wallet?.escrowHeld || 0).toLocaleString('en-IN')}.00
               </div>
-              <span className="pocket-desc">Secured separately from spendable wallet</span>
+              <span className="pocket-desc">
+                {(selectedDriver.wallet?.pendingDepositDues || 0) > 0
+                  ? `Remaining Escrow Due: ₹${selectedDriver.wallet.pendingDepositDues.toLocaleString('en-IN')}`
+                  : 'Secured separately from spendable wallet'}
+              </span>
             </div>
           </div>
+
+          {/* Remaining Escrow Payment Payout Alert */}
+          {(selectedDriver.wallet?.pendingDepositDues || 0) > 0 && (
+            <div
+              className="wallet-dues-alert"
+              style={{
+                marginTop: '14px',
+                background: '#fffbeb',
+                borderColor: '#fde68a',
+                flexDirection: 'column',
+                alignItems: 'stretch',
+                gap: '10px'
+              }}
+            >
+              <div className="dues-alert-left">
+                <Shield size={20} color="#d97706" />
+                <div>
+                  <h4 style={{ color: '#92400e' }}>
+                    Remaining Escrow Security Deposit: ₹{selectedDriver.wallet.pendingDepositDues.toLocaleString('en-IN')} Pending
+                  </h4>
+                  <p style={{ color: '#b45309' }}>
+                    You can directly pay out the remaining escrow deposit from this driver&apos;s spendable wallet below.
+                  </p>
+                </div>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                {(selectedDriver.wallet?.pendingDepositLeases || []).map((pl) => (
+                  <div
+                    key={pl.leaseId}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: '10px',
+                      background: '#ffffff',
+                      border: '1px solid #fed7aa',
+                      borderRadius: '8px',
+                      padding: '8px 12px'
+                    }}
+                  >
+                    <div style={{ fontSize: '12.5px', color: '#0f172a' }}>
+                      <strong>{pl.leaseNumber || pl.leaseId}</strong> · {pl.vehicleRegistration} — Remaining Escrow:{' '}
+                      <strong style={{ color: '#dc2626' }}>₹{Number(pl.depositPending || 0).toLocaleString('en-IN')}</strong>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn primary"
+                      disabled={payingEscrowId === pl.leaseId}
+                      onClick={() => handlePayEscrowFromWallet(pl.leaseId)}
+                      style={{ padding: '6px 12px', fontSize: '12px' }}
+                    >
+                      {payingEscrowId === pl.leaseId
+                        ? 'Paying...'
+                        : `Pay Escrow (₹${Number(pl.depositPending || 0).toLocaleString('en-IN')}) from Wallet`}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Outstanding Alert (If any) */}
           {selectedDriver.wallet?.outstandingDues > 0 && (

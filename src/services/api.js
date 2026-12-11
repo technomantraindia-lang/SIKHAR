@@ -995,6 +995,101 @@ export async function waiveInvoiceApi(id, reason = '') {
   }
 }
 
+export async function payInvoiceRazorpayDemoApi(id, { amount = null, paymentMode = 'UPI', razorpayPaymentId = '' } = {}) {
+  try {
+    const payload = { paymentMode };
+    if (amount !== null && amount !== undefined && amount !== '') {
+      payload.amount = Number(amount);
+    }
+    if (razorpayPaymentId) {
+      payload.razorpayPaymentId = razorpayPaymentId;
+    }
+    const response = await fetch(`${API_BASE}/rentals/invoices/${encodeURIComponent(id)}/pay-razorpay-demo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.message || 'Failed to complete Razorpay demo payment.');
+    }
+    return data;
+  } catch (err) {
+    console.error('Pay invoice Razorpay demo error:', err);
+    throw err;
+  }
+}
+
+export async function fetchRapidoSharingApi(date = '') {
+  try {
+    const params = new URLSearchParams();
+    if (date) params.append('date', date);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const response = await fetch(`${API_BASE}/rentals/rapido-sharing${qs}`);
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.message || 'Failed to fetch Rapido sharing data.');
+    }
+    return data.data;
+  } catch (err) {
+    console.error('Fetch Rapido sharing error:', err);
+    throw err;
+  }
+}
+
+export async function generateRapidoSharingInvoiceApi(payload) {
+  try {
+    const response = await fetch(`${API_BASE}/rentals/rapido-sharing/generate-invoice`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.message || 'Failed to generate Rapido sharing invoice.');
+    }
+    return data;
+  } catch (err) {
+    console.error('Generate Rapido sharing invoice error:', err);
+    throw err;
+  }
+}
+
+export async function fetchDriverRentalSummaryApi(driverId = '', driverPhone = '', driverName = '') {
+  try {
+    const params = new URLSearchParams();
+    if (driverId) params.append('driverId', driverId);
+    if (driverPhone) params.append('driverPhone', driverPhone);
+    if (driverName) params.append('driverName', driverName);
+    const response = await fetch(`${API_BASE}/rentals/driver-summary?${params.toString()}`);
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.message || 'Failed to fetch driver rental & Rapido summary.');
+    }
+    return data.data;
+  } catch (err) {
+    console.error('Fetch driver rental summary error:', err);
+    throw err;
+  }
+}
+
+export async function payEscrowFromWalletApi(leaseId) {
+  try {
+    const response = await fetch(`${API_BASE}/rentals/leases/${encodeURIComponent(leaseId)}/pay-escrow-wallet`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' }
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.message || 'Failed to pay remaining escrow from wallet.');
+    }
+    return data;
+  } catch (err) {
+    console.error('Pay escrow from wallet error:', err);
+    throw err;
+  }
+}
+
 // ========================================================
 // ESCALATIONS & TICKETING SERVICE API
 // ========================================================

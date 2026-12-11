@@ -10,7 +10,7 @@ import dashboardRoutes from './server/routes/dashboardRoutes.js';
 import fleetRoutes from './server/routes/fleetRoutes.js';
 import driverRoutes from './server/routes/driverRoutes.js';
 import assignmentRoutes from './server/routes/assignmentRoutes.js';
-import rentalRoutes, { reconcileExpiredLeases } from './server/routes/rentalRoutes.js';
+import rentalRoutes, { reconcileExpiredLeases, reconcileDailyLeaseInvoices } from './server/routes/rentalRoutes.js';
 import escalationRoutes from './server/routes/escalationRoutes.js';
 import tripRoutes from './server/routes/tripRoutes.js';
 import maintenanceRoutes from './server/routes/maintenanceRoutes.js';
@@ -127,11 +127,13 @@ if (SOCKET_PATH) {
       const dbResult = await testDbConnection();
       if (dbResult.success && process.env.SKIP_OPERATIONAL_HYDRATION !== 'true') await hydrateOperationalDomains();
       reconcileExpiredLeases();
+      reconcileDailyLeaseInvoices();
       setInterval(() => {
         try {
           reconcileExpiredLeases();
+          reconcileDailyLeaseInvoices();
         } catch (err) {
-          console.error('Periodic lease expiry check error:', err);
+          console.error('Periodic lease/invoice check error:', err);
         }
       }, 15 * 60 * 1000).unref();
     } catch (err) {
@@ -150,11 +152,13 @@ if (SOCKET_PATH) {
       const dbResult = await testDbConnection();
       if (dbResult.success && process.env.SKIP_OPERATIONAL_HYDRATION !== 'true') await hydrateOperationalDomains();
       reconcileExpiredLeases();
+      reconcileDailyLeaseInvoices();
       setInterval(() => {
         try {
           reconcileExpiredLeases();
+          reconcileDailyLeaseInvoices();
         } catch (err) {
-          console.error('Periodic lease expiry check error:', err);
+          console.error('Periodic lease/invoice check error:', err);
         }
       }, 15 * 60 * 1000).unref();
     } catch (err) {
