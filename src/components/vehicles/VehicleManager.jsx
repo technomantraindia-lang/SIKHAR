@@ -32,6 +32,8 @@ export default function VehicleManager({ subRoute = null, initialVehicleId = nul
   const [viewMode, setViewMode] = useState(getInitialView);
   const [selectedVehicleId, setSelectedVehicleId] = useState(getInitialId);
   const [editingVehicle, setEditingVehicle] = useState(null);
+  const [editReturnTarget, setEditReturnTarget] = useState('master');
+  const [addInitialCategory, setAddInitialCategory] = useState('');
 
   // Sync subRoute prop changes from sidebar navigation
   useEffect(() => {
@@ -63,8 +65,9 @@ export default function VehicleManager({ subRoute = null, initialVehicleId = nul
     }
   };
 
-  const handleOpenAddVehicle = () => {
+  const handleOpenAddVehicle = (initialCat = '') => {
     setEditingVehicle(null);
+    setAddInitialCategory(typeof initialCat === 'string' ? initialCat : '');
     setViewMode('add');
     try {
       localStorage.setItem('sikhar_vehicle_view_mode', 'add');
@@ -73,8 +76,9 @@ export default function VehicleManager({ subRoute = null, initialVehicleId = nul
     }
   };
 
-  const handleOpenEditVehicle = (vehicle) => {
+  const handleOpenEditVehicle = (vehicle, returnTo = 'master') => {
     setEditingVehicle(vehicle);
+    setEditReturnTarget(returnTo);
     setViewMode('edit');
     try {
       localStorage.setItem('sikhar_vehicle_view_mode', 'edit');
@@ -120,8 +124,11 @@ export default function VehicleManager({ subRoute = null, initialVehicleId = nul
 
   const handleEditSuccess = (updatedVehicle) => {
     setEditingVehicle(null);
-    if (updatedVehicle?.id) handleSelectVehicle(updatedVehicle.id);
-    else handleBackToMaster();
+    if (editReturnTarget === 'detail' && updatedVehicle?.id) {
+      handleSelectVehicle(updatedVehicle.id);
+    } else {
+      handleBackToMaster();
+    }
   };
 
   const handleNavigateToDriver = (_driverName) => {
@@ -137,7 +144,7 @@ export default function VehicleManager({ subRoute = null, initialVehicleId = nul
         onBack={handleBackToMaster}
         onNavigateToDriver={handleNavigateToDriver}
         onNavigateToAssignment={handleOpenAssignment}
-        onEdit={handleOpenEditVehicle}
+        onEdit={(v) => handleOpenEditVehicle(v, 'detail')}
       />
     );
   }
@@ -145,9 +152,10 @@ export default function VehicleManager({ subRoute = null, initialVehicleId = nul
   if (viewMode === 'add' || viewMode === 'edit') {
     return (
       <AddVehiclePage
-        key={viewMode === 'edit' ? (editingVehicle?.id || 'edit-vehicle') : 'new-vehicle'}
+        key={viewMode === 'edit' ? (editingVehicle?.id || 'edit-vehicle') : `new-vehicle-${addInitialCategory}`}
         onBack={handleBackToMaster}
         vehicle={viewMode === 'edit' ? editingVehicle : null}
+        initialCategory={viewMode === 'add' ? addInitialCategory : ''}
         onSuccess={viewMode === 'edit' ? handleEditSuccess : handleAddSuccess}
       />
     );
@@ -168,6 +176,7 @@ export default function VehicleManager({ subRoute = null, initialVehicleId = nul
     <VehicleMasterPage
       onSelectVehicle={handleSelectVehicle}
       onOpenAddVehicle={handleOpenAddVehicle}
+      onEditVehicle={(v) => handleOpenEditVehicle(v, 'master')}
       onOpenAssignment={handleOpenAssignment}
       onBackToDashboard={onBackToDashboard}
     />

@@ -18,10 +18,11 @@ export function getInvoiceChargeInfo(inv = {}) {
     const sPct = inv.rapidoMeta?.sikharSharePercent ?? 25;
     const slabNote = inv.rapidoMeta?.appliedSlab?.label ? ` · Slab ${inv.rapidoMeta.appliedSlab.label}` : '';
     const tripsNote = inv.rapidoMeta?.tripCount ? `${inv.rapidoMeta.tripCount} trips · ` : '';
+    const loginNote = inv.rapidoMeta?.loginHoursLabel ? ` · Login: ${inv.rapidoMeta.loginHoursLabel}` : '';
     return {
       shortLabel: 'Rapido Revenue Share',
-      title: `Rapido Revenue Share (${dPct}% Driver / ${sPct}% Sikhar)`,
-      detail: `${tripsNote}Cut as per Rapido Revenue Share${slabNote}`,
+      title: `Rapido Revenue Share · Payable to Sikhar (${sPct}%)`,
+      detail: `${tripsNote}Driver to pay Sikhar ${sPct}% (${dPct}% Driver / ${sPct}% Sikhar)${slabNote}${loginNote}`,
       bg: '#f5f3ff',
       color: '#6d28d9'
     };

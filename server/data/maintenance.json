@@ -1,7 +1,7 @@
 {
   "kpis": {
     "serviceDue": 2,
-    "openJobCards": 2,
+    "openJobCards": 3,
     "atWorkshop": 2,
     "billsPending": 1,
     "paymentsDue": 17228,
@@ -70,6 +70,38 @@
     }
   ],
   "jobCards": [
+    {
+      "id": "JC-2026-00109",
+      "vehicle": "DL52GD6233",
+      "vehicleModel": "TATA TIGOR EV XPRESS T",
+      "driver": "Ashish",
+      "driverPhone": "8679537099",
+      "stageIndex": 2,
+      "stageKey": "job-card",
+      "stageName": "Job Card",
+      "status": "Job Card Created",
+      "serviceType": "Periodic 20,000 km Maintenance",
+      "priority": "Normal",
+      "workshop": "Krishna motors",
+      "odometer": "120 km",
+      "reportedDate": "14 Dec 2026",
+      "expectedCompletion": "Within 48 Hours",
+      "complaint": "Periodic maintenance, brake inspection, suspension check and diagnostic scan.",
+      "checklist": {
+        "keysReceived": false,
+        "odometerVerified": false,
+        "batteryLevel": "100%",
+        "testDriveDone": false,
+        "qcPassed": false,
+        "billVerified": false,
+        "paymentDone": false
+      },
+      "estimate": null,
+      "bill": null,
+      "payment": null,
+      "nextService": "TBD on closure",
+      "notes": "Job card initialized from maintenance terminal."
+    },
     {
       "id": "JC-2026-00108",
       "vehicle": "QA1105104011",

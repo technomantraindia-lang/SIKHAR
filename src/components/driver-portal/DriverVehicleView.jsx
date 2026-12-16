@@ -1,13 +1,62 @@
-import React from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Car,
+  FileText,
   CheckCircle2,
-  RefreshCw
+  Clock,
+  RefreshCw,
+  Shield,
+  Calendar,
+  AlertTriangle
 } from '../common/Icons';
+import { fetchDriverRentalSummaryApi } from '../../services/api';
+import {
+  cleanText,
+  formatInr,
+  formatShortDate
+} from './driverPortalUtils';
+import './driverPortal.css';
+
+const mapLeaseDisplayStatus = (status = '') => {
+  const s = String(status || '').toLowerCase();
+  if (s === 'active') return { label: 'Ongoing', pillClass: 'dp-pill-green', key: 'ongoing' };
+  if (s === 'ended' || s === 'expired' || s === 'completed') return { label: 'Completed', pillClass: 'dp-pill-blue', key: 'completed' };
+  if (s === 'cancelled') return { label: 'Cancelled', pillClass: 'dp-pill-red', key: 'completed' };
+  if (s.includes('pending')) return { label: 'Pending', pillClass: 'dp-pill-amber', key: 'pending' };
+  return { label: status || 'Assigned', pillClass: 'dp-pill-slate', key: 'other' };
+};
 
 export default function DriverVehicleView({ driverUser, onRefresh, refreshing }) {
   const driver = driverUser || {};
-  
+  const [summary, setSummary] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [leaseFilter, setLeaseFilter] = useState('all');
+
+  const loadSummary = useCallback(async () => {
+    if (!driver.id && !driver.phone) {
+      setLoading(false);
+      return;
+    }
+    try {
+      setLoading(true);
+      const res = await fetchDriverRentalSummaryApi(driver.id || '', driver.phone || '', driver.name || '');
+      setSummary(res || null);
+    } catch (err) {
+      console.warn('Could not load driver leases:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, [driver.id, driver.phone, driver.name]);
+
+  useEffect(() => {
+    loadSummary();
+  }, [loadSummary]);
+
+  const handleSync = async () => {
+    await loadSummary();
+    if (onRefresh) await onRefresh();
+  };
+
   // Detect if Admin has assigned a replacement or temporary vehicle for today
   const todayVehicle = driver.todayVehicle || (driver.temporaryAssignment?.isTemporary ? {
     registration: driver.temporaryAssignment.assignedVehicle?.registration,
@@ -19,238 +68,341 @@ export default function DriverVehicleView({ driverUser, onRefresh, refreshing })
   } : null);
 
   const isTodayChanged = Boolean(todayVehicle && todayVehicle.registration);
-
   const regularVehicle = driver.vehicle || {
-    registration: 'DL52GD6605',
-    model: 'TATA TIGOR EV XPRESS T',
+    registration: 'Unassigned',
+    model: 'Fleet Vehicle',
     type: 'EV',
-    status: 'Active'
+    status: 'Assigned'
   };
 
-  // Active vehicle currently operated by the driver today
   const activeVehicle = isTodayChanged ? {
     registration: todayVehicle.registration,
-    model: todayVehicle.model || 'TATA TIGOR EV XPRESS T',
-    type: todayVehicle.type || 'EV',
-    status: 'Active (Today\'s Shift Replacement)'
+    model: todayVehicle.model || regularVehicle.model || 'Fleet Vehicle',
+    type: todayVehicle.type || regularVehicle.type || 'EV',
+    status: 'Today Replacement'
   } : regularVehicle;
 
+  const summaryLeases = summary?.leases;
+  const allLeases = useMemo(() => {
+    const raw = Array.isArray(summaryLeases) && summaryLeases.length > 0
+      ? summaryLeases
+      : driver.activeLease
+        ? [driver.activeLease]
+        : [];
+    const rank = (l) => {
+      const k = mapLeaseDisplayStatus(l?.status).key;
+      if (k === 'ongoing') return 0;
+      if (k === 'pending') return 1;
+      return 2;
+    };
+    return [...raw].sort((a, b) => {
+      const rDiff = rank(a) - rank(b);
+      if (rDiff !== 0) return rDiff;
+      return String(b?.startDate || '').localeCompare(String(a?.startDate || ''));
+    });
+  }, [summaryLeases, driver.activeLease]);
+
+  const ongoingLeases = useMemo(
+    () => allLeases.filter((l) => mapLeaseDisplayStatus(l.status).key === 'ongoing'),
+    [allLeases]
+  );
+  const completedLeases = useMemo(
+    () => allLeases.filter((l) => mapLeaseDisplayStatus(l.status).key === 'completed'),
+    [allLeases]
+  );
+  const pendingLeases = useMemo(
+    () => allLeases.filter((l) => mapLeaseDisplayStatus(l.status).key === 'pending'),
+    [allLeases]
+  );
+
+  const filteredLeases = useMemo(() => {
+    if (leaseFilter === 'all') return allLeases;
+    return allLeases.filter((l) => mapLeaseDisplayStatus(l.status).key === leaseFilter);
+  }, [allLeases, leaseFilter]);
+
+  const currentLease = ongoingLeases[0] || summary?.activeLease || allLeases[0] || null;
+  const approvedLeaves = Array.isArray(summary?.approvedLeaveDates) ? summary.approvedLeaveDates : [];
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      
-      {/* 1. Only show banner IF Admin changed the car for today */}
+    <div className="dp-page">
+      {/* 1. Top Page Header */}
+      <div className="dp-subpage-bar">
+        <div>
+          <div className="dp-eyebrow">Lease Agreements &amp; Fleet Allocation</div>
+          <h2 className="dp-page-title">Assigned Leases &amp; Vehicle</h2>
+          <p className="dp-page-desc">
+            Your ongoing lease agreement, allocated vehicle, and complete past lease history
+          </p>
+        </div>
+
+        <button
+          type="button"
+          className="dp-btn-primary"
+          onClick={handleSync}
+          disabled={loading || refreshing}
+        >
+          <RefreshCw size={14} className={loading || refreshing ? 'spinning-icon' : ''} />
+          <span>{loading || refreshing ? 'Syncing...' : 'Sync Leases'}</span>
+        </button>
+      </div>
+
+      {/* Temporary Replacement Car Banner */}
       {isTodayChanged && (
-        <div style={{
-          background: '#fffbeb',
-          border: '1px solid #fde68a',
-          borderRadius: '10px',
-          padding: '12px 16px',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '10px'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <span style={{ fontSize: '18px' }}>⚡</span>
-            <div>
-              <strong style={{ fontSize: '13.5px', color: '#92400e' }}>
-                Admin Changed Vehicle for Today: {todayVehicle.registration} ({todayVehicle.model})
-              </strong>
-              <span style={{ display: 'block', fontSize: '12px', color: '#b45309', marginTop: '2px' }}>
-                Reason: {todayVehicle.reason || 'Shift temporary replacement'} · Regular Contract Car: {regularVehicle.registration}
-              </span>
+        <div
+          style={{
+            background: '#fffbeb',
+            border: '1px solid #fde68a',
+            borderRadius: '12px',
+            padding: '12px 16px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '10px'
+          }}
+        >
+          <div>
+            <strong style={{ fontSize: '13.5px', color: '#92400e' }}>
+              Today&apos;s Replacement Vehicle: {todayVehicle.registration} ({todayVehicle.model})
+            </strong>
+            <div style={{ fontSize: '12px', color: '#b45309', marginTop: '2px' }}>
+              Reason: {todayVehicle.reason || 'Temporary replacement'} · Regular Lease Car: {regularVehicle.registration}
             </div>
           </div>
-
-          {onRefresh && (
-            <button
-              type="button"
-              onClick={onRefresh}
-              disabled={refreshing}
-              style={{
-                background: '#ffffff',
-                border: '1px solid #cbd5e1',
-                borderRadius: '6px',
-                padding: '5px 10px',
-                fontSize: '11.5px',
-                fontWeight: 650,
-                color: '#475569',
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px'
-              }}
-            >
-              <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} />
-              {refreshing ? 'Syncing...' : 'Sync Status'}
-            </button>
-          )}
         </div>
       )}
 
-      {/* 2. Clean Primary Vehicle Card */}
-      <div style={{
-        background: '#ffffff',
-        borderRadius: '12px',
-        border: '1px solid #e2e8f0',
-        padding: '20px 22px',
-        boxShadow: '0 1px 3px rgba(0,0,0,0.03)',
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        flexWrap: 'wrap',
-        gap: '16px'
-      }}>
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-            <span style={{
-              fontSize: '10.5px',
-              fontWeight: 750,
-              color: isTodayChanged ? '#b45309' : '#0284c7',
-              background: isTodayChanged ? '#fef3c7' : '#eff6ff',
-              padding: '2px 8px',
-              borderRadius: '4px',
-              textTransform: 'uppercase',
-              letterSpacing: '0.04em'
-            }}>
-              {isTodayChanged ? "Today's Allocated Car" : "Allocated Fleet Asset"}
-            </span>
-            <span style={{
-              fontSize: '11.5px',
-              color: '#16a34a',
-              fontWeight: 650,
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '5px'
-            }}>
-              <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: '#16a34a' }} />
-              {activeVehicle.status || 'Active on Road'}
+      {/* 2. Summary KPI Cards */}
+      <div className="dp-wallet-cards">
+        <div className="dp-wallet-stat-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span className="dp-kpi-label">Ongoing Lease</span>
+            <span className={`dp-pill ${ongoingLeases.length > 0 ? 'dp-pill-green' : 'dp-pill-slate'}`}>
+              {ongoingLeases.length > 0 ? '● Ongoing' : 'None Active'}
             </span>
           </div>
-
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: '10px', flexWrap: 'wrap' }}>
-            <h1 style={{
-              fontSize: '26px',
-              fontWeight: 900,
-              margin: 0,
-              color: '#0f172a',
-              fontFamily: 'monospace',
-              letterSpacing: '0.5px'
-            }}>
-              {activeVehicle.registration}
-            </h1>
-            <span style={{ fontSize: '15px', color: '#475569', fontWeight: 650 }}>
-              {activeVehicle.model}
-            </span>
-            <span style={{
-              fontSize: '11px',
-              background: '#f1f5f9',
-              color: '#334155',
-              padding: '2px 7px',
-              borderRadius: '4px',
-              fontWeight: 650
-            }}>
-              {activeVehicle.type || 'EV'}
-            </span>
+          <div className="dp-tabular" style={{ fontSize: '28px', fontWeight: 900, color: '#0f172a' }}>
+            {ongoingLeases.length}
           </div>
-
-          <div style={{ fontSize: '12px', color: '#64748b', marginTop: '6px' }}>
-            Hub: <strong>{driver.city || 'Gurgaon Operations Hub'}</strong> · Shift: <strong>{driver.shift || '07:00 AM - 07:00 PM'}</strong>
+          <div style={{ fontSize: '12px', color: '#64748b' }}>
+            {currentLease && mapLeaseDisplayStatus(currentLease.status).key === 'ongoing'
+              ? `${currentLease.leaseNumber} · ${currentLease.vehicleRegistration}`
+              : 'No ongoing lease right now'}
           </div>
         </div>
 
-        <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-          <div style={{
-            background: '#f8fafc',
-            border: '1px solid #e2e8f0',
-            borderRadius: '8px',
-            padding: '10px 16px',
-            textAlign: 'center'
-          }}>
-            <span style={{ fontSize: '10.5px', color: '#64748b', display: 'block', fontWeight: 650 }}>
-              {activeVehicle.type === 'CNG' ? 'CNG Level' : 'Battery'}
-            </span>
-            <strong style={{ fontSize: '18px', color: '#16a34a' }}>84%</strong>
-            <span style={{ fontSize: '10.5px', color: '#64748b', display: 'block' }}>~168 km</span>
+        <div className="dp-wallet-stat-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span className="dp-kpi-label">Completed / Past Leases</span>
+            <span className="dp-pill dp-pill-blue">History</span>
+          </div>
+          <div className="dp-tabular" style={{ fontSize: '28px', fontWeight: 900, color: '#1d4ed8' }}>
+            {completedLeases.length}
+          </div>
+          <div style={{ fontSize: '12px', color: '#64748b' }}>
+            Previously ended &amp; completed vehicle leases
+          </div>
+        </div>
+
+        <div className="dp-wallet-stat-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span className="dp-kpi-label">Total Assigned Leases</span>
+            <span className="dp-pill dp-pill-slate">All Time</span>
+          </div>
+          <div className="dp-tabular" style={{ fontSize: '28px', fontWeight: 900, color: '#0f172a' }}>
+            {allLeases.length}
+          </div>
+          <div style={{ fontSize: '12px', color: '#64748b' }}>
+            Current &amp; historical fleet contracts
           </div>
         </div>
       </div>
 
-      {/* 3. Essential Vehicle Specs (Clean Minimal Grid) */}
-      <div style={{
-        background: '#ffffff',
-        borderRadius: '12px',
-        border: '1px solid #e2e8f0',
-        padding: '20px 22px',
-        boxShadow: '0 1px 3px rgba(0,0,0,0.03)'
-      }}>
-        <h3 style={{ margin: '0 0 14px', fontSize: '14px', fontWeight: 750, color: '#0f172a' }}>
-          Vehicle Information & Certificates
-        </h3>
-
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-          gap: '10px'
-        }}>
-          {[
-            { label: 'Vehicle Number', val: activeVehicle.registration, badge: isTodayChanged ? "Today's Car" : 'Assigned' },
-            { label: 'Model', val: activeVehicle.model, badge: activeVehicle.type || 'EV' },
-            { label: 'Powertrain', val: activeVehicle.type === 'CNG' ? 'BS-VI CNG' : 'Electric Commercial', badge: 'Commercial' },
-            { label: 'Assigned Shift', val: driver.shift || '07:00 AM - 07:00 PM', badge: 'Dedicated' },
-            { label: 'Insurance Policy', val: 'Comprehensive Commercial · Valid', badge: 'Active' },
-            { label: 'Fitness Certificate', val: 'State Transport RTO · Valid till 2028', badge: 'Clear' }
-          ].map((item, idx) => (
-            <div
-              key={idx}
-              style={{
-                background: '#f8fafc',
-                border: '1px solid #e2e8f0',
-                borderRadius: '8px',
-                padding: '10px 12px',
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center'
-              }}
-            >
-              <div>
-                <span style={{ fontSize: '10px', color: '#64748b', fontWeight: 650, textTransform: 'uppercase', display: 'block' }}>
-                  {item.label}
-                </span>
-                <strong style={{ fontSize: '12.5px', color: '#0f172a' }}>{item.val}</strong>
+      {/* 3. Current / Allocated Vehicle & Lease Snapshot */}
+      <div className="dp-card">
+        <div className="dp-card-header">
+          <div className="dp-card-title-wrap">
+            <div className="dp-card-icon-badge" style={{ background: '#eff6ff', color: '#1d4ed8' }}>
+              <Car size={15} />
+            </div>
+            <div>
+              <h3 className="dp-card-title">
+                {currentLease ? `${currentLease.leaseNumber} · Allocated Vehicle Details` : 'Allocated Vehicle Asset'}
+              </h3>
+              <div className="dp-card-subtitle">
+                Hub: {driver.city || 'Operations Hub'}
+                {currentLease ? ` · ${currentLease.dealType || 'Commercial Lease'}` : ''}
               </div>
-              <span style={{
-                fontSize: '10px',
-                fontWeight: 650,
-                background: '#f1f5f9',
-                color: '#475569',
-                padding: '2px 6px',
-                borderRadius: '4px'
-              }}>
-                {item.badge}
-              </span>
+            </div>
+          </div>
+
+          {currentLease ? (
+            <span className={`dp-pill ${mapLeaseDisplayStatus(currentLease.status).pillClass}`}>
+              {mapLeaseDisplayStatus(currentLease.status).label}
+            </span>
+          ) : (
+            <span className="dp-pill dp-pill-slate">{activeVehicle.status || 'Assigned'}</span>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px', marginBottom: '14px' }}>
+          <div style={{ display: 'flex', alignItems: 'baseline', gap: '10px', flexWrap: 'wrap' }}>
+            <div style={{ fontSize: '24px', fontWeight: 900, color: '#0f172a', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}>
+              {activeVehicle.registration && activeVehicle.registration !== 'Unassigned'
+                ? activeVehicle.registration
+                : currentLease?.vehicleRegistration || 'Unassigned'}
+            </div>
+            <span style={{ fontSize: '14px', color: '#475569', fontWeight: 650 }}>
+              {activeVehicle.model && activeVehicle.model !== 'Fleet Vehicle'
+                ? activeVehicle.model
+                : currentLease?.vehicleModel || 'Commercial Fleet Vehicle'}
+            </span>
+            <span className="dp-pill dp-pill-slate">
+              {activeVehicle.type || currentLease?.vehicleType || 'EV'}
+            </span>
+          </div>
+
+          {approvedLeaves.length > 0 && (
+            <span className="dp-pill dp-pill-green">
+              {approvedLeaves.length} Approved Leave Day{approvedLeaves.length === 1 ? '' : 's'}
+            </span>
+          )}
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 210px), 1fr))', gap: '10px' }}>
+          {[
+            {
+              label: 'Lease Term',
+              val: currentLease
+                ? `${formatShortDate(currentLease.startDate)} – ${currentLease.endDate ? formatShortDate(currentLease.endDate) : 'Open'}`
+                : '—'
+            },
+            {
+              label: 'Deal Plan / Rate',
+              val: currentLease
+                ? (String(currentLease.dealType || '').toLowerCase().includes('revenue')
+                    ? `Share ${currentLease.driverSharePercent || 75}% / ${currentLease.sikharSharePercent || 25}%`
+                    : `${formatInr(currentLease.rateAmount || currentLease.dailyRate || 0)} / ${currentLease.billingFrequency || 'Daily'}`)
+                : cleanText(driver.deal?.rate || '—')
+            },
+            {
+              label: 'Escrow Deposit',
+              val: currentLease
+                ? `${formatInr(currentLease.securityDeposit || 0)} (${currentLease.depositStatus || 'Held in Escrow'})`
+                : cleanText(driver.deal?.deposit || '—')
+            },
+            {
+              label: 'Powertrain & Fitness',
+              val: `${(activeVehicle.type || currentLease?.vehicleType) === 'CNG' ? 'BS-VI CNG' : 'Electric Commercial'} · RTO Valid`
+            }
+          ].map((item) => (
+            <div key={item.label} className="dp-kv-row" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '3px' }}>
+              <span className="dp-kv-label" style={{ fontSize: '10.5px', textTransform: 'uppercase' }}>{item.label}</span>
+              <span className="dp-kv-value" style={{ textAlign: 'left', fontSize: '13px' }}>{item.val}</span>
             </div>
           ))}
         </div>
       </div>
 
-      {/* 4. If vehicle was swapped for today, show simple note */}
-      {isTodayChanged && (
-        <div style={{
-          background: '#ffffff',
-          borderRadius: '12px',
-          border: '1px solid #e2e8f0',
-          padding: '14px 18px',
-          fontSize: '12px',
-          color: '#475569',
-          lineHeight: 1.5
-        }}>
-          ℹ️ Your regular master contract car is <strong>{regularVehicle.registration}</strong> ({regularVehicle.model}).
-          You are temporarily operating <strong>{todayVehicle.registration}</strong> for today's shift.
-          Your daily lease rate and wallet balance remain unaffected.
+      {/* 4. Complete Assigned Leases History (Ongoing + Completed/Past) */}
+      <div className="dp-card">
+        <div className="dp-card-header">
+          <div className="dp-card-title-wrap">
+            <div className="dp-card-icon-badge" style={{ background: '#dcfce7', color: '#15803d' }}>
+              <FileText size={15} />
+            </div>
+            <div>
+              <h3 className="dp-card-title">All Assigned Leases ({allLeases.length})</h3>
+              <div className="dp-card-subtitle">
+                Vehicle assignments with start date, end date, and status
+              </div>
+            </div>
+          </div>
+
+          <div className="dp-segmented">
+            {[
+              { id: 'all', label: `All (${allLeases.length})` },
+              { id: 'ongoing', label: `Ongoing (${ongoingLeases.length})` },
+              { id: 'completed', label: `Completed (${completedLeases.length})` },
+              { id: 'pending', label: `Pending (${pendingLeases.length})` }
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setLeaseFilter(tab.id)}
+                className={`dp-seg-btn ${leaseFilter === tab.id ? 'is-active' : ''}`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
         </div>
-      )}
+
+        <div className="dp-tx-list">
+          {filteredLeases.map((lease) => {
+            const st = mapLeaseDisplayStatus(lease.status);
+            const isRev = String(lease.dealType || '').toLowerCase().includes('revenue');
+            const rateText = isRev
+              ? `Rapido Share (${lease.driverSharePercent || 75}% / ${lease.sikharSharePercent || 25}%)`
+              : `${formatInr(lease.rateAmount || lease.dailyRate || 0)} / ${lease.billingFrequency || 'Daily'}`;
+
+            return (
+              <div
+                key={lease.id || lease.leaseNumber}
+                className="dp-tx-row"
+                style={{ alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}
+              >
+                <div className="dp-tx-left" style={{ minWidth: '220px' }}>
+                  <div
+                    className="dp-tx-badge"
+                    style={{
+                      background: st.key === 'ongoing' ? '#dcfce7' : st.key === 'completed' ? '#eff6ff' : '#fef3c7',
+                      color: st.key === 'ongoing' ? '#15803d' : st.key === 'completed' ? '#1d4ed8' : '#b45309'
+                    }}
+                  >
+                    {st.key === 'ongoing' ? <CheckCircle2 size={16} /> : st.key === 'completed' ? <Shield size={15} /> : <Clock size={15} />}
+                  </div>
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div className="dp-tx-title" style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <span style={{ fontFamily: 'monospace' }}>{lease.leaseNumber || lease.id}</span>
+                      <span>·</span>
+                      <span>{lease.dealType || 'Fixed Lease'}</span>
+                    </div>
+                    <div className="dp-tx-meta" style={{ marginTop: '4px', display: 'flex', flexWrap: 'wrap', gap: '10px', color: '#334155' }}>
+                      <span>
+                        <Car size={12} style={{ verticalAlign: 'text-bottom', marginRight: '4px', color: '#2563eb' }} />
+                        <strong style={{ fontFamily: 'monospace' }}>{lease.vehicleRegistration || 'Unassigned'}</strong>
+                        {lease.vehicleModel ? ` (${lease.vehicleModel})` : ''}
+                      </span>
+                      <span>
+                        <Calendar size={12} style={{ verticalAlign: 'text-bottom', marginRight: '4px', color: '#64748b' }} />
+                        Start: <strong>{formatShortDate(lease.startDate)}</strong> → End: <strong>{lease.endDate ? formatShortDate(lease.endDate) : 'Open'}</strong>
+                      </span>
+                    </div>
+                    <div className="dp-tx-meta" style={{ marginTop: '3px' }}>
+                      {rateText} · Deposit: {formatInr(lease.securityDeposit || 0)} ({lease.depositStatus || 'Held in Escrow'})
+                    </div>
+                  </div>
+                </div>
+
+                <div className="dp-tx-right" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
+                  <span className={`dp-pill ${st.pillClass}`}>{st.label}</span>
+                  {lease.endReason && st.key === 'completed' && (
+                    <span style={{ fontSize: '10.5px', color: '#64748b' }}>{cleanText(lease.endReason)}</span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+
+          {filteredLeases.length === 0 && (
+            <div style={{ padding: '28px 16px', textAlign: 'center', color: '#94a3b8', fontSize: '12.5px', background: '#f8fafc', borderRadius: '10px', border: '1px dashed #cbd5e1' }}>
+              <AlertTriangle size={18} style={{ marginBottom: '6px', opacity: 0.6 }} />
+              <div>No {leaseFilter === 'all' ? '' : `${leaseFilter} `}lease agreements found for your profile.</div>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }

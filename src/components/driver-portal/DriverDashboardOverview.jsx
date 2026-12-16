@@ -1,21 +1,30 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Car,
   CreditCard,
   FileText,
   Clock,
-  CheckCircle2,
-  AlertTriangle,
   Phone,
   ChevronRight,
-  TrendingUp,
+  AlertTriangle,
   Receipt,
   RefreshCw,
-  User
+  User,
+  Shield,
+  CheckCircle2,
+  Calendar
 } from '../common/Icons';
 import { fetchDriverRentalSummaryApi } from '../../services/api';
-
-const formatInr = (num) => `₹${(Number(num) || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+import {
+  cleanText,
+  formatInr,
+  formatShortDate,
+  formatLedgerDate,
+  parseDealDailyRate,
+  parseEscrowAmount,
+  dedupeDriverTransactions
+} from './driverPortalUtils';
+import './driverPortal.css';
 
 export default function DriverDashboardOverview({
   driverUser,
@@ -66,233 +75,252 @@ export default function DriverDashboardOverview({
   };
 
   const spendable = Number(wallet.spendableBalance || 0);
-  const outstanding = Number(wallet.outstandingDues || wallet.pendingLeaseDues || 0);
-  const todayRapido = rentalSummary?.rapidoSummary?.today || { tripCount: 0, grossEarnings: 0, driverShare: 0, sikharShare: 0 };
+  const dailyRate = parseDealDailyRate(deal);
+  const runwayDays = dailyRate > 0 && spendable > 0 ? Math.floor(spendable / dailyRate) : null;
+  const escrowAmount = parseEscrowAmount(wallet, deal);
+
   const activeLease = rentalSummary?.activeLease || null;
   const todayInvoices = rentalSummary?.todayInvoices || [];
   const allInvoices = rentalSummary?.invoices || driver.invoices || [];
-  const pendingInvoicesCount = allInvoices.filter((i) => i.status !== 'Paid' && i.status !== 'Waived').length;
-  const recentTx = Array.isArray(wallet.transactionHistory)
-    ? wallet.transactionHistory.slice(0, 4)
-    : Array.isArray(wallet.recentTransactions)
-      ? wallet.recentTransactions.slice(0, 4)
-      : [];
+  const pendingInvoices = allInvoices.filter((i) => {
+    const total = Number(i.totalAmount || 0);
+    const paid = Number(i.amountPaid || 0);
+    const due = Number(i.balanceDue !== undefined ? i.balanceDue : Math.max(0, total - paid));
+    return i.status !== 'Paid' && i.status !== 'Waived' && due > 0;
+  });
+  const pendingInvoicesCount = pendingInvoices.length;
+  const pendingInvoiceDue = pendingInvoices.reduce((s, inv) => {
+    const due = Number(inv.balanceDue !== undefined ? inv.balanceDue : Math.max(0, Number(inv.totalAmount || 0) - Number(inv.amountPaid || 0)));
+    return s + due;
+  }, 0);
+  const walletLeaseDues = Number(wallet.pendingLeaseDues || wallet.outstandingDues || 0);
+  const pendingDepositDues = Number(wallet.pendingDepositDues ?? activeLease?.depositPending ?? 0);
+  const hasEscrowPendingInv = pendingInvoices.some((inv) => inv.source === 'escrow-deposit');
+  const negativeBalanceDue = spendable < 0 ? Math.abs(spendable) : 0;
+  const totalPendingToAdmin =
+    Math.max(walletLeaseDues, pendingInvoiceDue, negativeBalanceDue) + (hasEscrowPendingInv ? 0 : pendingDepositDues);
+  const isNegativeBalance = spendable < 0;
+
+  const recentTx = useMemo(
+    () =>
+      dedupeDriverTransactions({
+        transactionHistory: wallet.transactionHistory,
+        recentTransactions: wallet.recentTransactions
+      }).slice(0, 5),
+    [wallet.transactionHistory, wallet.recentTransactions]
+  );
+
+  const checklistItems = [
+    { key: 'tyres', label: 'Tyres & Pressure' },
+    { key: 'brakes', label: 'Brakes & Handbrake' },
+    { key: 'lights', label: 'Headlights & Indicators' },
+    { key: 'battery', label: 'Battery / CNG Level' },
+    { key: 'cleanliness', label: 'Cabin Cleanliness' }
+  ];
+  const readyCount = Object.values(checklist).filter(Boolean).length;
+  const readyPct = Math.round((readyCount / checklistItems.length) * 100);
+  const isOnDuty = (dutyStatus || 'On Duty') === 'On Duty';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-      {/* 1. Clean Hero Greeting Banner */}
-      <div
-        style={{
-          background: 'linear-gradient(135deg, #07132e 0%, #0c204c 65%, #102a63 100%)',
-          borderRadius: '16px',
-          padding: '22px 24px',
-          color: '#ffffff',
-          border: '1px solid rgba(56, 189, 248, 0.25)',
-          boxShadow: '0 8px 20px -6px rgba(2, 6, 23, 0.35)',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-          gap: '16px'
-        }}
-      >
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
-            <span style={{ fontSize: '11px', fontWeight: 800, color: '#38bdf8', letterSpacing: '0.06em', textTransform: 'uppercase', background: 'rgba(56, 189, 248, 0.14)', padding: '3px 9px', borderRadius: '999px' }}>
-              Sikhar Driver Console
-            </span>
-            <span style={{ fontSize: '11.5px', color: '#cbd5e1', fontFamily: 'monospace' }}>
-              ID: {driver.id || 'DRV'} · {vehicle.registration || 'Unassigned'}
-            </span>
+    <div className="dp-page">
+      {/* 1. Executive Driver Command Hero */}
+      <div className="dp-hero">
+        <div style={{ position: 'relative', zIndex: 1 }}>
+          <div className="dp-hero-meta">
+            <span className="dp-hero-eyebrow">Sikhar Driver Console</span>
+            <span className="dp-hero-chip">{driver.id || 'DRV'}</span>
+            <span className="dp-hero-chip">{vehicle.registration || 'Unassigned'}</span>
+            {isTodaySwapped && (
+              <span style={{
+                fontSize: '10.5px',
+                fontWeight: 800,
+                background: 'rgba(245, 158, 11, 0.22)',
+                color: '#fde68a',
+                border: '1px solid rgba(251, 191, 36, 0.4)',
+                padding: '3px 9px',
+                borderRadius: '999px'
+              }}>
+                TODAY&apos;S SWAP
+              </span>
+            )}
+            {rentalSummary?.todayOnLeave && (
+              <span style={{
+                fontSize: '10.5px',
+                fontWeight: 800,
+                background: 'rgba(34, 197, 94, 0.22)',
+                color: '#bbf7d0',
+                border: '1px solid rgba(74, 222, 128, 0.45)',
+                padding: '3px 9px',
+                borderRadius: '999px'
+              }}>
+                ON LEAVE TODAY · NO RENT CUT
+              </span>
+            )}
           </div>
-          <h2 style={{ margin: 0, fontSize: '22px', fontWeight: 850, color: '#ffffff' }}>
+          <h2 className="dp-hero-title">
             Welcome back, {driver.name || 'Driver'}
           </h2>
-          <p style={{ margin: '4px 0 0', fontSize: '13px', color: '#94a3b8' }}>
+          <p className="dp-hero-sub">
             {activeLease
-              ? `Active ${activeLease.dealType || 'Lease'} (${activeLease.leaseNumber}) · Term: ${activeLease.startDate || '—'} to ${activeLease.endDate || 'Open'}`
+              ? `Active ${activeLease.dealType || 'Lease'} (${activeLease.leaseNumber}) · ${formatShortDate(activeLease.startDate)} – ${formatShortDate(activeLease.endDate)}`
               : deal.type
-                ? `Plan: ${deal.type} · ${deal.rate || ''}`
-                : 'Your live vehicle, earnings, wallet and rental invoices'}
+                ? `${deal.type} · ${cleanText(deal.rate || '')}`
+                : 'Live vehicle allocation, wallet ledger, and rental billing'}
           </p>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+        <div className="dp-hero-actions">
           <button
             type="button"
             onClick={onToggleDuty}
-            style={{
-              padding: '8px 14px',
-              borderRadius: '8px',
-              border: 'none',
-              background: dutyStatus === 'On Duty' ? '#16a34a' : '#f59e0b',
-              color: '#ffffff',
-              fontSize: '12.5px',
-              fontWeight: 750,
-              cursor: 'pointer'
-            }}
+            className={`dp-btn-duty ${isOnDuty ? 'is-on' : 'is-off'}`}
           >
-            {dutyStatus || 'On Duty'}
+            <span className="dp-duty-dot" />
+            <span>{dutyStatus || 'On Duty'}</span>
           </button>
+
           <button
             type="button"
             onClick={() => onNavigate && onNavigate('invoices')}
-            style={{
-              padding: '8px 14px',
-              borderRadius: '8px',
-              border: '1px solid rgba(255,255,255,0.22)',
-              background: 'rgba(255,255,255,0.1)',
-              color: '#ffffff',
-              fontSize: '12.5px',
-              fontWeight: 700,
-              cursor: 'pointer'
-            }}
+            className="dp-btn-glass"
           >
-            Rental Invoices {pendingInvoicesCount > 0 ? `(${pendingInvoicesCount} Due)` : ''}
+            <Receipt size={14} />
+            <span>Rental Invoices{pendingInvoicesCount > 0 ? ` (${pendingInvoicesCount} Due)` : ''}</span>
           </button>
+
           <button
             type="button"
             onClick={handleRefreshAll}
             disabled={refreshing}
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '5px',
-              padding: '8px 12px',
-              borderRadius: '8px',
-              border: '1px solid rgba(255,255,255,0.2)',
-              background: 'transparent',
-              color: '#e2e8f0',
-              fontSize: '12.5px',
-              fontWeight: 650,
-              cursor: 'pointer'
-            }}
+            className="dp-btn-glass"
+            style={{ background: 'transparent' }}
           >
-            <RefreshCw size={13} className={refreshing ? 'spinning-icon' : ''} />
-            <span>Sync</span>
+            <RefreshCw size={14} className={refreshing ? 'spinning-icon' : ''} />
+            <span>{refreshing ? 'Syncing' : 'Sync'}</span>
           </button>
         </div>
       </div>
 
-      {/* 2. 4 Clean KPI Cards */}
-      <div className="driver-kpis-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 210px), 1fr))', gap: '14px' }}>
+      {/* 2. 4 Uniform Executive KPI Cards */}
+      <div className="dp-kpi-grid">
+        {/* KPI 1: Wallet Balance (Positive or Negative) */}
         <div
-          onClick={() => onNavigate && onNavigate('invoices')}
-          style={{
-            background: '#ffffff',
-            border: '1px solid #e2e8f0',
-            borderRadius: '14px',
-            padding: '16px 18px',
-            cursor: 'pointer',
-            boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)'
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-            <span style={{ fontSize: '11px', fontWeight: 750, color: '#64748b', textTransform: 'uppercase' }}>
-              Today&apos;s Rapido Earnings
-            </span>
-            <TrendingUp size={16} style={{ color: '#7c3aed' }} />
-          </div>
-          <div style={{ fontSize: '24px', fontWeight: 850, color: '#0f172a' }}>
-            {formatInr(todayRapido.driverShare)}
-          </div>
-          <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
-            {todayRapido.tripCount} trip{todayRapido.tripCount === 1 ? '' : 's'} · Gross {formatInr(todayRapido.grossEarnings)}
-          </div>
-        </div>
-
-        <div
+          className={`dp-kpi-card ${isNegativeBalance ? 'is-alert' : ''}`}
           onClick={() => onNavigate && onNavigate('wallet')}
-          style={{
-            background: '#ffffff',
-            border: outstanding > 0 ? '1.5px solid #fecaca' : '1px solid #e2e8f0',
-            borderRadius: '14px',
-            padding: '16px 18px',
-            cursor: 'pointer',
-            boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)'
-          }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-            <span style={{ fontSize: '11px', fontWeight: 750, color: '#64748b', textTransform: 'uppercase' }}>
-              Spendable Wallet
-            </span>
-            <CreditCard size={16} style={{ color: '#2563eb' }} />
+          <div className="dp-kpi-top">
+            <span className="dp-kpi-label">Wallet Balance</span>
+            <div className="dp-kpi-icon" style={{ background: isNegativeBalance ? '#fee2e2' : '#eff6ff', color: isNegativeBalance ? '#dc2626' : '#1d4ed8' }}>
+              <CreditCard size={16} />
+            </div>
           </div>
-          <div style={{ fontSize: '24px', fontWeight: 850, color: spendable > 0 ? '#16a34a' : '#0f172a' }}>
+          <div
+            className="dp-kpi-value dp-tabular"
+            style={{ color: isNegativeBalance ? '#dc2626' : spendable > 0 ? '#15803d' : '#0f172a' }}
+          >
             {formatInr(spendable)}
           </div>
-          <div style={{ fontSize: '12px', color: outstanding > 0 ? '#dc2626' : '#64748b', fontWeight: outstanding > 0 ? 700 : 500, marginTop: '3px' }}>
-            {outstanding > 0 ? `Pending Dues: ${formatInr(outstanding)}` : 'No pending dues'}
+          <div className="dp-kpi-foot">
+            <span style={{ color: isNegativeBalance ? '#dc2626' : '#15803d', fontWeight: 650 }}>
+              {isNegativeBalance
+                ? 'Negative balance — recharge due'
+                : runwayDays !== null
+                  ? `~${runwayDays} day${runwayDays === 1 ? '' : 's'} lease cover`
+                  : 'Available wallet balance'}
+            </span>
+            <ChevronRight size={14} style={{ color: '#94a3b8' }} />
           </div>
         </div>
 
+        {/* KPI 2: Pending to Admin */}
         <div
-          onClick={() => onNavigate && onNavigate('invoices')}
-          style={{
-            background: '#ffffff',
-            border: '1px solid #e2e8f0',
-            borderRadius: '14px',
-            padding: '16px 18px',
-            cursor: 'pointer',
-            boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)'
-          }}
+          className={`dp-kpi-card ${totalPendingToAdmin > 0 ? 'is-alert' : ''}`}
+          onClick={() => onNavigate && onNavigate(pendingInvoicesCount > 0 ? 'invoices' : 'wallet')}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-            <span style={{ fontSize: '11px', fontWeight: 750, color: '#64748b', textTransform: 'uppercase' }}>
-              Today&apos;s Invoices
-            </span>
-            <Receipt size={16} style={{ color: '#0284c7' }} />
+          <div className="dp-kpi-top">
+            <span className="dp-kpi-label">Pending to Admin</span>
+            <div className="dp-kpi-icon" style={{ background: totalPendingToAdmin > 0 ? '#fee2e2' : '#dcfce7', color: totalPendingToAdmin > 0 ? '#dc2626' : '#15803d' }}>
+              <AlertTriangle size={16} />
+            </div>
           </div>
-          <div style={{ fontSize: '24px', fontWeight: 850, color: '#0f172a' }}>
+          <div className="dp-kpi-value dp-tabular" style={{ color: totalPendingToAdmin > 0 ? '#dc2626' : '#15803d' }}>
+            {formatInr(totalPendingToAdmin)}
+          </div>
+          <div className="dp-kpi-foot">
+            <span className={`dp-pill ${totalPendingToAdmin > 0 ? 'dp-pill-red' : 'dp-pill-green'}`}>
+              {totalPendingToAdmin > 0 ? 'Payment Due' : 'All Cleared'}
+            </span>
+            <ChevronRight size={14} style={{ color: '#94a3b8' }} />
+          </div>
+        </div>
+
+        {/* KPI 3: Today's Invoices */}
+        <div
+          className="dp-kpi-card"
+          onClick={() => onNavigate && onNavigate('invoices')}
+        >
+          <div className="dp-kpi-top">
+            <span className="dp-kpi-label">Today&apos;s Invoices</span>
+            <div className="dp-kpi-icon" style={{ background: '#e0f2fe', color: '#0284c7' }}>
+              <Receipt size={16} />
+            </div>
+          </div>
+          <div className="dp-kpi-value dp-tabular">
             {todayInvoices.length}
           </div>
-          <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
-            {pendingInvoicesCount > 0 ? `${pendingInvoicesCount} pending payment` : 'All invoices settled'}
+          <div className="dp-kpi-foot">
+            <span className={`dp-pill ${pendingInvoicesCount > 0 ? 'dp-pill-amber' : 'dp-pill-green'}`}>
+              {pendingInvoicesCount > 0 ? `${pendingInvoicesCount} Pending` : 'All Settled'}
+            </span>
+            <ChevronRight size={14} style={{ color: '#94a3b8' }} />
           </div>
         </div>
 
+        {/* KPI 4: Allocated Vehicle */}
         <div
+          className="dp-kpi-card"
           onClick={() => onNavigate && onNavigate('vehicle')}
-          style={{
-            background: '#ffffff',
-            border: '1px solid #e2e8f0',
-            borderRadius: '14px',
-            padding: '16px 18px',
-            cursor: 'pointer',
-            boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)'
-          }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-            <span style={{ fontSize: '11px', fontWeight: 750, color: '#64748b', textTransform: 'uppercase' }}>
-              Allocated Vehicle
-            </span>
-            <Car size={16} style={{ color: '#16a34a' }} />
+          <div className="dp-kpi-top">
+            <span className="dp-kpi-label">Allocated Vehicle</span>
+            <div className="dp-kpi-icon" style={{ background: '#dcfce7', color: '#15803d' }}>
+              <Car size={16} />
+            </div>
           </div>
-          <div style={{ fontSize: '20px', fontWeight: 850, color: '#0f172a', fontFamily: 'monospace' }}>
+          <div className="dp-kpi-value" style={{ fontSize: '21px', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}>
             {vehicle.registration || 'Unassigned'}
           </div>
-          <div style={{ fontSize: '12px', color: '#64748b', marginTop: '4px' }}>
-            {vehicle.model || 'Fleet Vehicle'}
+          <div className="dp-kpi-foot">
+            <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {vehicle.model || 'Fleet Vehicle'}
+            </span>
+            <ChevronRight size={14} style={{ color: '#94a3b8', flexShrink: 0 }} />
           </div>
         </div>
       </div>
 
-      {/* 3. Clean 2-Column Operational Grid */}
-      <div className="driver-two-col-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))', gap: '16px' }}>
-        {/* Left Column: Today's Auto-Generated Invoices + Vehicle Check */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <div style={{ background: '#ffffff', borderRadius: '14px', border: '1px solid #e2e8f0', padding: '18px 20px', boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <FileText size={16} style={{ color: '#2563eb' }} />
-                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
-                  Today&apos;s Auto-Generated Invoices
-                </h3>
+      {/* 3. Balanced 2-Column Bento Workspace */}
+      <div className="dp-bento-grid">
+        {/* Left Column (7 cols): Billing & Vehicle Readiness */}
+        <div className="dp-col-stack">
+          {/* Today's Auto-Generated Invoices */}
+          <div className="dp-card">
+            <div className="dp-card-header">
+              <div className="dp-card-title-wrap">
+                <div className="dp-card-icon-badge" style={{ background: '#eff6ff', color: '#1d4ed8' }}>
+                  <FileText size={15} />
+                </div>
+                <div>
+                  <h3 className="dp-card-title">Today&apos;s Auto-Generated Invoices</h3>
+                  <div className="dp-card-subtitle">
+                    Daily lease billing · {formatShortDate(rentalSummary?.todayDate) !== '—' ? formatShortDate(rentalSummary?.todayDate) : 'Today'}
+                  </div>
+                </div>
               </div>
               <button
                 type="button"
+                className="dp-link-btn"
                 onClick={() => onNavigate && onNavigate('invoices')}
-                style={{ background: 'none', border: 'none', color: '#2563eb', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '3px' }}
               >
                 <span>Open Invoices</span>
                 <ChevronRight size={14} />
@@ -300,127 +328,147 @@ export default function DriverDashboardOverview({
             </div>
 
             {todayInvoices.length > 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div className="dp-tx-list">
                 {todayInvoices.map((inv) => {
                   const paid = inv.status === 'Paid' || inv.status === 'Waived';
                   return (
-                    <div
-                      key={inv.id || inv.invoiceNumber}
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        padding: '10px 12px',
-                        borderRadius: '10px',
-                        background: '#f8fafc',
-                        border: '1px solid #e2e8f0'
-                      }}
-                    >
-                      <div>
-                        <div style={{ fontWeight: 750, fontSize: '13px', color: '#0f172a', fontFamily: 'monospace' }}>
-                          {inv.invoiceNumber || inv.id}
+                    <div key={inv.id || inv.invoiceNumber} className="dp-tx-row">
+                      <div className="dp-tx-left">
+                        <div
+                          className="dp-tx-badge"
+                          style={{
+                            background: paid ? '#dcfce7' : '#fef3c7',
+                            color: paid ? '#15803d' : '#b45309'
+                          }}
+                        >
+                          <Receipt size={15} />
                         </div>
-                        <div style={{ fontSize: '11.5px', color: '#64748b' }}>
-                          {inv.dealType || inv.category || 'Daily Rental'} · {inv.invoiceDate}
+                        <div style={{ minWidth: 0 }}>
+                          <div className="dp-tx-title" style={{ fontFamily: 'monospace' }}>
+                            {inv.invoiceNumber || inv.id}
+                          </div>
+                          <div className="dp-tx-meta">
+                            {inv.dealType || inv.category || 'Daily Rental'} · {formatShortDate(inv.invoiceDate)}
+                          </div>
                         </div>
                       </div>
-                      <div style={{ textAlign: 'right' }}>
-                        <div style={{ fontWeight: 800, fontSize: '13.5px', color: '#0f172a' }}>
+                      <div className="dp-tx-right">
+                        <div className="dp-tx-amount dp-tabular" style={{ color: '#0f172a' }}>
                           {formatInr(inv.totalAmount)}
                         </div>
-                        <span style={{
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          padding: '2px 8px',
-                          borderRadius: '999px',
-                          background: paid ? '#dcfce7' : '#fee2e2',
-                          color: paid ? '#15803d' : '#dc2626'
-                        }}>
-                          {inv.status}
-                        </span>
+                        <div style={{ marginTop: '3px' }}>
+                          <span className={`dp-pill ${paid ? 'dp-pill-green' : 'dp-pill-red'}`}>
+                            {inv.status}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   );
                 })}
               </div>
             ) : (
-              <div style={{ padding: '16px', background: '#f8fafc', borderRadius: '10px', fontSize: '12.5px', color: '#64748b', textAlign: 'center' }}>
-                No invoice generated for today ({rentalSummary?.todayDate || 'Today'}) yet.
+              <div style={{ padding: '20px 16px', background: '#f8fafc', borderRadius: '10px', border: '1px dashed #cbd5e1', fontSize: '12.5px', color: '#64748b', textAlign: 'center' }}>
+                No invoice generated for today ({formatShortDate(rentalSummary?.todayDate) !== '—' ? formatShortDate(rentalSummary?.todayDate) : 'Today'}) yet.
               </div>
             )}
           </div>
 
-          {/* Compact Vehicle & Pre-Trip Check */}
-          <div style={{ background: '#ffffff', borderRadius: '14px', border: '1px solid #e2e8f0', padding: '18px 20px', boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Car size={16} style={{ color: '#16a34a' }} />
-                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
-                  Pre-Trip Vehicle Inspection
-                </h3>
+          {/* Pre-Trip Vehicle Readiness & Inspection */}
+          <div className="dp-card">
+            <div className="dp-card-header">
+              <div className="dp-card-title-wrap">
+                <div className="dp-card-icon-badge" style={{ background: '#dcfce7', color: '#15803d' }}>
+                  <Car size={15} />
+                </div>
+                <div>
+                  <h3 className="dp-card-title">Pre-Trip Vehicle Inspection</h3>
+                  <div className="dp-card-subtitle">
+                    {vehicle.registration || 'Unassigned'} · {vehicle.fuelType || 'EV / CNG'}
+                  </div>
+                </div>
               </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span className={`dp-pill ${readyCount === checklistItems.length ? 'dp-pill-green' : 'dp-pill-amber'}`}>
+                  {readyCount}/{checklistItems.length} Ready
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setChecklistOpen((v) => !v)}
+                  className="dp-btn-outline"
+                  style={{ padding: '5px 11px', fontSize: '11.5px' }}
+                >
+                  {checklistOpen ? 'Hide' : 'Checklist'}
+                </button>
+              </div>
+            </div>
+
+            <div className="dp-progress-track">
+              <div
+                className="dp-progress-fill"
+                style={{
+                  width: `${readyPct}%`,
+                  background: readyCount === checklistItems.length ? '#16a34a' : '#f59e0b'
+                }}
+              />
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '10px', fontSize: '12px', color: '#475569' }}>
+              <span>
+                {readyCount === checklistItems.length
+                  ? 'All safety and vehicle readiness checks verified.'
+                  : `${checklistItems.length - readyCount} check(s) remaining before shift start.`}
+              </span>
               <button
                 type="button"
-                onClick={() => setChecklistOpen((v) => !v)}
-                style={{ background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1d4ed8', padding: '4px 10px', borderRadius: '6px', fontSize: '11.5px', fontWeight: 700, cursor: 'pointer' }}
+                className="dp-link-btn"
+                onClick={() => onNavigate && onNavigate('vehicle')}
               >
-                {checklistOpen ? 'Hide' : 'Checklist'}
+                <span>Vehicle Details</span>
+                <ChevronRight size={13} />
               </button>
             </div>
-            <div style={{ fontSize: '12.5px', color: '#475569' }}>
-              Vehicle <strong>{vehicle.registration || 'Unassigned'}</strong> · {vehicle.fuelType || 'EV / CNG'} · {Object.values(checklist).filter(Boolean).length}/5 checks ready
-            </div>
+
             {checklistOpen && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '8px', marginTop: '12px' }}>
-                {[
-                  { key: 'tyres', label: 'Tyres & Pressure' },
-                  { key: 'brakes', label: 'Brakes & Handbrake' },
-                  { key: 'lights', label: 'Headlights & Indicators' },
-                  { key: 'battery', label: 'Battery / CNG Level' },
-                  { key: 'cleanliness', label: 'Cabin Cleanliness' }
-                ].map((item) => (
-                  <label
-                    key={item.key}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '7px',
-                      fontSize: '12px',
-                      fontWeight: 600,
-                      color: '#0f172a',
-                      background: '#f8fafc',
-                      padding: '7px 10px',
-                      borderRadius: '8px',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checklist[item.key]}
-                      onChange={() => toggleCheck(item.key)}
-                    />
-                    <span>{item.label}</span>
-                  </label>
-                ))}
+              <div className="dp-check-grid">
+                {checklistItems.map((item) => {
+                  const checked = Boolean(checklist[item.key]);
+                  return (
+                    <label
+                      key={item.key}
+                      className={`dp-check-item ${checked ? 'is-checked' : ''}`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => toggleCheck(item.key)}
+                      />
+                      <span>{item.label}</span>
+                    </label>
+                  );
+                })}
               </div>
             )}
           </div>
         </div>
 
-        {/* Right Column: Recent Wallet Activity + Profile & Support */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <div style={{ background: '#ffffff', borderRadius: '14px', border: '1px solid #e2e8f0', padding: '18px 20px', boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <Clock size={16} style={{ color: '#16a34a' }} />
-                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
-                  Recent Wallet Activity
-                </h3>
+        {/* Right Column (5 cols): Recent Wallet Activity + Lease & Hub Support */}
+        <div className="dp-col-stack">
+          {/* Recent Wallet Activity */}
+          <div className="dp-card">
+            <div className="dp-card-header">
+              <div className="dp-card-title-wrap">
+                <div className="dp-card-icon-badge" style={{ background: '#dcfce7', color: '#15803d' }}>
+                  <Clock size={15} />
+                </div>
+                <div>
+                  <h3 className="dp-card-title">Recent Wallet Activity</h3>
+                  <div className="dp-card-subtitle">Latest settled debits &amp; top-ups</div>
+                </div>
               </div>
               <button
                 type="button"
+                className="dp-link-btn"
                 onClick={() => onNavigate && onNavigate('wallet')}
-                style={{ background: 'none', border: 'none', color: '#2563eb', fontSize: '12px', fontWeight: 700, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '3px' }}
               >
                 <span>Open Wallet</span>
                 <ChevronRight size={14} />
@@ -428,63 +476,112 @@ export default function DriverDashboardOverview({
             </div>
 
             {recentTx.length > 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div className="dp-tx-list">
                 {recentTx.map((tx, idx) => {
-                  const amt = String(tx.amount || '');
-                  const isCredit = amt.startsWith('+');
+                  const amt = cleanText(tx.amount);
+                  const isCredit = amt.startsWith('+') || String(tx.category || '').toLowerCase() === 'credit';
                   return (
-                    <div
-                      key={tx.id || idx}
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        padding: '9px 12px',
-                        borderRadius: '9px',
-                        background: '#f8fafc',
-                        border: '1px solid #f1f5f9',
-                        fontSize: '12.5px'
-                      }}
-                    >
-                      <div>
-                        <div style={{ fontWeight: 700, color: '#0f172a' }}>{tx.type || 'Transaction'}</div>
-                        <div style={{ fontSize: '11px', color: '#64748b' }}>{tx.date || '—'}</div>
+                    <div key={tx.id || idx} className="dp-tx-row" style={{ padding: '9px 12px' }}>
+                      <div className="dp-tx-left">
+                        <div className={`dp-tx-badge ${isCredit ? 'is-credit' : 'is-debit'}`} style={{ width: '30px', height: '30px', fontSize: '14px' }}>
+                          {isCredit ? '+' : '−'}
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <div className="dp-tx-title" style={{ fontSize: '12.5px' }}>
+                            {cleanText(tx.type || 'Transaction')}
+                          </div>
+                          <div className="dp-tx-meta" style={{ fontSize: '11px' }}>
+                            {formatLedgerDate(tx.date)}
+                          </div>
+                        </div>
                       </div>
-                      <strong style={{ color: isCredit ? '#16a34a' : '#dc2626' }}>{amt}</strong>
+                      <div className="dp-tx-right">
+                        <div className="dp-tx-amount dp-tabular" style={{ fontSize: '13.5px', color: isCredit ? '#16a34a' : '#dc2626' }}>
+                          {amt}
+                        </div>
+                        <div className="dp-tx-status">
+                          <CheckCircle2 size={10} style={{ color: '#16a34a' }} />
+                          <span>{cleanText(tx.status || 'Settled')}</span>
+                        </div>
+                      </div>
                     </div>
                   );
                 })}
               </div>
             ) : (
-              <div style={{ padding: '16px', background: '#f8fafc', borderRadius: '10px', fontSize: '12.5px', color: '#64748b', textAlign: 'center' }}>
+              <div style={{ padding: '20px 16px', background: '#f8fafc', borderRadius: '10px', border: '1px dashed #cbd5e1', fontSize: '12.5px', color: '#64748b', textAlign: 'center' }}>
                 No recent wallet transactions recorded.
               </div>
             )}
           </div>
 
-          <div style={{ background: '#ffffff', borderRadius: '14px', border: '1px solid #e2e8f0', padding: '18px 20px', boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '14px', fontWeight: 800, color: '#0f172a' }}>
-                <User size={15} style={{ color: '#2563eb' }} />
-                <span>Driver Profile &amp; 24/7 Hub Support</span>
-              </div>
-              <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
-                View your KYC photos or contact Dispatch at +91 98187 78654
+          {/* Commercial Terms & 24/7 Hub Support */}
+          <div className="dp-card">
+            <div className="dp-card-header">
+              <div className="dp-card-title-wrap">
+                <div className="dp-card-icon-badge" style={{ background: '#eff6ff', color: '#1d4ed8' }}>
+                  <Shield size={15} />
+                </div>
+                <div>
+                  <h3 className="dp-card-title">Lease Snapshot &amp; Hub Support</h3>
+                  <div className="dp-card-subtitle">KYC vault &amp; 24/7 dispatch desk</div>
+                </div>
               </div>
             </div>
-            <div style={{ display: 'flex', gap: '8px' }}>
+
+            <div className="dp-kv-list" style={{ marginBottom: '14px' }}>
+              <div className="dp-kv-row">
+                <span className="dp-kv-label">Lease Plan</span>
+                <span className="dp-kv-value">
+                  {deal.type || 'Fixed Lease'}{deal.rate ? ` · ${cleanText(deal.rate)}` : ''}
+                </span>
+              </div>
+              <div className="dp-kv-row">
+                <span className="dp-kv-label">Escrow Protected</span>
+                <span className="dp-kv-value" style={{ color: '#15803d' }}>
+                  {escrowAmount > 0 ? formatInr(escrowAmount) : '—'}
+                </span>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => onNavigate && onNavigate('leaves')}
+                className="dp-btn-outline"
+                style={{ flex: 1, justifyContent: 'center' }}
+              >
+                <Calendar size={14} />
+                <span>Leave Request</span>
+              </button>
               <button
                 type="button"
                 onClick={() => onNavigate && onNavigate('kyc')}
-                style={{ padding: '7px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#f8fafc', color: '#0f172a', fontSize: '12px', fontWeight: 700, cursor: 'pointer' }}
+                className="dp-btn-outline"
+                style={{ flex: 1, justifyContent: 'center' }}
               >
-                Driver Profile
+                <User size={14} />
+                <span>Driver Profile</span>
               </button>
               <a
                 href="tel:+919818778654"
-                style={{ padding: '7px 12px', borderRadius: '8px', background: '#fef2f2', border: '1px solid #fecaca', color: '#dc2626', fontSize: '12px', fontWeight: 750, textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                style={{
+                  flex: 1,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '6px',
+                  padding: '8px 14px',
+                  borderRadius: '9px',
+                  background: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  color: '#dc2626',
+                  fontSize: '12.5px',
+                  fontWeight: 750,
+                  textDecoration: 'none'
+                }}
               >
-                <Phone size={12} />
+                <Phone size={13} />
                 <span>SOS Call</span>
               </a>
             </div>

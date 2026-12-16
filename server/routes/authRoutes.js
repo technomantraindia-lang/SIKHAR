@@ -37,16 +37,36 @@ function saveDriversData(data) {
   }
 }
 
+function normalizePhone10(phone) {
+  return String(phone || '').replace(/\D/g, '').slice(-10);
+}
+
+// Match driver records using the same phone-first rule as Admin Wallet Health
+// so reused driver IDs never leak another phone holder's leases or invoices.
+function matchesDriverRecord(driver, rec) {
+  if (!driver || !rec) return false;
+  const dPhone = normalizePhone10(driver.phone);
+  const rPhone = normalizePhone10(rec.driverPhone || rec.customerPhone || rec.phone);
+  if (dPhone && rPhone) {
+    return dPhone === rPhone;
+  }
+  if (rec.driverId && driver.id && String(rec.driverId).toLowerCase() === String(driver.id).toLowerCase()) {
+    return true;
+  }
+  if (rec.customerId && driver.id && String(rec.customerId).toLowerCase() === String(driver.id).toLowerCase()) {
+    return true;
+  }
+  const dName = String(driver.name || '').trim().toLowerCase();
+  const rName = String(rec.driverName || rec.customerName || rec.name || '').trim().toLowerCase();
+  return Boolean(dName && rName && dName === rName);
+}
+
 // Helper to look up active lease agreement for a driver
 function getDriverLease(driver) {
   try {
     if (fs.existsSync(leasesDataPath)) {
       const leaseData = JSON.parse(fs.readFileSync(leasesDataPath, 'utf8'));
-      const activeLease = (leaseData.leases || []).find(l => 
-        (l.driverId && l.driverId === driver.id) || 
-        (l.driverPhone && driver.phone && l.driverPhone.replace(/\D/g, '') === driver.phone.replace(/\D/g, '')) ||
-        (driver.vehicle?.registration && l.vehicleRegistration === driver.vehicle.registration)
-      );
+      const activeLease = (leaseData.leases || []).find(l => matchesDriverRecord(driver, l));
       return activeLease || null;
     }
   } catch (e) {
@@ -62,15 +82,7 @@ function getDriverInvoices(driver) {
     if (fs.existsSync(invPath)) {
       const invData = JSON.parse(fs.readFileSync(invPath, 'utf8'));
       const list = invData.invoices || [];
-      const cleanId = (driver.id || '').toLowerCase();
-      const cleanPhone = (driver.phone || '').replace(/\D/g, '').slice(-10);
-      const cleanName = (driver.name || '').trim().toLowerCase();
-      return list.filter(i => {
-        const matchId = cleanId && (i.driverId?.toLowerCase() === cleanId || i.customerId?.toLowerCase() === cleanId);
-        const matchPhone = cleanPhone && (i.driverPhone?.replace(/\D/g, '').includes(cleanPhone) || i.customerPhone?.replace(/\D/g, '').includes(cleanPhone));
-        const matchName = cleanName && (i.driverName?.trim().toLowerCase() === cleanName || i.customerName?.trim().toLowerCase() === cleanName);
-        return matchId || matchPhone || matchName;
-      });
+      return list.filter(i => matchesDriverRecord(driver, i));
     }
   } catch (e) {
     console.warn('Invoices lookup warning:', e.message);
@@ -78,69 +90,88 @@ function getDriverInvoices(driver) {
   return [];
 }
 
-// Build the complete driver-facing wallet ledger from every persisted source.
-// Older profiles store wallet entries in recentTransactions, while invoices
-// are kept in their own collection. Merge both sources and de-duplicate by
-// receipt/invoice reference so the portal never hides historical activity.
-function getDriverWalletTransactions(driver, invoices = getDriverInvoices(driver)) {
+// Build the driver-facing wallet ledger directly from persisted wallet transactions
+// (matching Admin Wallet Health 1:1 without injecting duplicate synthetic invoice rows).
+function getDriverWalletTransactions(driver) {
   const wallet = driver?.wallet || {};
-  const walletSources = [wallet.transactionHistory, wallet.transactions, wallet.recentTransactions]
+  const walletSources = [wallet.recentTransactions, wallet.transactionHistory, wallet.transactions]
     .filter(Array.isArray)
     .flat();
   const transactions = [];
-  const walletIds = new Set();
+  const seenKeys = new Set();
+
   walletSources.forEach(transaction => {
-    const key = transaction?.id || transaction?.reference || transaction?.receiptReference;
-    if (key && walletIds.has(String(key))) return;
-    if (key) walletIds.add(String(key));
+    if (!transaction) return;
+    const key = transaction?.id || `${transaction?.date || ''}|${transaction?.type || ''}|${transaction?.amount || ''}`;
+    if (key && seenKeys.has(String(key))) return;
+    if (key) seenKeys.add(String(key));
     transactions.push(transaction);
   });
-  const knownReferences = new Set(
-    transactions.flatMap(tx => [tx?.id, tx?.reference, tx?.receiptReference].filter(Boolean).map(String))
-  );
 
-  invoices.forEach(invoice => {
-    const invoiceId = invoice.invoiceNumber || invoice.id;
-    const receiptReference = invoice.receiptReference || invoiceId;
-    if (!invoiceId || knownReferences.has(String(receiptReference)) || knownReferences.has(String(invoiceId))) return;
-
-    const amount = Number(invoice.amountPaid || invoice.totalAmount || invoice.balanceDue || 0);
-    if (!amount) return;
-
-    const paid = String(invoice.status || '').toLowerCase() === 'paid' || Number(invoice.amountPaid || 0) > 0;
-    transactions.push({
-      id: String(receiptReference),
-      date: invoice.paidDate || invoice.invoiceDate || invoice.dueDate || invoice.period || 'Unknown date',
-      type: paid ? 'Invoice Auto-Debit' : 'Invoice Due',
-      amount: `-₹${amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}`,
-      method: `${paid ? 'Invoice Paid' : 'Invoice Pending'}: ${invoiceId}${invoice.vehicleRegistration ? ` [${invoice.vehicleRegistration}]` : ''}`,
-      status: paid ? 'Settled' : (invoice.status || 'Pending'),
-      source: 'invoice'
-    });
-    knownReferences.add(String(receiptReference));
-    knownReferences.add(String(invoiceId));
-  });
-
-  return transactions
-    .map((transaction, index) => ({ ...transaction, _ledgerIndex: index }))
-    .sort((a, b) => {
-      const aTime = Date.parse(String(a.date || '').replace('·', ''));
-      const bTime = Date.parse(String(b.date || '').replace('·', ''));
-      if (Number.isNaN(aTime) && Number.isNaN(bTime)) return a._ledgerIndex - b._ledgerIndex;
-      if (Number.isNaN(aTime)) return 1;
-      if (Number.isNaN(bTime)) return -1;
-      return bTime - aTime;
-    })
-    .map(({ _ledgerIndex, ...transaction }) => transaction);
+  return transactions;
 }
 
 function getSafeDriverProfile(driver, invoices = getDriverInvoices(driver)) {
   const { pin: _, password: __, ...safeProfile } = driver;
-  const transactionHistory = getDriverWalletTransactions(driver, invoices);
+  const transactionHistory = getDriverWalletTransactions(driver);
+  const w = safeProfile.wallet || {};
+  const spendable = Number(w.spendableBalance || 0);
+
+  let driverLeasesAll = [];
+  try {
+    if (fs.existsSync(leasesDataPath)) {
+      const leaseData = JSON.parse(fs.readFileSync(leasesDataPath, 'utf8'));
+      driverLeasesAll = (leaseData.leases || []).filter(l => matchesDriverRecord(driver, l));
+    }
+  } catch (e) {
+    console.warn('Safe profile lease lookup warning:', e.message);
+  }
+
+  const pendingDepositDues = Math.round(
+    driverLeasesAll
+      .filter(l => l.depositStatus === 'Pending' && Number(l.depositPending ?? l.securityDeposit ?? 0) > 0)
+      .reduce((sum, l) => sum + Number(l.depositPending ?? l.securityDeposit ?? 0), 0) * 100
+  ) / 100;
+
+  const escrowHeld = Math.round(
+    driverLeasesAll.reduce(
+      (sum, l) => sum + (l.depositStatus === 'Held in Escrow' ? Number(l.depositPaid ?? l.securityDeposit ?? 0) : Number(l.depositPaid || 0)),
+      0
+    ) * 100
+  ) / 100;
+
+  const pendingLeaseIdsInWallet = new Set(
+    (Array.isArray(w.pendingLeases) ? w.pendingLeases : [])
+      .map(p => p.leaseId || p.leaseNumber)
+      .filter(Boolean)
+  );
+  const uncountedInvoiceDues = (invoices || [])
+    .filter(inv => {
+      const total = Number(inv.totalAmount || 0);
+      const paid = Number(inv.amountPaid || 0);
+      const due = Number(inv.balanceDue !== undefined ? inv.balanceDue : Math.max(0, total - paid));
+      if (inv.status === 'Paid' || inv.status === 'Waived' || due <= 0) return false;
+      return !(inv.leaseId && pendingLeaseIdsInWallet.has(inv.leaseId)) && !(inv.leaseNumber && pendingLeaseIdsInWallet.has(inv.leaseNumber));
+    })
+    .reduce((sum, inv) => {
+      const due = Number(inv.balanceDue !== undefined ? inv.balanceDue : Math.max(0, Number(inv.totalAmount || 0) - Number(inv.amountPaid || 0)));
+      return sum + due;
+    }, 0);
+
+  const walletDues = Math.max(
+    Number(w.outstandingDues || 0),
+    Number(w.pendingLeaseDues || 0),
+    spendable < 0 ? Math.abs(spendable) : 0
+  );
+  const outstandingDues = Math.round((walletDues + uncountedInvoiceDues) * 100) / 100;
+
   return {
     ...safeProfile,
     wallet: {
-      ...(safeProfile.wallet || {}),
+      ...w,
+      outstandingDues,
+      pendingDepositDues,
+      escrowHeld,
       recentTransactions: transactionHistory,
       transactionHistory
     }

@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Info
 } from '../common/Icons';
+import sikharLogo from '../../assets/image copy 4.png';
 import {
   createInvoiceApi,
   fetchDriversApi,
@@ -135,12 +136,7 @@ export default function GenerateInvoicePage({ onBackToInvoices, onBackToDashboar
     }
   };
 
-  // Tax breakdown (GST 5% Passenger Transport)
   const finalTotal = (Number(totalAmount) || 0) + (Number(additionalCharges) || 0);
-  const taxableBase = Math.round((finalTotal / 1.05) * 100) / 100;
-  const gstTotal = Math.round((finalTotal - taxableBase) * 100) / 100;
-  const cgstAmount = Math.round((gstTotal / 2) * 100) / 100;
-  const sgstAmount = Math.round((gstTotal - cgstAmount) * 100) / 100;
 
   // Submit and issue invoice
   const handleSubmitInvoice = async (e) => {
@@ -431,14 +427,14 @@ export default function GenerateInvoicePage({ onBackToInvoices, onBackToDashboar
                 <Receipt size={18} />
               </div>
               <div>
-                <h3 className="form-card-title">3. Rental Tariff &amp; GST Breakdown</h3>
-                <p className="form-card-sub">GST 5% is automatically calculated per Indian Commercial Transport law (SAC 996601).</p>
+                <h3 className="form-card-title">3. Payable Rental Amount</h3>
+                <p className="form-card-sub">Direct payable amount from driver to Sikhar Fleet (GST Added).</p>
               </div>
             </div>
 
             <div className="form-inputs-2col">
               <div className="form-field-group">
-                <label className="input-label">Base Rental Amount (₹) *</label>
+                <label className="input-label">Payable Amount (₹) *</label>
                 <div className="adp-currency-input-wrap">
                   <span className="currency-symbol">₹</span>
                   <input
@@ -551,128 +547,141 @@ export default function GenerateInvoicePage({ onBackToInvoices, onBackToDashboar
             <span style={{ fontSize: '11.5px', color: '#64748b' }}>Updates automatically as you type</span>
           </div>
 
-          {/* Authentic Tax Invoice Paper Sheet */}
-          <div className="formal-tax-invoice-sheet preview-elevation-shadow">
-            {/* Header */}
-            <div className="invoice-corp-header">
-              <div>
-                <h2 className="corp-name">SIKHAR FLEET PRIVATE LIMITED</h2>
-                <div className="corp-meta">
+          {/* Authentic Executive Invoice Paper Sheet */}
+          <div className="si-inv-sheet">
+            {/* Banner Header */}
+            <div className="si-inv-banner">
+              <div style={{ position: 'relative', zIndex: 2 }}>
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    background: '#ffffff',
+                    padding: '6px 14px',
+                    borderRadius: '10px',
+                    boxShadow: '0 4px 12px rgba(0, 0, 0, 0.18)',
+                    marginBottom: '10px'
+                  }}
+                >
+                  <img
+                    src={sikharLogo}
+                    alt="Sikhar Fleet Logo"
+                    style={{ height: '32px', width: 'auto', display: 'block', objectFit: 'contain' }}
+                  />
+                </div>
+                <h2 className="si-inv-corp-name">
+                  SIKHAR <span style={{ color: '#38bdf8' }}>FLEET</span> PRIVATE LIMITED
+                </h2>
+                <div className="si-inv-corp-meta">
                   CIN: U60200HR2026PTC099882 · GSTIN: 06AAACS8899F1ZU<br />
                   Central Operations Hub: Sector 44, Gurgaon, Haryana - 122003<br />
-                  Email: billing@sikharfleet.com · Support: +91 124 498 7700
+                  billing@sikharfleet.com · +91 124 498 7700
                 </div>
               </div>
-              <div className="invoice-meta-badge-box">
-                <span className="inv-badge-title">TAX INVOICE</span>
-                <strong className="inv-badge-no">INV-26-{Date.now().toString().slice(-6)}</strong>
-                <span className="inv-badge-date">Date: {invoiceDate}</span>
-                <span className="inv-badge-date" style={{ color: '#ea580c', fontWeight: '700' }}>Due: {dueDate}</span>
+              <div className="si-inv-meta-right">
+                <span className="si-inv-type-pill">RENTAL INVOICE</span>
+                <strong className="si-inv-number">INV-26-{Date.now().toString().slice(-6)}</strong>
+                <span className="si-inv-date-line">Date: {invoiceDate}</span>
+                <span className="si-inv-date-line" style={{ color: '#fdba74', fontWeight: 700 }}>Due: {dueDate}</span>
               </div>
             </div>
 
-            {/* Billed To / Asset Info */}
-            <div className="invoice-parties-grid">
-              <div className="party-box">
-                <span className="party-label">BILLED TO (LESSEE):</span>
-                <strong className="party-name">{customerName || 'Raj Kumar'}</strong>
-                <div className="party-details">
-                  Driver: {driverName || customerName || 'Raj Kumar'}<br />
-                  Phone: {driverPhone || '+91 98112 34567'}<br />
-                  Address: Gurgaon Operations Hub, Delhi NCR
+            <div className="si-inv-body">
+              {/* Billed To / Asset Info */}
+              <div className="si-inv-parties">
+                <div className="si-inv-party-card">
+                  <div className="si-inv-party-kicker">Billed To (Lessee / Driver)</div>
+                  <div className="si-inv-party-title">{customerName || 'Driver / Lessee'}</div>
+                  <div className="si-inv-kv-list">
+                    <div className="si-inv-kv-row"><span>Driver</span><strong>{driverName || customerName || '—'}</strong></div>
+                    <div className="si-inv-kv-row"><span>Phone</span><strong>{driverPhone || '—'}</strong></div>
+                    <div className="si-inv-kv-row"><span>Hub</span><strong>Gurgaon, Delhi NCR</strong></div>
+                  </div>
+                </div>
+
+                <div className="si-inv-party-card">
+                  <div className="si-inv-party-kicker">Vehicle Asset</div>
+                  <div className="si-inv-party-title" style={{ fontFamily: 'ui-monospace, monospace', color: '#1d4ed8' }}>
+                    {vehicleRegistration || 'HR26DK8821'}
+                  </div>
+                  <div className="si-inv-kv-list">
+                    <div className="si-inv-kv-row"><span>Model</span><strong>{vehicleModel || 'Maruti WagonR Tour H3'} ({vehicleType})</strong></div>
+                    <div className="si-inv-kv-row"><span>Period</span><strong>{periodLabel}</strong></div>
+                    <div className="si-inv-kv-row"><span>Terms</span><strong>Wallet / Razorpay UPI</strong></div>
+                  </div>
                 </div>
               </div>
 
-              <div className="party-box">
-                <span className="party-label">COMMERCIAL VEHICLE ASSET:</span>
-                <strong className="party-name">{vehicleRegistration || 'HR26DK8821'}</strong>
-                <div className="party-details">
-                  Model: {vehicleModel || 'Maruti WagonR Tour H3'} ({vehicleType})<br />
-                  Billing Period: {periodLabel}<br />
-                  Terms: Immediate Wallet Auto-Debit / UPI
-                </div>
+              {/* Supply Line Items Table */}
+              <div className="si-inv-table-wrap">
+                <table className="si-inv-table">
+                  <thead>
+                    <tr>
+                      <th>#</th>
+                      <th>Description of Commercial Supply</th>
+                      <th>HSN/SAC</th>
+                      <th style={{ textAlign: 'right' }}>Payable to Sikhar (₹)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>1</td>
+                      <td>
+                        <strong>Commercial Passenger Vehicle Rental Fee</strong>
+                        <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
+                          {billingPeriodType} lease fee payable to Sikhar for {vehicleModel || 'Fleet Vehicle'} [{vehicleRegistration || 'HR26DK8821'}]
+                        </div>
+                      </td>
+                      <td>996601</td>
+                      <td style={{ textAlign: 'right' }}>
+                        <strong style={{ display: 'block' }}>₹{(Number(totalAmount) || 0).toLocaleString('en-IN')}</strong>
+                        <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>GST Added</span>
+                      </td>
+                    </tr>
+                    {additionalCharges > 0 && (
+                      <tr>
+                        <td>2</td>
+                        <td>
+                          <strong>Additional Operational Surcharge</strong>
+                          <div style={{ fontSize: '11px', color: '#64748b' }}>
+                            {additionalReason || 'Incidental fee'}
+                          </div>
+                        </td>
+                        <td>996601</td>
+                        <td style={{ textAlign: 'right' }}>
+                          <strong>₹{Number(additionalCharges).toLocaleString('en-IN')}</strong>
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
               </div>
-            </div>
 
-            {/* Supply Line Items Table */}
-            <table className="tax-invoice-items-table">
-              <thead>
-                <tr style={{ background: '#0f172a' }}>
-                  <th style={{ color: '#ffffff', background: '#0f172a' }}>#</th>
-                  <th style={{ color: '#ffffff', background: '#0f172a' }}>Description of Commercial Supply</th>
-                  <th style={{ color: '#ffffff', background: '#0f172a' }}>HSN/SAC</th>
-                  <th style={{ color: '#ffffff', background: '#0f172a' }}>Base (₹)</th>
-                  <th style={{ color: '#ffffff', background: '#0f172a' }}>CGST (2.5%)</th>
-                  <th style={{ color: '#ffffff', background: '#0f172a' }}>SGST (2.5%)</th>
-                  <th style={{ textAlign: 'right', color: '#ffffff', background: '#0f172a' }}>Total (₹)</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>1</td>
-                  <td>
-                    <strong>Commercial Passenger Vehicle Rental Fee</strong>
-                    <div style={{ fontSize: '11px', color: '#64748b' }}>
-                      {billingPeriodType} lease fee for {vehicleModel || 'Fleet Vehicle'} [{vehicleRegistration || 'HR26DK8821'}]
+              {/* Totals & Status Panel */}
+              <div className="si-inv-summary-row">
+                <div className="si-inv-status-panel due">
+                  <div style={{ fontSize: '12.5px', fontWeight: 850, color: '#c2410c', textTransform: 'uppercase' }}>
+                    Payable to Sikhar
+                  </div>
+                  <div style={{ fontSize: '12px', color: '#475569' }}>
+                    Payable via Spendable Wallet or Razorpay UPI
+                  </div>
+                </div>
+
+                <div className="si-inv-totals-card">
+                  <div className="si-inv-total-line is-grand" style={{ borderTop: 'none', paddingTop: 0 }}>
+                    <div>
+                      <span>Total Payable to Sikhar</span>
+                      <div style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>GST Added</div>
                     </div>
-                  </td>
-                  <td>996601</td>
-                  <td>₹{taxableBase.toFixed(2)}</td>
-                  <td>₹{cgstAmount.toFixed(2)}</td>
-                  <td>₹{sgstAmount.toFixed(2)}</td>
-                  <td style={{ textAlign: 'right' }}>
-                    <strong>₹{finalTotal.toLocaleString('en-IN')}.00</strong>
-                  </td>
-                </tr>
-                {additionalCharges > 0 && (
-                  <tr>
-                    <td>2</td>
-                    <td>
-                      <strong>Additional Operational Surcharge</strong>
-                      <div style={{ fontSize: '11px', color: '#64748b' }}>
-                        {additionalReason || 'Incidental fee'}
-                      </div>
-                    </td>
-                    <td>996601</td>
-                    <td colSpan={4} style={{ textAlign: 'right' }}>
-                      <strong>₹{Number(additionalCharges).toLocaleString('en-IN')}.00</strong>
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-
-            {/* Totals & Status Stamp */}
-            <div className="invoice-totals-breakdown">
-              <div className="invoice-payment-stamp">
-                <div className="stamp-box unpaid">
-                  <span>PAYMENT DUE</span>
-                  <small>Auto-Debits from Driver Spendable Wallet</small>
+                    <strong style={{ color: '#1d4ed8', fontSize: '16px' }}>₹{finalTotal.toLocaleString('en-IN')}</strong>
+                  </div>
                 </div>
               </div>
 
-              <div className="totals-calc-col">
-                <div className="calc-row">
-                  <span>Taxable Base Value:</span>
-                  <strong>₹{taxableBase.toFixed(2)}</strong>
-                </div>
-                <div className="calc-row">
-                  <span>CGST (2.5%):</span>
-                  <strong>₹{cgstAmount.toFixed(2)}</strong>
-                </div>
-                <div className="calc-row">
-                  <span>SGST (2.5%):</span>
-                  <strong>₹{sgstAmount.toFixed(2)}</strong>
-                </div>
-                <div className="calc-row grand-total">
-                  <span>Total Payable:</span>
-                  <strong style={{ color: '#1868f0' }}>₹{finalTotal.toLocaleString('en-IN')}.00</strong>
-                </div>
+              <div className="si-inv-footer">
+                Payable to Sikhar Fleet Private Limited (GST Added) · SAC Code 996601 · Computer Generated Invoice
               </div>
-            </div>
-
-            <div className="invoice-footer-terms">
-              <span>This is an authenticated computer-generated commercial tax invoice issued by Sikhar Fleet Private Limited.</span>
             </div>
           </div>
         </div>

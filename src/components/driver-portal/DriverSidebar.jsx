@@ -7,6 +7,7 @@ import {
   Receipt,
   Car,
   Clock,
+  Calendar,
   AlertTriangle,
   LogOut,
   RefreshCw,
@@ -38,6 +39,7 @@ export default function DriverSidebar({
       title: 'MAIN COCKPIT',
       items: [
         { id: 'overview', label: 'Dashboard Overview', icon: Home, badge: null },
+        { id: 'leaves', label: 'Leave Requests', icon: Calendar, badge: null },
         { id: 'kyc', label: 'Driver Profile', icon: User, badge: driver.id || null }
       ]
     },
@@ -58,9 +60,9 @@ export default function DriverSidebar({
       items: [
         {
           id: 'vehicle',
-          label: 'Allocated Vehicle Asset',
+          label: 'Assigned Leases',
           icon: Car,
-          badge: vehicle?.registration || 'Assigned'
+          badge: vehicle?.registration || 'Leases'
         }
       ]
     },

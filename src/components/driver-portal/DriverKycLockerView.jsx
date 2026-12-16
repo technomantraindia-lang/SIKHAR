@@ -221,7 +221,7 @@ export default function DriverKycLockerView({ driverUser, onRefresh, refreshing 
             <User size={16} style={{ color: '#2563eb' }} />
             <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>Personal &amp; Contact Information</h3>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))', gap: '12px' }}>
             {profileFields.map((item) => (
               <div key={item.label} style={{ background: '#f8fafc', borderRadius: '8px', padding: '9px 11px', border: '1px solid #f1f5f9' }}>
                 <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>{item.label}</div>
@@ -238,7 +238,7 @@ export default function DriverKycLockerView({ driverUser, onRefresh, refreshing 
             <Shield size={16} style={{ color: '#16a34a' }} />
             <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>KYC, Licence &amp; Fleet Allocation</h3>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))', gap: '12px' }}>
             {kycFields.map((item) => (
               <div key={item.label} style={{ background: '#f8fafc', borderRadius: '8px', padding: '9px 11px', border: '1px solid #f1f5f9' }}>
                 <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>{item.label}</div>

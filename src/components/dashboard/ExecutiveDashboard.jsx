@@ -89,11 +89,36 @@ export default function ExecutiveDashboard({ onNavigate }) {
   return (
     <div className="sikhar-dashboard-view">
       {/* 1. Header Row */}
-      <div className="dash-hero-banner">
+      <div
+        className="dash-hero-banner"
+        style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}
+      >
         <div className="dash-hero-title-group">
           <h1 className="dash-greeting-text">Good morning, Sanjay 👋</h1>
           <p className="dash-date-subtext">Tuesday, 18 August 2026 • Executive Control Centre</p>
         </div>
+        <button
+          type="button"
+          onClick={() => onNavigate && onNavigate('rapido-dashboard')}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+            padding: '10px 18px',
+            borderRadius: '10px',
+            border: '1px solid #facc15',
+            background: '#fef9c3',
+            color: '#713f12',
+            fontSize: '13.5px',
+            fontWeight: 700,
+            cursor: 'pointer',
+            boxShadow: '0 1px 2px rgba(15, 23, 42, 0.06)',
+          }}
+        >
+          <span>⚡</span>
+          <span>Rapido Dashboard</span>
+          <span>→</span>
+        </button>
       </div>
 
       {/* 2. Top Row: 4 KPI Cards */}

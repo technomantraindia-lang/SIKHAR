@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Calendar,
   CheckCircle2,
+  Clock,
   Eye,
   FilePlus2,
   IndianRupee,
@@ -82,7 +83,13 @@ export default function RapidoSharingPage({ onNavigate }) {
         grossEarnings: row.grossEarnings,
         driverShare: row.driverShare,
         sikharShare: row.sikharShare,
-        tripCount: row.tripCount
+        driverSharePercent: row.driverSharePercent,
+        sikharSharePercent: row.sikharSharePercent,
+        appliedSlab: row.appliedSlab,
+        tripCount: row.tripCount,
+        loginHours: row.loginHours,
+        loginMinutes: row.loginMinutes,
+        loginHoursLabel: row.loginHoursLabel
       });
       setToast({
         type: 'success',
@@ -135,7 +142,13 @@ export default function RapidoSharingPage({ onNavigate }) {
           grossEarnings: row.grossEarnings,
           driverShare: row.driverShare,
           sikharShare: row.sikharShare,
-          tripCount: row.tripCount
+          driverSharePercent: row.driverSharePercent,
+          sikharSharePercent: row.sikharSharePercent,
+          appliedSlab: row.appliedSlab,
+          tripCount: row.tripCount,
+          loginHours: row.loginHours,
+          loginMinutes: row.loginMinutes,
+          loginHoursLabel: row.loginHoursLabel
         });
         created += 1;
       }
@@ -183,11 +196,20 @@ export default function RapidoSharingPage({ onNavigate }) {
     {
       label: `${dateTag} Rapido Drivers`,
       value: `${totals.driversCount || 0}`,
-      sub: `${isTodaySelected ? 'Today' : selectedDate} Completed Trips: ${totals.totalTrips || 0}`,
+      sub: `Completed Trips: ${totals.totalTrips || 0}`,
       icon: Users,
       iconBg: '#eef2ff',
       iconColor: '#4f46e5',
       valueColor: '#0f172a'
+    },
+    {
+      label: `${dateTag} Login Hours`,
+      value: totals.totalLoginHoursLabel || '—',
+      sub: totals.totalLoginHoursLabel ? 'Total from Rapido API' : 'Awaiting Rapido API data',
+      icon: Clock,
+      iconBg: '#f0f9ff',
+      iconColor: '#0284c7',
+      valueColor: '#0369a1'
     },
     {
       label: `${dateTag} Gross Earnings`,
@@ -275,7 +297,7 @@ export default function RapidoSharingPage({ onNavigate }) {
             Rapido Sharing Data &amp; Daily Driver Earnings
           </h1>
           <p style={{ margin: '3px 0 0', fontSize: '12.5px', color: '#64748b' }}>
-            Inspect individual driver daily earnings &amp; completed trips for <strong>{selectedDate}</strong> and generate 75/25 revenue share invoices.
+            Inspect individual driver daily earnings &amp; completed trips for <strong>{selectedDate}</strong> and generate daily slab revenue share invoices.
           </p>
         </div>
 
@@ -383,11 +405,11 @@ export default function RapidoSharingPage({ onNavigate }) {
         </div>
       )}
 
-      {/* 4 Crisp KPI Cards in Single Row */}
+      {/* Crisp KPI Cards in Single Responsive Row */}
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
           gap: '14px',
           marginBottom: '16px'
         }}
@@ -551,6 +573,7 @@ export default function RapidoSharingPage({ onNavigate }) {
               <th style={{ padding: '11px 14px', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Vehicle</th>
               <th style={{ padding: '11px 14px', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Agreement</th>
               <th style={{ padding: '11px 14px', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'center' }}>Trips</th>
+              <th style={{ padding: '11px 14px', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'center' }}>Login Hours</th>
               <th style={{ padding: '11px 14px', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'right' }}>Gross Fare</th>
               <th style={{ padding: '11px 14px', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'right' }}>Driver Share</th>
               <th style={{ padding: '11px 14px', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'right' }}>Sikhar Share</th>
@@ -561,7 +584,7 @@ export default function RapidoSharingPage({ onNavigate }) {
           <tbody>
             {loading && (
               <tr>
-                <td colSpan={9} style={{ padding: '28px', textAlign: 'center', color: '#64748b' }}>
+                <td colSpan={10} style={{ padding: '28px', textAlign: 'center', color: '#64748b' }}>
                   Loading Rapido trip share breakdown...
                 </td>
               </tr>
@@ -569,7 +592,7 @@ export default function RapidoSharingPage({ onNavigate }) {
 
             {!loading && filteredDrivers.length === 0 && (
               <tr>
-                <td colSpan={9} style={{ padding: '32px', textAlign: 'center', color: '#64748b' }}>
+                <td colSpan={10} style={{ padding: '32px', textAlign: 'center', color: '#64748b' }}>
                   No matching drivers found for <strong>{selectedDate}</strong>.
                 </td>
               </tr>
@@ -609,15 +632,39 @@ export default function RapidoSharingPage({ onNavigate }) {
                   <td style={{ padding: '11px 14px', color: '#475569' }}>
                     {row.leaseNumber ? (
                       <div>
-                        <span style={{ fontWeight: 600 }}>{row.leaseNumber} ({row.driverSharePercent}/{row.sikharSharePercent})</span>
-                        {row.appliedSlab && (
-                          <div style={{ fontSize: '10.5px', color: '#6d28d9', fontWeight: 700 }}>
-                            Slab: {row.appliedSlab.label}
-                          </div>
-                        )}
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            padding: '3px 10px',
+                            borderRadius: '999px',
+                            fontSize: '11.5px',
+                            fontWeight: 700,
+                            background: '#fef9c3',
+                            color: '#854d0e',
+                            border: '1px solid #fde047'
+                          }}
+                        >
+                          Lease
+                        </span>
+                        <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px', fontWeight: 600 }}>
+                          {row.leaseNumber}
+                        </div>
                       </div>
                     ) : (
-                      <span style={{ color: '#6d28d9', fontWeight: 600 }}>Rapido Feed</span>
+                      <span
+                        style={{
+                          display: 'inline-block',
+                          padding: '3px 10px',
+                          borderRadius: '999px',
+                          fontSize: '11.5px',
+                          fontWeight: 700,
+                          background: '#f5f3ff',
+                          color: '#6d28d9',
+                          border: '1px solid #ddd6fe'
+                        }}
+                      >
+                        Rapido Sharing
+                      </span>
                     )}
                   </td>
                   <td style={{ padding: '11px 14px', textAlign: 'center' }}>
@@ -626,16 +673,25 @@ export default function RapidoSharingPage({ onNavigate }) {
                       <div style={{ fontSize: '11px', color: '#64748b' }}>{row.totalKm} km</div>
                     )}
                   </td>
+                  <td style={{ padding: '11px 14px', textAlign: 'center', whiteSpace: 'nowrap' }}>
+                    {row.loginHoursLabel ? (
+                      <span style={{ fontWeight: 800, color: '#0369a1' }}>{row.loginHoursLabel}</span>
+                    ) : (
+                      <span style={{ color: '#94a3b8' }}>—</span>
+                    )}
+                  </td>
                   <td style={{ padding: '11px 14px', textAlign: 'right', fontWeight: 700, color: '#0f172a' }}>
                     {formatInr(row.grossEarnings)}
                   </td>
                   <td style={{ padding: '11px 14px', textAlign: 'right', color: '#16a34a', fontWeight: 750 }}>
                     <div>{formatInr(row.driverShare)}</div>
-                    <div style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 600 }}>{row.driverSharePercent || 75}%</div>
+                    <div style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 600 }}>{row.driverSharePercent ?? 20}%</div>
                   </td>
                   <td style={{ padding: '11px 14px', textAlign: 'right', color: '#7c3aed', fontWeight: 800 }}>
                     <div>{formatInr(row.sikharShare)}</div>
-                    <div style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 600 }}>{row.sikharSharePercent || 25}%</div>
+                    <div style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 600 }}>
+                      {row.sikharSharePercent ?? 80}%{row.appliedSlab?.label ? ` · ${row.appliedSlab.label}` : ''}
+                    </div>
                   </td>
                   <td style={{ padding: '11px 14px' }}>
                     {hasInv ? (
@@ -782,7 +838,7 @@ export default function RapidoSharingPage({ onNavigate }) {
                   {inspectedDriver.driverName} ({inspectedDriver.driverPhone || 'No Phone'})
                 </h2>
                 <div style={{ fontSize: '12px', color: '#475569', marginTop: '2px' }}>
-                  Vehicle: <strong>{inspectedDriver.vehicleRegistration || '—'}</strong> · {inspectedDriver.leaseNumber ? `Lease ${inspectedDriver.leaseNumber}` : 'Rapido Feed'} ({inspectedDriver.driverSharePercent}/{inspectedDriver.sikharSharePercent})
+                  Vehicle: <strong>{inspectedDriver.vehicleRegistration || '—'}</strong> · {inspectedDriver.leaseNumber ? `Lease ${inspectedDriver.leaseNumber}` : 'Rapido Sharing'} ({inspectedDriver.driverSharePercent}/{inspectedDriver.sikharSharePercent})
                 </div>
               </div>
               <button
@@ -807,11 +863,18 @@ export default function RapidoSharingPage({ onNavigate }) {
 
             {/* Modal Body */}
             <div style={{ padding: '18px 20px', overflowY: 'auto' }}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '10px', marginBottom: '16px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))', gap: '10px', marginBottom: '16px' }}>
                 <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '10px 12px' }}>
                   <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>Total Trips</div>
                   <div style={{ fontSize: '19px', fontWeight: 850, color: '#0f172a', marginTop: '3px' }}>{inspectedDriver.tripCount || 0}</div>
                   <div style={{ fontSize: '11px', color: '#64748b' }}>{inspectedDriver.totalKm || 0} km covered</div>
+                </div>
+                <div style={{ background: '#f0f9ff', border: '1px solid #bae6fd', borderRadius: '10px', padding: '10px 12px' }}>
+                  <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#0369a1', textTransform: 'uppercase' }}>Login Hours</div>
+                  <div style={{ fontSize: '19px', fontWeight: 850, color: '#0c4a6e', marginTop: '3px' }}>{inspectedDriver.loginHoursLabel || '—'}</div>
+                  <div style={{ fontSize: '11px', color: '#0369a1' }}>
+                    {inspectedDriver.loginHoursLabel ? 'Reported by Rapido API' : 'Not sent by API yet'}
+                  </div>
                 </div>
                 <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '10px', padding: '10px 12px' }}>
                   <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#1d4ed8', textTransform: 'uppercase' }}>Total Today Gross</div>

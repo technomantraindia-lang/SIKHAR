@@ -1,15 +1,157 @@
 {
   "summary": {
-    "totalLeases": 12,
-    "activeLeases": 5,
+    "totalLeases": 14,
+    "activeLeases": 4,
     "pendingActivation": 5,
-    "endedLeases": 2,
+    "endedLeases": 5,
     "fixedLeases": 3,
-    "revenueShareLeases": 9,
-    "totalEscrowDeposits": 13200,
+    "revenueShareLeases": 11,
+    "totalEscrowDeposits": 13202,
     "pendingEscrowDeposits": 36000
   },
   "leases": [
+    {
+      "id": "ORD-26-851565",
+      "leaseNumber": "LSE-2026-0014",
+      "customerName": "Chandan Mishra",
+      "customerPhone": "7269000192",
+      "customerId": "CUST-26-51566",
+      "driverId": "drv-20",
+      "driverName": "Chandan Mishra",
+      "driverPhone": "7269000192",
+      "aadhaar": "246569514514",
+      "drivingLicence": "UP72 20220006280",
+      "address": "",
+      "referenceName": "",
+      "referencePhone": "",
+      "vehicleRegistration": "HR55AZ5576",
+      "vehicleModel": "Maruti Suzuki CNG",
+      "vehicleType": "CNG",
+      "dealType": "Revenue Share",
+      "billingFrequency": "Daily",
+      "rateAmount": 0,
+      "rateDisplay": "4 Daily Earning Slabs",
+      "taxPercent": 5,
+      "driverSharePercent": 75,
+      "sikharSharePercent": 25,
+      "revenueSlabs": [
+        {
+          "minAmount": 0,
+          "maxAmount": 2499,
+          "driverPercent": 20,
+          "sikharPercent": 80
+        },
+        {
+          "minAmount": 2500,
+          "maxAmount": 2999,
+          "driverPercent": 25,
+          "sikharPercent": 75
+        },
+        {
+          "minAmount": 3000,
+          "maxAmount": 3499,
+          "driverPercent": 28,
+          "sikharPercent": 72
+        },
+        {
+          "minAmount": 3500,
+          "maxAmount": null,
+          "driverPercent": 30,
+          "sikharPercent": 70
+        }
+      ],
+      "rapidoDriverId": null,
+      "securityDeposit": 1,
+      "depositStatus": "Held in Escrow",
+      "depositPaid": 1,
+      "depositPending": 0,
+      "depositReceipt": "0",
+      "agreementVersion": "v1.0 (Executed)",
+      "agreementSigned": true,
+      "signedDate": "2026-12-14T06:47:31.566Z",
+      "startDate": "2026-12-14",
+      "endDate": "2027-03-31",
+      "status": "Active",
+      "invoiceSchedule": "Rapido API Settlement Feed Sync",
+      "lastInvoiceId": "INV-26-2166401",
+      "walletChargeApplied": false,
+      "walletChargeStatus": "Revenue Share",
+      "walletDeducted": 0,
+      "walletPending": 0,
+      "notes": "Rapido revenue share agreement."
+    },
+    {
+      "id": "ORD-26-497194",
+      "leaseNumber": "LSE-2026-0013",
+      "customerName": "Nitin Gupta",
+      "customerPhone": "7037060390",
+      "customerId": "CUST-26-97194",
+      "driverId": "drv-19",
+      "driverName": "Nitin Gupta",
+      "driverPhone": "7037060390",
+      "aadhaar": "751700237093",
+      "drivingLicence": "UP83 20210004816",
+      "address": "",
+      "referenceName": "",
+      "referencePhone": "",
+      "vehicleRegistration": "HR55AZ5576",
+      "vehicleModel": "Maruti Suzuki CNG",
+      "vehicleType": "CNG",
+      "dealType": "Revenue Share",
+      "billingFrequency": "Daily",
+      "rateAmount": 0,
+      "rateDisplay": "4 Daily Earning Slabs",
+      "taxPercent": 5,
+      "driverSharePercent": 75,
+      "sikharSharePercent": 25,
+      "revenueSlabs": [
+        {
+          "minAmount": 0,
+          "maxAmount": 2499,
+          "driverPercent": 20,
+          "sikharPercent": 80
+        },
+        {
+          "minAmount": 2500,
+          "maxAmount": 2999,
+          "driverPercent": 25,
+          "sikharPercent": 75
+        },
+        {
+          "minAmount": 3000,
+          "maxAmount": 3499,
+          "driverPercent": 28,
+          "sikharPercent": 72
+        },
+        {
+          "minAmount": 3500,
+          "maxAmount": null,
+          "driverPercent": 30,
+          "sikharPercent": 70
+        }
+      ],
+      "rapidoDriverId": null,
+      "securityDeposit": 1,
+      "depositStatus": "Held in Escrow",
+      "depositPaid": 1,
+      "depositPending": 0,
+      "depositReceipt": "556676656789",
+      "agreementVersion": "v1.0 (Executed)",
+      "agreementSigned": true,
+      "signedDate": "2026-12-13T11:31:37.194Z",
+      "startDate": "2026-12-13",
+      "endDate": "2027-03-31",
+      "status": "Ended",
+      "invoiceSchedule": "Rapido API Settlement Feed Sync",
+      "lastInvoiceId": "INV-26-9799101",
+      "walletChargeApplied": false,
+      "walletChargeStatus": "Revenue Share",
+      "walletDeducted": 0,
+      "walletPending": 0,
+      "notes": "Rapido revenue share agreement.",
+      "endedAt": "2026-12-14T06:45:02.842Z",
+      "endReason": "Ended by Administrator"
+    },
     {
       "id": "ORD-26-258873",
       "leaseNumber": "LSE-2026-0012",
@@ -135,14 +277,16 @@
       "signedDate": "2026-12-10T08:56:07.104Z",
       "startDate": "2026-12-09",
       "endDate": "2027-03-31",
-      "status": "Active",
+      "status": "Ended",
       "invoiceSchedule": "Rapido API Settlement Feed Sync",
-      "lastInvoiceId": "INV-26-967188",
+      "lastInvoiceId": "INV-26-9769101",
       "walletChargeApplied": false,
       "walletChargeStatus": "Revenue Share",
       "walletDeducted": 0,
       "walletPending": 0,
-      "notes": "Rapido revenue share agreement."
+      "notes": "Rapido revenue share agreement.",
+      "endedAt": "2026-12-13T11:27:40.685Z",
+      "endReason": "Ended by Administrator"
     },
     {
       "id": "ORD-26-423184",
@@ -260,7 +404,7 @@
       "endDate": "2026-12-18",
       "status": "Active",
       "invoiceSchedule": "Daily Debit on Billing Date",
-      "lastInvoiceId": "INV-26-9766101",
+      "lastInvoiceId": "INV-26-2164801",
       "walletChargeApplied": true,
       "walletChargeStatus": "Paid from Wallet",
       "walletDeducted": 300,
@@ -455,14 +599,16 @@
       "signedDate": "2026-12-09T06:52:29.338Z",
       "startDate": "2026-12-09",
       "endDate": "2026-12-11",
-      "status": "Active",
+      "status": "Ended",
       "invoiceSchedule": "Daily Debit on Billing Date",
       "lastInvoiceId": "INV-26-9766402",
       "walletChargeApplied": true,
       "walletChargeStatus": "Paid from Wallet",
       "walletDeducted": 1000,
       "walletPending": 0,
-      "notes": "Fixed commercial fleet lease agreement."
+      "notes": "Fixed commercial fleet lease agreement.",
+      "endedAt": "2026-12-11T18:44:57.581Z",
+      "endReason": "Lease end date reached"
     },
     {
       "id": "ORD-26-511886",
@@ -641,6 +787,60 @@
       "walletDeducted": 0,
       "walletPending": 0,
       "notes": "Rapido revenue share agreement."
+    }
+  ],
+  "leaves": [
+    {
+      "id": "LV-26-240644",
+      "leaseId": "ORD-26-079318",
+      "leaseNumber": "LSE-2026-0009",
+      "driverId": "drv-16",
+      "driverName": "parth",
+      "driverPhone": "9687412568",
+      "vehicleRegistration": "HR55BD6737",
+      "dealType": "Fixed Lease",
+      "dailyRate": 300,
+      "startDate": "2026-12-17",
+      "endDate": "2026-12-17",
+      "dates": [
+        "2026-12-17"
+      ],
+      "daysCount": 1,
+      "reason": "Driver Absent",
+      "notes": "",
+      "status": "Approved",
+      "source": "admin",
+      "requestedAt": "2026-12-16T09:27:20.644Z",
+      "reviewedAt": "2026-12-16T09:27:20.644Z",
+      "reviewedBy": "Fleet Admin",
+      "adminNote": "Marked absent / leave by Fleet Admin — lease rent exempted.",
+      "waivedAmount": 300
+    },
+    {
+      "id": "LV-26-075617",
+      "leaseId": "ORD-26-079318",
+      "leaseNumber": "LSE-2026-0009",
+      "driverId": "drv-16",
+      "driverName": "parth",
+      "driverPhone": "9687412568",
+      "vehicleRegistration": "HR55BD6737",
+      "dealType": "Fixed Lease",
+      "dailyRate": 300,
+      "startDate": "2026-12-15",
+      "endDate": "2026-12-15",
+      "dates": [
+        "2026-12-15"
+      ],
+      "daysCount": 1,
+      "reason": "Personal / Family",
+      "notes": "testing this",
+      "status": "Approved",
+      "source": "driver",
+      "requestedAt": "2026-12-14T11:34:35.617Z",
+      "reviewedAt": "2026-12-14T11:48:17.568Z",
+      "reviewedBy": "Fleet Admin",
+      "adminNote": "",
+      "waivedAmount": 300
     }
   ]
 }

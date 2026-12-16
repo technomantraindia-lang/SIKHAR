@@ -429,7 +429,7 @@ Notice: This is an authorized digital certificate copy for commercial driver ope
         {/* 4 KYC Badges Grid */}
         <div style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))',
           gap: '12px'
         }}>
 

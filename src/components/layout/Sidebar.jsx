@@ -17,7 +17,9 @@ import {
   ArrowLeftRight,
   Plus,
   Wallet,
-  AlertTriangle
+  AlertTriangle,
+  Calendar,
+  Zap
 } from '../common/Icons';
 
 // Grouped Menu Sections matching User Flow
@@ -26,6 +28,7 @@ const MENU_SECTIONS = [
     title: 'OPERATIONS',
     items: [
       { id: 'dashboard', label: 'Dashboard', icon: Home, hasSubmenu: false },
+      { id: 'rapido-dashboard', label: 'Rapido Dashboard', icon: Zap, hasSubmenu: false },
       { id: 'fleet', label: 'Fleet Control Tower', icon: Truck, hasSubmenu: false },
       { id: 'drivers', label: 'Drivers', icon: Users, hasSubmenu: false },
       {
@@ -39,6 +42,7 @@ const MENU_SECTIONS = [
         ]
       },
       { id: 'bookings', label: 'Bookings / Leases', icon: FileText, hasSubmenu: false },
+      { id: 'driver-leaves', label: 'Driver Leaves', icon: Calendar, hasSubmenu: false },
       { id: 'invoices', label: 'Rental Invoices', icon: Receipt, hasSubmenu: false },
       { id: 'generate-invoice', label: 'Generate Invoice', icon: Plus, hasSubmenu: false },
       { id: 'wallet', label: 'Wallet Health', icon: Wallet, hasSubmenu: false },

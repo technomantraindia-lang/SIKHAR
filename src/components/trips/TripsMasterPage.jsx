@@ -501,9 +501,9 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
 
         <div className="vm-stat-pill">
           <span className="pulse-dot cyan" />
-          <span className="vm-stat-label">Sikhar Retained (25%):</span>
+          <span className="vm-stat-label">Sikhar Retained:</span>
           <strong className="vm-stat-value cyan">{formatInr(kpis.sikharShare)}</strong>
-          <span className="vm-stat-sub">(Driver 75%: {formatInr(kpis.driverEarnings)})</span>
+          <span className="vm-stat-sub">(Driver Share: {formatInr(kpis.driverEarnings)})</span>
         </div>
       </div>
 

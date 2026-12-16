@@ -6,9 +6,11 @@ import {
   RefreshCw,
   Printer
 } from '../common/Icons';
+import sikharLogo from '../../assets/image copy 4.png';
 import {
   fetchDriverInvoicesApi,
   fetchDriverRentalSummaryApi,
+  payInvoiceWalletApi,
   payInvoiceRazorpayDemoApi
 } from '../../services/api';
 import { getInvoiceChargeInfo } from '../../utils/invoiceChargeLabel';
@@ -86,6 +88,41 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
     }
   };
 
+  const handlePayFromWallet = async (inv) => {
+    if (!inv) return;
+    const id = inv.id || inv.invoiceNumber;
+    const due = Number(
+      inv.balanceDue !== undefined
+        ? inv.balanceDue
+        : Number(inv.totalAmount || 0) - Number(inv.amountPaid || 0)
+    );
+    if (due <= 0) return;
+    if (!window.confirm(`Pay ${formatInr(due)} for invoice ${inv.invoiceNumber || id} to Sikhar using your Spendable Wallet?`)) {
+      return;
+    }
+    try {
+      setPayingId(id);
+      setPayNotice(null);
+      const res = await payInvoiceWalletApi(id, due);
+      setPayNotice({
+        type: 'success',
+        text: res?.message || `Paid ${formatInr(due)} to Sikhar from Spendable Wallet.`
+      });
+      await loadLiveInvoices();
+      if (selectedInvoice && (selectedInvoice.id === inv.id || selectedInvoice.invoiceNumber === inv.invoiceNumber)) {
+        setSelectedInvoice(res?.data || null);
+      }
+      if (onRefresh) await onRefresh();
+    } catch (err) {
+      setPayNotice({
+        type: 'error',
+        text: err.message || 'Wallet payment failed.'
+      });
+    } finally {
+      setPayingId(null);
+    }
+  };
+
   const handleDownloadInvoicePdf = (inv) => {
     if (!inv) return;
     const invNo = inv.invoiceNumber || inv.id;
@@ -100,34 +137,52 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
       return;
     }
 
+    const rm = inv.rapidoMeta || {};
+    const hasRapidoMeta = inv.source === 'rapido-sharing' || Boolean(inv.rapidoMeta);
+    const gross = Number(rm.grossEarnings || 0);
+    const dShare = Number(rm.driverShare || 0);
+    const sShare = Number(rm.sikharShare ?? total);
+    const dPct = rm.driverSharePercent ?? (gross > 0 ? Math.round((dShare / gross) * 100) : 20);
+    const sPct = rm.sikharSharePercent ?? (gross > 0 ? Math.round((sShare / gross) * 100) : 80);
+    const slabLabel = rm.appliedSlab?.label || `Slab (${dPct}% / ${sPct}%)`;
+    const tripCount = Number(rm.tripCount || 0);
+
+    const resolvedLogoSrc = String(sikharLogo).startsWith('data:') || String(sikharLogo).startsWith('http')
+      ? sikharLogo
+      : `${window.location.origin}${sikharLogo}`;
+
     const html = `<!doctype html>
 <html>
 <head>
   <meta charset="utf-8" />
   <title>Invoice ${invNo} - Sikhar Fleet</title>
   <style>
-    body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; margin: 0; padding: 28px; background: #ffffff; }
-    .sheet { max-width: 780px; margin: 0 auto; border: 1px solid #cbd5e1; border-radius: 10px; padding: 28px; }
-    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 16px; margin-bottom: 20px; gap: 16px; }
-    .corp { font-size: 20px; font-weight: 800; margin: 0 0 6px; }
-    .meta { font-size: 12px; color: #475569; line-height: 1.5; }
+    body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; margin: 0; padding: 24px; background: #ffffff; }
+    .sheet { max-width: 800px; margin: 0 auto; border: 1px solid #cbd5e1; border-radius: 14px; overflow: hidden; }
+    .header { background: #0f2744; color: #ffffff; display: flex; justify-content: space-between; align-items: flex-start; padding: 24px 28px; gap: 16px; }
+    .corp { font-size: 19px; font-weight: 800; margin: 0 0 5px; }
+    .meta { font-size: 11.5px; color: #cbd5e1; line-height: 1.5; }
     .badge { text-align: right; }
-    .badge-title { display: inline-block; background: #0f172a; color: #fff; font-size: 11px; font-weight: 800; padding: 4px 10px; border-radius: 4px; letter-spacing: 0.06em; }
-    .badge-no { display: block; font-size: 17px; font-weight: 800; margin-top: 6px; }
-    .badge-date { display: block; font-size: 12px; color: #475569; margin-top: 3px; }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 22px; }
-    .box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px; font-size: 12.5px; line-height: 1.6; }
-    .label { font-size: 10.5px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.05em; display: block; margin-bottom: 4px; }
-    table { width: 100%; border-collapse: collapse; margin-bottom: 20px; font-size: 13px; }
-    th { background: #0f172a; color: #ffffff; text-align: left; padding: 10px 12px; font-size: 11.5px; text-transform: uppercase; }
-    td { padding: 12px; border-bottom: 1px solid #e2e8f0; }
-    .totals { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
-    .stamp { border: 2px solid ${isPaid ? '#16a34a' : '#dc2626'}; color: ${isPaid ? '#15803d' : '#dc2626'}; border-radius: 8px; padding: 10px 16px; font-weight: 800; font-size: 13px; }
-    .summary { min-width: 260px; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; }
-    .row { display: flex; justify-content: space-between; padding: 9px 12px; font-size: 13px; border-bottom: 1px solid #f1f5f9; }
+    .badge-title { display: inline-block; background: rgba(255,255,255,0.16); color: #7dd3fc; font-size: 10.5px; font-weight: 800; padding: 4px 10px; border-radius: 999px; letter-spacing: 0.06em; }
+    .badge-no { display: block; font-size: 18px; font-weight: 800; margin-top: 6px; font-family: monospace; }
+    .badge-date { display: block; font-size: 11.5px; color: #cbd5e1; margin-top: 3px; }
+    .body { padding: 24px 28px; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 18px; }
+    .box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 14px; font-size: 12.5px; line-height: 1.6; }
+    .label { font-size: 10px; font-weight: 800; color: #64748b; text-transform: uppercase; letter-spacing: 0.06em; display: block; margin-bottom: 4px; }
+    .slab-box { background: #f5f3ff; border: 1px solid #ddd6fe; border-radius: 10px; padding: 14px; margin-bottom: 18px; }
+    .slab-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; }
+    .slab-stat { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 18px; font-size: 13px; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; }
+    th { background: #0f172a; color: #ffffff; text-align: left; padding: 11px 14px; font-size: 11px; text-transform: uppercase; }
+    td { padding: 13px 14px; border-bottom: 1px solid #e2e8f0; }
+    .totals { display: flex; justify-content: space-between; align-items: stretch; gap: 16px; }
+    .stamp { flex: 1; border: 1px solid ${isPaid ? '#bbf7d0' : '#fed7aa'}; background: ${isPaid ? '#f0fdf4' : '#fff7ed'}; color: ${isPaid ? '#15803d' : '#c2410c'}; border-radius: 10px; padding: 14px 16px; font-weight: 800; font-size: 13px; }
+    .summary { min-width: 280px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; }
+    .row { display: flex; justify-content: space-between; padding: 10px 14px; font-size: 13px; border-bottom: 1px solid #e2e8f0; }
     .row:last-child { border-bottom: none; }
-    .row.total { background: #f8fafc; font-weight: 800; font-size: 14px; }
-    .footer { margin-top: 26px; padding-top: 12px; border-top: 1px dashed #cbd5e1; font-size: 11px; color: #64748b; text-align: center; }
+    .row.total { font-weight: 800; font-size: 14px; }
+    .footer { margin-top: 22px; padding-top: 12px; border-top: 1px dashed #cbd5e1; font-size: 11px; color: #64748b; text-align: center; }
     @media print { body { padding: 0; } .sheet { border: none; } }
   </style>
 </head>
@@ -135,7 +190,10 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
   <div class="sheet">
     <div class="header">
       <div>
-        <h1 class="corp">SIKHAR FLEET PRIVATE LIMITED</h1>
+        <div style="display:inline-flex;align-items:center;background:#ffffff;padding:6px 12px;border-radius:9px;margin-bottom:10px;">
+          <img src="${resolvedLogoSrc}" alt="Sikhar Fleet" style="height:32px;width:auto;display:block;object-fit:contain;" />
+        </div>
+        <h1 class="corp">SIKHAR <span style="color:#38bdf8;">FLEET</span> PRIVATE LIMITED</h1>
         <div class="meta">
           CIN: U60200HR2026PTC099882 · GSTIN: 06AAACS8899F1ZU<br/>
           Central Operations Hub: Sector 44, Gurgaon, Haryana - 122003<br/>
@@ -150,60 +208,84 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
       </div>
     </div>
 
-    <div class="grid">
-      <div class="box">
-        <span class="label">Billed To (Driver / Lessee)</span>
-        <strong>${inv.driverName || inv.customerName || driver.name || 'Driver'}</strong><br/>
-        Mobile: ${inv.driverPhone || driver.phone || '—'}<br/>
-        Driver ID: ${inv.driverId || driver.id || '—'}<br/>
-        Address: ${driver.address || 'Delhi NCR Operations Hub'}
+    <div class="body">
+      <div class="grid">
+        <div class="box">
+          <span class="label">Billed To (Driver / Lessee)</span>
+          <strong>${inv.driverName || inv.customerName || driver.name || 'Driver'}</strong><br/>
+          Mobile: ${inv.driverPhone || driver.phone || '—'}<br/>
+          Driver ID: ${inv.driverId || driver.id || '—'}<br/>
+          Address: ${driver.address || 'Delhi NCR Operations Hub'}
+        </div>
+        <div class="box">
+          <span class="label">Vehicle &amp; Lease Details</span>
+          <strong>${inv.vehicleRegistration || driver.vehicle?.registration || '—'}</strong><br/>
+          Model: ${inv.vehicleModel || driver.vehicle?.model || 'Commercial Fleet Vehicle'}<br/>
+          Agreement: ${inv.leaseNumber || 'Standard Lease'} (${inv.dealType || 'Commercial Lease'})<br/>
+          Billing Period: ${inv.period || inv.invoiceDate || 'Daily'}
+        </div>
       </div>
-      <div class="box">
-        <span class="label">Vehicle &amp; Lease Details</span>
-        <strong>${inv.vehicleRegistration || driver.vehicle?.registration || '—'}</strong><br/>
-        Model: ${inv.vehicleModel || driver.vehicle?.model || 'Commercial Fleet Vehicle'}<br/>
-        Agreement: ${inv.leaseNumber || 'Standard Lease'} (${inv.dealType || 'Commercial Lease'})<br/>
-        Billing Period: ${inv.period || inv.invoiceDate || 'Daily'}
-      </div>
-    </div>
 
-    <table>
-      <thead>
-        <tr>
-          <th>#</th>
-          <th>Description</th>
-          <th>HSN / SAC</th>
-          <th style="text-align:right;">Amount (₹)</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <td>1</td>
-          <td>
-            <strong>${chargeInfo.title}</strong><br/>
-            <span style="font-size:11.5px;color:#334155;">${chargeInfo.detail}</span><br/>
-            <span style="font-size:11px;color:#64748b;">${inv.notes || `Vehicle ${inv.vehicleRegistration || driver.vehicle?.registration || ''} · ${inv.period || inv.invoiceDate || ''}`}</span>
-          </td>
-          <td>996601</td>
-          <td style="text-align:right;"><strong>${formatInr(total)}</strong></td>
-        </tr>
-      </tbody>
-    </table>
+      ${hasRapidoMeta ? `
+      <div class="slab-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong style="font-size:11.5px;color:#4c1d95;text-transform:uppercase;">Rapido Sharing Slab Breakdown</strong>
+          <span style="font-size:11px;font-weight:700;color:#6d28d9;">${slabLabel}${tripCount > 0 ? ` · ${tripCount} Trips` : ''}</span>
+        </div>
+        <div class="slab-grid">
+          <div class="slab-stat"><div style="font-size:10px;color:#64748b;font-weight:700;">TOTAL GROSS FARE</div><strong style="font-size:15px;">${formatInr(gross)}</strong></div>
+          <div class="slab-stat"><div style="font-size:10px;color:#15803d;font-weight:700;">DRIVER SHARE (${dPct}%)</div><strong style="font-size:15px;color:#15803d;">${formatInr(dShare)}</strong></div>
+          <div class="slab-stat"><div style="font-size:10px;color:#1d4ed8;font-weight:700;">PAYABLE TO SIKHAR (${sPct}%)</div><strong style="font-size:15px;color:#1d4ed8;">${formatInr(sShare)}</strong></div>
+        </div>
+      </div>` : ''}
 
-    <div class="totals">
-      <div class="stamp">
-        ${isPaid ? 'PAID &amp; SETTLED' : 'PAYMENT PENDING'}<br/>
-        <span style="font-size:11px;font-weight:600;">${inv.paymentMethod || (isPaid ? 'Settled' : 'Awaiting Payment')}</span>
-      </div>
-      <div class="summary">
-        <div class="row total"><span>Total Invoice Amount</span><span>${formatInr(total)}</span></div>
-        <div class="row" style="color:#15803d;"><span>Amount Paid</span><span>${formatInr(paid)}</span></div>
-        <div class="row" style="color:${due > 0 ? '#dc2626' : '#15803d'};font-weight:700;"><span>Balance Due</span><span>${formatInr(due)}</span></div>
-      </div>
-    </div>
+      <table>
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Description</th>
+            <th>HSN / SAC</th>
+            <th style="text-align:right;">Payable to Sikhar (₹)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>1</td>
+            <td>
+              <strong>${chargeInfo.title}</strong><br/>
+              <span style="font-size:11.5px;color:#334155;">${chargeInfo.detail}</span><br/>
+              <span style="font-size:11px;color:#64748b;">${inv.notes || `Vehicle ${inv.vehicleRegistration || driver.vehicle?.registration || ''} · ${inv.period || inv.invoiceDate || ''}`}</span>
+            </td>
+            <td>996601</td>
+            <td style="text-align:right;">
+              <strong style="display:block;">${formatInr(total)}</strong>
+              <span style="font-size:11px;color:#64748b;font-weight:600;">${hasRapidoMeta ? 'As per Slab · No Extra GST' : 'GST Added'}</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
 
-    <div class="footer">
-      This is a computer-generated invoice from Sikhar Fleet Operations Terminal and requires no physical signature.
+      <div class="totals">
+        <div class="stamp">
+          ${isPaid ? 'PAID &amp; SETTLED' : 'PAYABLE TO SIKHAR'}<br/>
+          <span style="font-size:11.5px;font-weight:500;color:#475569;">${inv.paymentMethod ? `Settled via ${inv.paymentMethod}` : 'Pay via Spendable Wallet or Razorpay'}</span>
+        </div>
+        <div class="summary">
+          <div class="row total" style="align-items:flex-start;">
+            <div>
+              <span>Total Payable to Sikhar</span>
+              <div style="font-size:11px;font-weight:600;color:#64748b;">${hasRapidoMeta ? 'As per Slab · No Extra GST' : 'GST Added'}</div>
+            </div>
+            <span>${formatInr(total)}</span>
+          </div>
+          <div class="row" style="color:#15803d;"><span>Amount Paid</span><span>${formatInr(paid)}</span></div>
+          <div class="row" style="color:${due > 0 ? '#dc2626' : '#15803d'};font-weight:700;"><span>Balance Payable to Sikhar</span><span>${formatInr(due)}</span></div>
+        </div>
+      </div>
+
+      <div class="footer">
+        Payable to Sikhar Fleet Private Limited (GST Added) · SAC Code 996601 · Computer Generated Invoice
+      </div>
     </div>
   </div>
   <script>window.onload = function() { window.print(); };</script>
@@ -344,17 +426,33 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
             )}
           </div>
 
-          <div style={{ background: '#f5f3ff', border: '1px solid #ddd6fe', borderRadius: '10px', padding: '12px' }}>
-            <div style={{ fontSize: '11px', fontWeight: 750, color: '#6d28d9', textTransform: 'uppercase' }}>
-              Today&apos;s Rapido Earnings ({rentalSummary.rapidoSummary?.today?.tripCount || 0} trips)
+          {String(rentalSummary?.activeLease?.dealType || driver.deal?.type || '').toLowerCase().includes('revenue') ? (
+            <div style={{ background: '#f5f3ff', border: '1px solid #ddd6fe', borderRadius: '10px', padding: '12px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 750, color: '#6d28d9', textTransform: 'uppercase' }}>
+                Today&apos;s Rapido Earnings ({rentalSummary.rapidoSummary?.today?.tripCount || 0} trips)
+              </div>
+              <div style={{ fontSize: '15px', fontWeight: 850, color: '#4c1d95', marginTop: '4px' }}>
+                ₹{Number(rentalSummary.rapidoSummary?.today?.grossEarnings || 0).toLocaleString('en-IN')} Gross
+              </div>
+              <div style={{ fontSize: '12px', color: '#5b21b6', marginTop: '2px' }}>
+                Your {rentalSummary.rapidoSummary?.driverSharePercent || 75}%: <strong>₹{Number(rentalSummary.rapidoSummary?.today?.driverShare || 0).toLocaleString('en-IN')}</strong> · Sikhar {rentalSummary.rapidoSummary?.sikharSharePercent || 25}%: <strong>₹{Number(rentalSummary.rapidoSummary?.today?.sikharShare || 0).toLocaleString('en-IN')}</strong>
+              </div>
             </div>
-            <div style={{ fontSize: '15px', fontWeight: 850, color: '#4c1d95', marginTop: '4px' }}>
-              ₹{Number(rentalSummary.rapidoSummary?.today?.grossEarnings || 0).toLocaleString('en-IN')} Gross
+          ) : (
+            <div style={{ background: rentalSummary.todayOnLeave ? '#fef2f2' : '#f0fdf4', border: `1px solid ${rentalSummary.todayOnLeave ? '#fecaca' : '#bbf7d0'}`, borderRadius: '10px', padding: '12px' }}>
+              <div style={{ fontSize: '11px', fontWeight: 750, color: rentalSummary.todayOnLeave ? '#b91c1c' : '#15803d', textTransform: 'uppercase' }}>
+                Fixed Lease Rate &amp; Leave Status
+              </div>
+              <div style={{ fontSize: '15px', fontWeight: 850, color: '#0f172a', marginTop: '4px' }}>
+                ₹{Number(rentalSummary.activeLease?.rateAmount || rentalSummary.activeLease?.dailyRate || 0).toLocaleString('en-IN')} / day
+              </div>
+              <div style={{ fontSize: '12px', color: rentalSummary.todayOnLeave ? '#b91c1c' : '#166534', marginTop: '2px', fontWeight: 650 }}>
+                {rentalSummary.todayOnLeave
+                  ? 'On Approved Leave Today · No Rent Cut'
+                  : `${(rentalSummary.approvedLeaveDates || []).length} Approved Leave Day(s)`}
+              </div>
             </div>
-            <div style={{ fontSize: '12px', color: '#5b21b6', marginTop: '2px' }}>
-              Your {rentalSummary.rapidoSummary?.driverSharePercent || 75}%: <strong>₹{Number(rentalSummary.rapidoSummary?.today?.driverShare || 0).toLocaleString('en-IN')}</strong> · Sikhar {rentalSummary.rapidoSummary?.sikharSharePercent || 25}%: <strong>₹{Number(rentalSummary.rapidoSummary?.today?.sikharShare || 0).toLocaleString('en-IN')}</strong>
-            </div>
-          </div>
+          )}
 
           <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '10px', padding: '12px' }}>
             <div style={{ fontSize: '11px', fontWeight: 750, color: '#1d4ed8', textTransform: 'uppercase' }}>
@@ -434,7 +532,7 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
                 <th style={{ padding: '10px 12px' }}>Invoice ID</th>
                 <th style={{ padding: '10px 12px' }}>Billing Date</th>
                 <th style={{ padding: '10px 12px' }}>Vehicle Plate</th>
-                <th style={{ padding: '10px 12px' }}>Total Amount</th>
+                <th style={{ padding: '10px 12px' }}>Payable to Sikhar</th>
                 <th style={{ padding: '10px 12px' }}>Status</th>
                 <th style={{ padding: '10px 12px', textAlign: 'right' }}>Actions</th>
               </tr>
@@ -480,9 +578,17 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
                       </span>
                     </td>
                     <td style={{ padding: '12px' }}>
-                      <strong style={{ color: '#0f172a', fontSize: '14px' }}>
+                      <strong style={{ color: '#0f172a', fontSize: '14px', display: 'block' }}>
                         {formatInr(total)}
                       </strong>
+                      {inv.rapidoMeta?.grossEarnings > 0 && (
+                        <span style={{ display: 'block', fontSize: '11px', color: '#475569', fontWeight: 600 }}>
+                          Total Gross: {formatInr(inv.rapidoMeta.grossEarnings)}
+                        </span>
+                      )}
+                      <span style={{ display: 'block', fontSize: '11px', color: '#64748b', fontWeight: 600 }}>
+                        {inv.source === 'rapido-sharing' || inv.rapidoMeta ? 'As per Slab · No Extra GST' : 'GST Added'}
+                      </span>
                       {isPartial && (
                         <span style={{ display: 'block', fontSize: '11px', color: '#ea580c', fontWeight: 650 }}>
                           Remaining Due: ₹{due.toLocaleString('en-IN')}
@@ -504,23 +610,42 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
                     <td style={{ padding: '12px', textAlign: 'right' }}>
                       <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                         {!isPaid && due > 0 && (
-                          <button
-                            type="button"
-                            disabled={payingId === (inv.id || inv.invoiceNumber)}
-                            onClick={() => { setRazorpayMode('UPI'); setRazorpayTarget(inv); }}
-                            style={{
-                              padding: '5px 10px',
-                              background: '#072654',
-                              color: '#ffffff',
-                              border: 'none',
-                              borderRadius: '6px',
-                              fontSize: '11.5px',
-                              fontWeight: 750,
-                              cursor: 'pointer'
-                            }}
-                          >
-                            Pay via Razorpay
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              disabled={payingId === (inv.id || inv.invoiceNumber)}
+                              onClick={() => handlePayFromWallet(inv)}
+                              style={{
+                                padding: '5px 10px',
+                                background: '#2563eb',
+                                color: '#ffffff',
+                                border: 'none',
+                                borderRadius: '6px',
+                                fontSize: '11.5px',
+                                fontWeight: 750,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              Pay via Wallet
+                            </button>
+                            <button
+                              type="button"
+                              disabled={payingId === (inv.id || inv.invoiceNumber)}
+                              onClick={() => { setRazorpayMode('UPI'); setRazorpayTarget(inv); }}
+                              style={{
+                                padding: '5px 10px',
+                                background: '#072654',
+                                color: '#ffffff',
+                                border: 'none',
+                                borderRadius: '6px',
+                                fontSize: '11.5px',
+                                fontWeight: 750,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              Pay via Razorpay
+                            </button>
+                          </>
                         )}
                         <button
                           type="button"
@@ -638,7 +763,12 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
                 </div>
 
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: '8px', borderTop: '1px solid #f1f5f9', marginBottom: '10px' }}>
-                  <span style={{ fontSize: '12px', color: '#64748b' }}>Total Invoice</span>
+                  <div>
+                    <span style={{ fontSize: '12px', color: '#64748b', display: 'block' }}>Payable to Sikhar</span>
+                    <span style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 600 }}>
+                      {inv.source === 'rapido-sharing' || inv.rapidoMeta ? 'As per Slab · No Extra GST' : 'GST Added'}
+                    </span>
+                  </div>
                   <strong style={{ fontSize: '16px', color: '#0f172a' }}>{formatInr(total)}</strong>
                 </div>
 
@@ -650,25 +780,44 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
                 )}
 
                 {!isPaid && due > 0 && (
-                  <button
-                    type="button"
-                    disabled={payingId === (inv.id || inv.invoiceNumber)}
-                    onClick={() => { setRazorpayMode('UPI'); setRazorpayTarget(inv); }}
-                    style={{
-                      width: '100%',
-                      padding: '10px',
-                      marginBottom: '8px',
-                      background: '#072654',
-                      color: '#ffffff',
-                      border: 'none',
-                      borderRadius: '8px',
-                      fontSize: '13px',
-                      fontWeight: 750,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    {payingId === (inv.id || inv.invoiceNumber) ? 'Processing...' : 'Pay via Razorpay'}
-                  </button>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '8px' }}>
+                    <button
+                      type="button"
+                      disabled={payingId === (inv.id || inv.invoiceNumber)}
+                      onClick={() => handlePayFromWallet(inv)}
+                      style={{
+                        width: '100%',
+                        padding: '10px',
+                        background: '#2563eb',
+                        color: '#ffffff',
+                        border: 'none',
+                        borderRadius: '8px',
+                        fontSize: '12.5px',
+                        fontWeight: 750,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Pay via Wallet
+                    </button>
+                    <button
+                      type="button"
+                      disabled={payingId === (inv.id || inv.invoiceNumber)}
+                      onClick={() => { setRazorpayMode('UPI'); setRazorpayTarget(inv); }}
+                      style={{
+                        width: '100%',
+                        padding: '10px',
+                        background: '#072654',
+                        color: '#ffffff',
+                        border: 'none',
+                        borderRadius: '8px',
+                        fontSize: '12.5px',
+                        fontWeight: 750,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {payingId === (inv.id || inv.invoiceNumber) ? 'Processing...' : 'Pay via Razorpay'}
+                    </button>
+                  </div>
                 )}
 
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
@@ -873,64 +1022,116 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
               }}
               onClick={(e) => e.stopPropagation()}
             >
-              {/* Corporate Letterhead matching Admin InvoiceDetailPage */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px', paddingBottom: '14px', marginBottom: '16px', borderBottom: '2px solid #0f172a' }}>
-                <div>
-                  <h2 style={{ margin: '0 0 4px', fontSize: '18px', fontWeight: 850, color: '#0f172a' }}>
-                    SIKHAR FLEET PRIVATE LIMITED
+              {/* Executive Corporate Letterhead */}
+              <div className="si-inv-banner" style={{ margin: '-24px -24px 20px -24px', borderRadius: '14px 14px 0 0' }}>
+                <div style={{ position: 'relative', zIndex: 2 }}>
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      background: '#ffffff',
+                      padding: '6px 12px',
+                      borderRadius: '9px',
+                      boxShadow: '0 4px 12px rgba(0, 0, 0, 0.18)',
+                      marginBottom: '10px'
+                    }}
+                  >
+                    <img
+                      src={sikharLogo}
+                      alt="Sikhar Fleet Logo"
+                      style={{ height: '30px', width: 'auto', display: 'block', objectFit: 'contain' }}
+                    />
+                  </div>
+                  <h2 className="si-inv-corp-name">
+                    SIKHAR <span style={{ color: '#38bdf8' }}>FLEET</span> PRIVATE LIMITED
                   </h2>
-                  <div style={{ fontSize: '11.5px', color: '#475569', lineHeight: 1.45 }}>
+                  <div className="si-inv-corp-meta">
                     CIN: U60200HR2026PTC099882 · GSTIN: 06AAACS8899F1ZU<br />
                     Central Operations Hub: Sector 44, Gurgaon, Haryana - 122003<br />
-                    Email: billing@sikharfleet.com · Support: +91 124 498 7700
+                    billing@sikharfleet.com · +91 124 498 7700
                   </div>
                 </div>
-                <div style={{ textAlign: 'right' }}>
-                  <span style={{ display: 'inline-block', background: '#0f172a', color: '#ffffff', fontSize: '10.5px', fontWeight: 800, padding: '3px 9px', borderRadius: '4px', letterSpacing: '0.06em' }}>
-                    RENTAL INVOICE
-                  </span>
-                  <div style={{ fontSize: '16px', fontWeight: 850, color: '#0f172a', marginTop: '4px', fontFamily: 'monospace' }}>
+                <div className="si-inv-meta-right">
+                  <span className="si-inv-type-pill">RENTAL INVOICE</span>
+                  <div className="si-inv-number">
                     {selectedInvoice.invoiceNumber || selectedInvoice.id}
                   </div>
-                  <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '2px' }}>
+                  <div className="si-inv-date-line">
                     Date: {selectedInvoice.invoiceDate || selectedInvoice.date || '—'}
                   </div>
-                  <div style={{ fontSize: '11.5px', color: isPaid ? '#16a34a' : '#ea580c', fontWeight: 700 }}>
+                  <div className="si-inv-date-line" style={{ color: isPaid ? '#86efac' : '#fdba74', fontWeight: 700 }}>
                     Due: {selectedInvoice.dueDate || selectedInvoice.invoiceDate || '—'}
                   </div>
                 </div>
               </div>
 
               {/* Billed To & Vehicle Info Grid */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 240px), 1fr))', gap: '12px', marginBottom: '16px' }}>
-                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px', fontSize: '12px', lineHeight: 1.55 }}>
-                  <span style={{ fontSize: '10px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', display: 'block', marginBottom: '3px' }}>
-                    Billed To (Lessee / Driver)
-                  </span>
-                  <strong style={{ fontSize: '13.5px', color: '#0f172a' }}>{selectedInvoice.driverName || selectedInvoice.customerName || driver.name}</strong><br />
-                  Mobile: {selectedInvoice.driverPhone || driver.phone || '—'}<br />
-                  Driver ID: {selectedInvoice.driverId || driver.id || '—'}<br />
-                  Address: {driver.address || 'Delhi NCR Operations Hub'}
+              <div className="si-inv-parties" style={{ marginBottom: '16px' }}>
+                <div className="si-inv-party-card">
+                  <div className="si-inv-party-kicker">Billed To (Lessee / Driver)</div>
+                  <div className="si-inv-party-title">{selectedInvoice.driverName || selectedInvoice.customerName || driver.name}</div>
+                  <div className="si-inv-kv-list">
+                    <div className="si-inv-kv-row"><span>Mobile</span><strong>{selectedInvoice.driverPhone || driver.phone || '—'}</strong></div>
+                    <div className="si-inv-kv-row"><span>Driver ID</span><strong>{selectedInvoice.driverId || driver.id || '—'}</strong></div>
+                    <div className="si-inv-kv-row"><span>Hub</span><strong>{driver.address || 'Delhi NCR Hub'}</strong></div>
+                  </div>
                 </div>
 
-                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '12px', fontSize: '12px', lineHeight: 1.55 }}>
-                  <span style={{ fontSize: '10px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase', display: 'block', marginBottom: '3px' }}>
-                    Commercial Vehicle &amp; Lease Details
-                  </span>
-                  <strong style={{ fontSize: '13.5px', color: '#0284c7', fontFamily: 'monospace' }}>{selectedInvoice.vehicleRegistration || driver.vehicle?.registration || '—'}</strong><br />
-                  Model: {selectedInvoice.vehicleModel || driver.vehicle?.model || 'Fleet Vehicle'}<br />
-                  Agreement: {selectedInvoice.leaseNumber || 'Commercial Lease'}<br />
-                  Period: {selectedInvoice.period || selectedInvoice.invoiceDate || 'Daily'}
+                <div className="si-inv-party-card">
+                  <div className="si-inv-party-kicker">Vehicle &amp; Lease Details</div>
+                  <div className="si-inv-party-title" style={{ color: '#1d4ed8', fontFamily: 'monospace' }}>
+                    {selectedInvoice.vehicleRegistration || driver.vehicle?.registration || '—'}
+                  </div>
+                  <div className="si-inv-kv-list">
+                    <div className="si-inv-kv-row"><span>Model</span><strong>{selectedInvoice.vehicleModel || driver.vehicle?.model || 'Fleet Vehicle'}</strong></div>
+                    <div className="si-inv-kv-row"><span>Agreement</span><strong>{selectedInvoice.leaseNumber || 'Commercial Lease'}</strong></div>
+                    <div className="si-inv-kv-row"><span>Period</span><strong>{selectedInvoice.period || selectedInvoice.invoiceDate || 'Daily'}</strong></div>
+                  </div>
                 </div>
               </div>
 
-              {/* Line Item Table (Clean - No Taxable Base + GST) */}
-              <div style={{ border: '1px solid #e2e8f0', borderRadius: '8px', overflow: 'hidden', marginBottom: '16px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '9px 12px', background: '#0f172a', fontSize: '11.5px', fontWeight: 750, color: '#ffffff' }}>
+              {/* Rapido Slab Breakdown inside Driver Modal */}
+              {(selectedInvoice.source === 'rapido-sharing' || selectedInvoice.rapidoMeta) && (() => {
+                const rm = selectedInvoice.rapidoMeta || {};
+                const gross = Number(rm.grossEarnings || 0);
+                const dShare = Number(rm.driverShare || 0);
+                const sShare = Number(rm.sikharShare ?? total);
+                const dPct = rm.driverSharePercent ?? (gross > 0 ? Math.round((dShare / gross) * 100) : 20);
+                const sPct = rm.sikharSharePercent ?? (gross > 0 ? Math.round((sShare / gross) * 100) : 80);
+                const slabLabel = rm.appliedSlab?.label || `Slab (${dPct}% / ${sPct}%)`;
+                const tripCount = Number(rm.tripCount || 0);
+
+                return (
+                  <div className="si-inv-slab-box" style={{ marginBottom: '16px' }}>
+                    <div className="si-inv-slab-head">
+                      <span className="si-inv-slab-title">Rapido Slab Settlement</span>
+                      <span className="si-inv-slab-pill">{slabLabel}{tripCount > 0 ? ` · ${tripCount} Trips` : ''}</span>
+                    </div>
+                    <div className="si-inv-slab-grid">
+                      <div className="si-inv-slab-stat">
+                        <div style={{ fontSize: '10px', fontWeight: 700, color: '#64748b' }}>TOTAL GROSS FARE</div>
+                        <div style={{ fontSize: '16px', fontWeight: 850, color: '#0f172a', marginTop: '3px' }}>{formatInr(gross)}</div>
+                      </div>
+                      <div className="si-inv-slab-stat is-driver">
+                        <div style={{ fontSize: '10px', fontWeight: 700, color: '#15803d' }}>DRIVER SHARE ({dPct}%)</div>
+                        <div style={{ fontSize: '16px', fontWeight: 850, color: '#15803d', marginTop: '3px' }}>{formatInr(dShare)}</div>
+                      </div>
+                      <div className="si-inv-slab-stat is-sikhar">
+                        <div style={{ fontSize: '10px', fontWeight: 700, color: '#1d4ed8' }}>PAYABLE TO SIKHAR ({sPct}%)</div>
+                        <div style={{ fontSize: '16px', fontWeight: 850, color: '#1d4ed8', marginTop: '3px' }}>{formatInr(sShare)}</div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Line Item Table (Clean - No GST Breakdown) */}
+              <div style={{ border: '1px solid #e2e8f0', borderRadius: '10px', overflow: 'hidden', marginBottom: '16px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 14px', background: '#0f172a', fontSize: '11.5px', fontWeight: 750, color: '#ffffff' }}>
                   <span>Description</span>
-                  <span>Total (INR)</span>
+                  <span>Payable to Sikhar (INR)</span>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '12px', fontSize: '13px', borderBottom: '1px solid #f1f5f9' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', padding: '14px', fontSize: '13px', borderBottom: '1px solid #f1f5f9' }}>
                   {(() => {
                     const chargeInfo = getInvoiceChargeInfo(selectedInvoice);
                     return (
@@ -945,19 +1146,29 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
                       </div>
                     );
                   })()}
-                  <strong style={{ color: '#0f172a' }}>{formatInr(total)}</strong>
+                  <div style={{ textAlign: 'right' }}>
+                    <strong style={{ color: '#0f172a', display: 'block' }}>{formatInr(total)}</strong>
+                    <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>
+                      {selectedInvoice.source === 'rapido-sharing' || selectedInvoice.rapidoMeta ? 'As per Slab · No Extra GST' : 'GST Added'}
+                    </span>
+                  </div>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 12px', fontSize: '14px', fontWeight: 850, background: '#f8fafc' }}>
-                  <span>Total Invoice Amount</span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', padding: '11px 14px', fontSize: '14px', fontWeight: 850, background: '#f8fafc' }}>
+                  <div>
+                    <span>Total Payable to Sikhar</span>
+                    <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>
+                      {selectedInvoice.source === 'rapido-sharing' || selectedInvoice.rapidoMeta ? 'As per Slab · No Extra GST' : 'GST Added'}
+                    </div>
+                  </div>
                   <span>{formatInr(total)}</span>
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 12px', fontSize: '13px', fontWeight: 750, color: '#16a34a', background: '#f0fdf4' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 14px', fontSize: '13px', fontWeight: 750, color: '#16a34a', background: '#f0fdf4' }}>
                   <span>Amount Paid</span>
                   <span>{formatInr(paid)}</span>
                 </div>
                 {due > 0 && !isPaid && (
-                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 12px', fontSize: '13px', fontWeight: 750, color: '#dc2626', background: '#fef2f2' }}>
-                    <span>Remaining Balance Due</span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 14px', fontSize: '13px', fontWeight: 750, color: '#dc2626', background: '#fef2f2' }}>
+                    <span>Balance Payable to Sikhar</span>
                     <span>{formatInr(due)}</span>
                   </div>
                 )}
@@ -973,10 +1184,48 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
                   fontSize: '11.5px',
                   fontWeight: 800
                 }}>
-                  {isPaid ? `PAID & SETTLED (${selectedInvoice.paymentMethod || 'Settled'})` : 'PAYMENT PENDING'}
+                  {isPaid ? `PAID & SETTLED (${selectedInvoice.paymentMethod || 'Settled'})` : 'PAYABLE TO SIKHAR'}
                 </span>
 
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  {!isPaid && due > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={payingId === (selectedInvoice.id || selectedInvoice.invoiceNumber)}
+                        onClick={() => handlePayFromWallet(selectedInvoice)}
+                        style={{
+                          padding: '8px 14px',
+                          background: '#2563eb',
+                          color: '#ffffff',
+                          border: 'none',
+                          borderRadius: '8px',
+                          fontSize: '12.5px',
+                          fontWeight: 700,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Pay via Wallet
+                      </button>
+                      <button
+                        type="button"
+                        disabled={payingId === (selectedInvoice.id || selectedInvoice.invoiceNumber)}
+                        onClick={() => { setRazorpayMode('UPI'); setRazorpayTarget(selectedInvoice); }}
+                        style={{
+                          padding: '8px 14px',
+                          background: '#072654',
+                          color: '#ffffff',
+                          border: 'none',
+                          borderRadius: '8px',
+                          fontSize: '12.5px',
+                          fontWeight: 700,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Pay via Razorpay
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={() => setSelectedInvoice(null)}
@@ -1011,7 +1260,7 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
                     }}
                   >
                     <Printer size={14} />
-                    <span>Download / Print Invoice PDF</span>
+                    <span>Download / Print PDF</span>
                   </button>
                 </div>
               </div>

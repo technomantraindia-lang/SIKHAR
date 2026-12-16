@@ -19,47 +19,303 @@ function saveFleetData(data) {
   fs.writeFileSync(fleetDataPath, JSON.stringify(data, null, 2), 'utf-8');
 }
 
+function normalizePlate(value) {
+  return String(value || '').trim().toUpperCase().replace(/\s+/g, '');
+}
+
+function normalizeFuelType(value, modelName = '') {
+  const upper = String(value || '').trim().toUpperCase();
+  if (upper === 'CNG') return 'CNG';
+  if (upper === 'EV') return 'EV';
+  return String(modelName || '').toLowerCase().includes('cng') ? 'CNG' : 'EV';
+}
+
+function slugifyCategory(name) {
+  const slug = String(name || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return slug ? `cat-${slug}` : `cat-${Date.now()}`;
+}
+
+function getNormalizedCategories(data) {
+  const map = new Map();
+  const vehicles = Array.isArray(data.vehicles) ? data.vehicles : [];
+
+  const registerCategory = (rawName, rawType, existingId = null) => {
+    const cleanName = String(rawName || '').trim();
+    if (!cleanName) return;
+    const key = cleanName.toLowerCase();
+    const type = normalizeFuelType(rawType, cleanName);
+    if (!map.has(key)) {
+      map.set(key, {
+        id: existingId || slugifyCategory(cleanName),
+        name: cleanName,
+        type,
+        vehicleCount: 0
+      });
+    }
+  };
+
+  if (Array.isArray(data.categories)) {
+    data.categories.forEach((cat) => {
+      registerCategory(cat?.name, cat?.type, cat?.id);
+    });
+  }
+
+  vehicles.forEach((v) => {
+    const catName = String(v?.category || v?.model || '').trim();
+    if (!catName) return;
+    registerCategory(catName, v?.type);
+    const entry = map.get(catName.toLowerCase());
+    if (entry) {
+      entry.vehicleCount += 1;
+    }
+  });
+
+  return Array.from(map.values());
+}
+
+function upsertCategoryRecord(data, rawName, rawType) {
+  const cleanName = String(rawName || '').trim();
+  if (!cleanName) return null;
+  const fuelType = normalizeFuelType(rawType, cleanName);
+  if (!Array.isArray(data.categories)) {
+    data.categories = getNormalizedCategories(data).map(({ id, name, type }) => ({ id, name, type }));
+  }
+  const existing = data.categories.find(
+    (c) => String(c?.name || '').trim().toLowerCase() === cleanName.toLowerCase()
+  );
+  if (existing) {
+    if (rawType) existing.type = fuelType;
+    return existing;
+  }
+  const created = {
+    id: slugifyCategory(cleanName),
+    name: cleanName,
+    type: fuelType,
+    createdAt: new Date().toISOString()
+  };
+  data.categories.push(created);
+  return created;
+}
+
+function recalculateFleetMetrics(data) {
+  const vehicles = Array.isArray(data.vehicles) ? data.vehicles : [];
+  data.summary = data.summary || {};
+  data.summary.totalFleet = vehicles.length;
+  data.summary.metrics = data.summary.metrics || {};
+  const setMetric = (key, label, value) => {
+    data.summary.metrics[key] = { ...(data.summary.metrics[key] || {}), label, value };
+  };
+  setMetric('totalFleet', 'Total Fleet', vehicles.length);
+  setMetric('onRoad', 'On Road', vehicles.filter((v) => v.status === 'On Road' || v.status === 'Allocated').length);
+  setMetric('atWorkshop', 'At Workshop', vehicles.filter((v) => v.status === 'At Workshop').length);
+  setMetric('readyToDeploy', 'Ready to Deploy', vehicles.filter((v) => v.status === 'Ready to Deploy').length);
+  setMetric('breakdown', 'Breakdown', vehicles.filter((v) => v.status === 'Breakdown').length);
+}
+
 // GET /api/fleet - Returns full Fleet Control Tower state
 router.get('/', (req, res) => {
   try {
     const data = getFleetData();
-    const { status, search } = req.query;
+    const { status, search, category } = req.query;
 
-    let filteredVehicles = data.vehicles;
+    let filteredVehicles = Array.isArray(data.vehicles) ? data.vehicles : [];
 
     if (status && status !== 'all') {
       const normalizedStatus = status.toLowerCase();
-      filteredVehicles = filteredVehicles.filter(v => 
-        v.status.toLowerCase().includes(normalizedStatus) ||
-        (normalizedStatus === 'onroad' && (v.status === 'On Road' || v.status === 'Allocated')) ||
-        (normalizedStatus === 'allocated' && (v.status === 'Allocated' || v.allocatedUntil)) ||
-        (normalizedStatus === 'workshop' && v.status === 'At Workshop') ||
-        (normalizedStatus === 'ready' && v.status === 'Ready to Deploy') ||
-        (normalizedStatus === 'breakdown' && v.status === 'Breakdown') ||
-        (normalizedStatus === 'nonops' && (v.status.includes('Non-Ops') || v.status.includes('Leave')))
-      );
+      filteredVehicles = filteredVehicles.filter((v) => {
+        const s = String(v.status || '');
+        const sLower = s.toLowerCase();
+        return (
+          sLower.includes(normalizedStatus) ||
+          (normalizedStatus === 'onroad' && (s === 'On Road' || s === 'Allocated')) ||
+          (normalizedStatus === 'allocated' && (s === 'Allocated' || v.allocatedUntil)) ||
+          (normalizedStatus === 'workshop' && s === 'At Workshop') ||
+          (normalizedStatus === 'ready' && s === 'Ready to Deploy') ||
+          (normalizedStatus === 'breakdown' && s === 'Breakdown') ||
+          (normalizedStatus === 'nonops' && (s.includes('Non-Ops') || s.includes('Leave')))
+        );
+      });
+    }
+
+    if (category && category !== 'all') {
+      const normalizedCategory = String(category).trim().toLowerCase();
+      filteredVehicles = filteredVehicles.filter((v) => {
+        const vCat = String(v.category || v.model || '').trim().toLowerCase();
+        return vCat === normalizedCategory;
+      });
     }
 
     if (search) {
-      const query = search.toLowerCase();
-      filteredVehicles = filteredVehicles.filter(v => 
-        v.registration.toLowerCase().includes(query) ||
-        v.driver.toLowerCase().includes(query) ||
-        v.location.toLowerCase().includes(query) ||
-        v.model.toLowerCase().includes(query)
+      const query = String(search).toLowerCase();
+      filteredVehicles = filteredVehicles.filter((v) =>
+        String(v.registration || '').toLowerCase().includes(query) ||
+        String(v.driver || '').toLowerCase().includes(query) ||
+        String(v.location || '').toLowerCase().includes(query) ||
+        String(v.model || '').toLowerCase().includes(query) ||
+        String(v.category || '').toLowerCase().includes(query)
       );
     }
+
+    const categories = getNormalizedCategories(data);
 
     return res.json({
       success: true,
       data: {
         ...data,
+        categories,
         vehicles: filteredVehicles
       }
     });
   } catch (error) {
     console.error('Fleet read error:', error);
     return res.status(500).json({ success: false, message: 'Failed to load fleet data.' });
+  }
+});
+
+// GET /api/fleet/categories - List saved vehicle categories with fuel type & counts
+router.get('/categories', (req, res) => {
+  try {
+    const data = getFleetData();
+    const categories = getNormalizedCategories(data);
+    return res.json({ success: true, categories });
+  } catch (error) {
+    console.error('Error loading categories:', error);
+    return res.status(500).json({ success: false, message: 'Failed to load vehicle categories.' });
+  }
+});
+
+// POST /api/fleet/categories - Create a new vehicle category (EV or CNG)
+router.post('/categories', (req, res) => {
+  try {
+    const data = getFleetData();
+    const cleanName = String(req.body?.name || '').trim();
+    const rawType = String(req.body?.type || '').trim().toUpperCase();
+
+    if (!cleanName) {
+      return res.status(400).json({ success: false, message: 'Category name is required.' });
+    }
+    if (rawType !== 'EV' && rawType !== 'CNG') {
+      return res.status(400).json({ success: false, message: 'Category fuel type must be EV or CNG.' });
+    }
+
+    const existingList = getNormalizedCategories(data);
+    const duplicate = existingList.find((c) => c.name.toLowerCase() === cleanName.toLowerCase());
+    if (duplicate) {
+      return res.status(409).json({
+        success: false,
+        message: `Category "${duplicate.name}" already exists.`
+      });
+    }
+
+    const created = upsertCategoryRecord(data, cleanName, rawType);
+    saveFleetData(data);
+
+    return res.status(201).json({
+      success: true,
+      message: `Category "${created.name}" (${created.type}) created.`,
+      category: created,
+      categories: getNormalizedCategories(data)
+    });
+  } catch (error) {
+    console.error('Error creating category:', error);
+    return res.status(500).json({ success: false, message: 'Failed to create category.' });
+  }
+});
+
+// PUT /api/fleet/categories/:id - Rename an existing vehicle category and sync its vehicles
+router.put('/categories/:id', (req, res) => {
+  try {
+    const data = getFleetData();
+    const targetId = String(req.params.id || '').trim();
+    const cleanName = String(req.body?.name || '').trim();
+    const oldNameParam = String(req.body?.oldName || '').trim();
+
+    if (!cleanName) {
+      return res.status(400).json({ success: false, message: 'Category name is required.' });
+    }
+
+    if (!Array.isArray(data.categories)) {
+      data.categories = getNormalizedCategories(data).map(({ id, name, type }) => ({ id, name, type }));
+    }
+
+    const catIndex = data.categories.findIndex(
+      (c) =>
+        String(c?.id || '').trim().toLowerCase() === targetId.toLowerCase() ||
+        (oldNameParam && String(c?.name || '').trim().toLowerCase() === oldNameParam.toLowerCase())
+    );
+
+    const existingList = getNormalizedCategories(data);
+    const matchedNormalized =
+      catIndex !== -1
+        ? data.categories[catIndex]
+        : existingList.find(
+            (c) =>
+              String(c.id || '').toLowerCase() === targetId.toLowerCase() ||
+              (oldNameParam && c.name.toLowerCase() === oldNameParam.toLowerCase())
+          );
+
+    if (!matchedNormalized) {
+      return res.status(404).json({ success: false, message: 'Category not found.' });
+    }
+
+    const previousName = matchedNormalized.name;
+    const duplicate = existingList.find(
+      (c) =>
+        c.name.toLowerCase() === cleanName.toLowerCase() &&
+        c.name.toLowerCase() !== previousName.toLowerCase()
+    );
+    if (duplicate) {
+      return res.status(409).json({
+        success: false,
+        message: `Category "${duplicate.name}" already exists.`
+      });
+    }
+
+    const updatedType = req.body?.type
+      ? normalizeFuelType(req.body.type, cleanName)
+      : matchedNormalized.type;
+
+    if (catIndex !== -1) {
+      data.categories[catIndex].name = cleanName;
+      data.categories[catIndex].type = updatedType;
+    } else {
+      data.categories.push({
+        id: matchedNormalized.id || slugifyCategory(cleanName),
+        name: cleanName,
+        type: updatedType,
+        createdAt: new Date().toISOString()
+      });
+    }
+
+    // Sync all vehicles belonging to this category
+    (data.vehicles || []).forEach((v) => {
+      const vCat = String(v.category || v.model || '').trim();
+      if (vCat.toLowerCase() === previousName.toLowerCase()) {
+        v.category = cleanName;
+        if (!v.model || String(v.model).trim().toLowerCase() === previousName.toLowerCase()) {
+          v.model = cleanName;
+        }
+        if (req.body?.type) {
+          v.type = updatedType;
+        }
+      }
+    });
+
+    saveFleetData(data);
+
+    return res.json({
+      success: true,
+      message: `Category renamed to "${cleanName}".`,
+      category: { id: matchedNormalized.id, name: cleanName, type: updatedType },
+      categories: getNormalizedCategories(data)
+    });
+  } catch (error) {
+    console.error('Error updating category:', error);
+    return res.status(500).json({ success: false, message: 'Failed to update category.' });
   }
 });
 
@@ -157,52 +413,164 @@ router.get('/vehicles/:id', (req, res) => {
   }
 });
 
+// POST /api/fleet/vehicles/bulk - Creates N blank/editable vehicle cards under a category
+router.post('/vehicles/bulk', (req, res) => {
+  try {
+    const data = getFleetData();
+    const payload = req.body || {};
+    const rawCategory = String(payload.categoryName || payload.model || '').trim();
+    const rawCount = parseInt(payload.count, 10);
+
+    if (!rawCategory) {
+      return res.status(400).json({ success: false, message: 'Vehicle category is required.' });
+    }
+    if (!Number.isInteger(rawCount) || rawCount < 1 || rawCount > 50) {
+      return res.status(400).json({ success: false, message: 'Vehicle count must be between 1 and 50.' });
+    }
+
+    const savedCategories = getNormalizedCategories(data);
+    const matchedCat = savedCategories.find(
+      (c) => c.name.toLowerCase() === rawCategory.toLowerCase()
+    );
+    const fuelType = payload.type
+      ? normalizeFuelType(payload.type, rawCategory)
+      : (matchedCat?.type || normalizeFuelType('', rawCategory));
+
+    upsertCategoryRecord(data, rawCategory, fuelType);
+
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    const seenNewPlates = new Set();
+    const existingPlates = new Set(
+      (data.vehicles || [])
+        .map((v) => normalizePlate(v.registration))
+        .filter(Boolean)
+    );
+
+    const ts = Date.now();
+    const createdVehicles = [];
+
+    for (let i = 0; i < rawCount; i++) {
+      const item = items[i] || {};
+      const plate = normalizePlate(item.registration);
+      if (plate) {
+        if (existingPlates.has(plate) || seenNewPlates.has(plate)) {
+          return res.status(409).json({
+            success: false,
+            message: `Duplicate registration number "${plate}" found.`
+          });
+        }
+        seenNewPlates.add(plate);
+      }
+
+      createdVehicles.push({
+        id: `VEH-${ts}-${i + 1}`,
+        registration: plate,
+        category: rawCategory,
+        model: rawCategory,
+        type: fuelType,
+        connectorType: '',
+        driver: 'Unassigned',
+        driverPhone: '',
+        driverStatus: '',
+        status: '',
+        location: '',
+        hub: '',
+        since: 'Just added',
+        duration: '',
+        nextAction: '',
+        actionType: '',
+        odometer: item.odometer ? `${Number(String(item.odometer).replace(/[^0-9.]/g, '')) || 0} km` : '',
+        battery: '',
+        health: '',
+        healthStatus: '',
+        service: '',
+        permit: '',
+        insurance: '',
+        fitness: '',
+        puc: '',
+        chassis: String(item.chassis || '').trim().toUpperCase(),
+        lender: '',
+        monthlyEmi: '',
+        challansCount: 0,
+        challansAmount: '',
+        dailyRentRate: '',
+        notes: String(item.notes || '').trim(),
+        assignmentHistory: []
+      });
+    }
+
+    data.vehicles = [...createdVehicles, ...(data.vehicles || [])];
+    recalculateFleetMetrics(data);
+    saveFleetData(data);
+
+    return res.status(201).json({
+      success: true,
+      message: `${createdVehicles.length} ${rawCategory} (${fuelType}) vehicle${createdVehicles.length > 1 ? 's' : ''} added.`,
+      vehicles: createdVehicles
+    });
+  } catch (error) {
+    console.error('Error creating vehicles in bulk:', error);
+    return res.status(500).json({ success: false, message: 'Failed to create vehicles.' });
+  }
+});
+
 // POST /api/fleet/vehicles - Registers a new vehicle asset into Vehicle Master
 router.post('/vehicles', (req, res) => {
   try {
     const data = getFleetData();
-    const newVehicle = req.body;
+    const newVehicle = req.body || {};
+    const regPlate = normalizePlate(newVehicle.registration);
+    const categoryName = String(newVehicle.category || newVehicle.model || '').trim();
 
-    if (!newVehicle.registration) {
-      return res.status(400).json({ success: false, message: 'Vehicle registration plate is required.' });
+    if (!categoryName && !regPlate) {
+      return res.status(400).json({ success: false, message: 'Category or vehicle registration plate is required.' });
     }
 
-    const regPlate = newVehicle.registration.trim().toUpperCase().replace(/\s+/g, '');
-    const existing = data.vehicles.find(v => v.registration.toUpperCase() === regPlate);
-    if (existing) {
-      return res.status(409).json({ success: false, message: `Vehicle ${regPlate} is already registered in Vehicle Master.` });
+    if (regPlate) {
+      const existing = data.vehicles.find(v => normalizePlate(v.registration) === regPlate);
+      if (existing) {
+        return res.status(409).json({ success: false, message: `Vehicle ${regPlate} is already registered in Vehicle Master.` });
+      }
     }
 
+    const resolvedModel = categoryName || 'Fleet Vehicle';
+    const fuelType = normalizeFuelType(newVehicle.type, resolvedModel);
+    if (categoryName) {
+      upsertCategoryRecord(data, categoryName, fuelType);
+    }
+
+    const cleanOdo = String(newVehicle.odometer || '').replace(/[^0-9.]/g, '');
     const vehicleRecord = {
-      id: regPlate,
+      id: regPlate || `VEH-${Date.now()}`,
       registration: regPlate,
-      model: newVehicle.model || 'TATA TIGOR EV XPRESS T',
-      type: newVehicle.type || (newVehicle.model?.toLowerCase().includes('cng') ? 'CNG' : 'EV'),
-      connectorType: newVehicle.connectorType || (newVehicle.type === 'CNG' ? 'Standard CNG Valve' : 'CCS2 (Combined Charging System)'),
+      category: categoryName || resolvedModel,
+      model: resolvedModel,
+      type: fuelType,
+      connectorType: newVehicle.connectorType || '',
       driver: newVehicle.driver || 'Unassigned',
-      driverPhone: newVehicle.driverPhone || '—',
-      driverStatus: newVehicle.driver && newVehicle.driver !== 'Unassigned' ? 'Assigned' : 'Available in Yard',
-      status: newVehicle.status || 'Ready to Deploy',
-      location: newVehicle.hub || newVehicle.location || 'Sikhar Hub Central Yard',
-      hub: newVehicle.hub || 'Sikhar Central Yard',
-      since: 'Just registered',
-      duration: '0d 0h',
-      nextAction: newVehicle.status === 'Ready to Deploy' ? 'Put on Road' : 'Commissioning Review',
-      actionType: newVehicle.status === 'Ready to Deploy' ? 'PUT_ON_ROAD' : 'NORMAL',
-      odometer: newVehicle.odometer ? `${Number(newVehicle.odometer).toLocaleString('en-IN')} km` : '0 km',
+      driverPhone: newVehicle.driverPhone || '',
+      driverStatus: newVehicle.driver && newVehicle.driver !== 'Unassigned' ? 'Assigned' : '',
+      status: newVehicle.status || '',
+      location: newVehicle.hub || newVehicle.location || '',
+      hub: newVehicle.hub || '',
+      since: 'Just added',
+      duration: '',
+      nextAction: '',
+      actionType: '',
+      odometer: cleanOdo ? `${Number(cleanOdo).toLocaleString('en-IN')} km` : '',
       battery: newVehicle.battery || '',
-      health: 'Healthy',
-      healthStatus: 'good',
+      health: '',
+      healthStatus: '',
       service: newVehicle.nextService ? `Next service · ${newVehicle.nextService}` : '',
       permit: newVehicle.permitExpiry ? `Valid · ${newVehicle.permitExpiry}` : '',
       insurance: newVehicle.insuranceExpiry ? `Valid · ${newVehicle.insuranceExpiry}` : '',
       fitness: newVehicle.fitnessExpiry ? `Valid · ${newVehicle.fitnessExpiry}` : '',
       puc: newVehicle.pucExpiry ? `Valid · ${newVehicle.pucExpiry}` : '',
-      chassis: newVehicle.chassis || '',
+      chassis: String(newVehicle.chassis || '').trim().toUpperCase(),
       lender: newVehicle.lender || '',
       monthlyEmi: newVehicle.monthlyEmi ? (String(newVehicle.monthlyEmi).startsWith('₹') ? newVehicle.monthlyEmi : `₹${newVehicle.monthlyEmi}`) : '',
       challansCount: 0,
-      challansAmount: '₹0',
+      challansAmount: '',
       dailyRentRate: newVehicle.dailyRentRate ? (String(newVehicle.dailyRentRate).startsWith('₹') ? newVehicle.dailyRentRate : `₹${newVehicle.dailyRentRate}`) : '',
       notes: newVehicle.notes || '',
       assignmentHistory:
@@ -213,7 +581,7 @@ router.post('/vehicles', (req, res) => {
                 shiftType: '24-Hour Dedicated',
                 fromDate: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
                 toDate: 'Present',
-                handoverKm: newVehicle.odometer ? `${newVehicle.odometer} km` : '0 km',
+                handoverKm: cleanOdo ? `${cleanOdo} km` : '',
                 status: 'Active'
               }
             ]
@@ -221,19 +589,13 @@ router.post('/vehicles', (req, res) => {
     };
 
     data.vehicles.unshift(vehicleRecord);
-
-    // Update fleet metrics
-    data.summary.metrics.totalFleet.value = data.vehicles.length;
-    data.summary.metrics.onRoad.value = data.vehicles.filter(v => v.status === 'On Road').length;
-    data.summary.metrics.atWorkshop.value = data.vehicles.filter(v => v.status === 'At Workshop').length;
-    data.summary.metrics.readyToDeploy.value = data.vehicles.filter(v => v.status === 'Ready to Deploy').length;
-    data.summary.metrics.breakdown.value = data.vehicles.filter(v => v.status === 'Breakdown').length;
+    recalculateFleetMetrics(data);
 
     saveFleetData(data);
 
     return res.status(201).json({
       success: true,
-      message: `Vehicle ${regPlate} successfully added to Vehicle Master.`,
+      message: `Vehicle ${regPlate || resolvedModel} successfully added to Vehicle Master.`,
       vehicle: vehicleRecord
     });
   } catch (error) {
@@ -246,9 +608,10 @@ router.post('/vehicles', (req, res) => {
 router.put('/vehicles/:id', (req, res) => {
   try {
     const data = getFleetData();
-    const vehicleId = String(req.params.id || '').toUpperCase();
+    const vehicleId = String(req.params.id || '').trim().toUpperCase();
     const index = data.vehicles.findIndex(v =>
-      String(v.id || '').toUpperCase() === vehicleId || String(v.registration || '').toUpperCase() === vehicleId
+      String(v.id || '').trim().toUpperCase() === vehicleId ||
+      String(v.registration || '').trim().toUpperCase() === vehicleId
     );
 
     if (index === -1) {
@@ -257,8 +620,25 @@ router.put('/vehicles/:id', (req, res) => {
 
     const input = req.body || {};
     const vehicle = data.vehicles[index];
+
+    if (Object.prototype.hasOwnProperty.call(input, 'registration') && input.registration !== undefined) {
+      const nextPlate = normalizePlate(input.registration);
+      if (nextPlate) {
+        const duplicate = data.vehicles.find(
+          (v, idx) => idx !== index && normalizePlate(v.registration) === nextPlate
+        );
+        if (duplicate) {
+          return res.status(409).json({
+            success: false,
+            message: `Vehicle number ${nextPlate} is already assigned to another vehicle.`
+          });
+        }
+      }
+      vehicle.registration = nextPlate;
+    }
+
     const editableFields = [
-      'model', 'type', 'connectorType', 'chassis', 'hub', 'location', 'status', 'odometer',
+      'category', 'model', 'type', 'connectorType', 'chassis', 'hub', 'location', 'status',
       'battery', 'lender', 'monthlyEmi', 'dailyRentRate', 'permitExpiry', 'insuranceExpiry',
       'fitnessExpiry', 'pucExpiry', 'driver', 'driverPhone', 'notes'
     ];
@@ -269,17 +649,29 @@ router.put('/vehicles/:id', (req, res) => {
       }
     });
 
-    // The registration is the master-record key. It is intentionally immutable here;
-    // a plate change should be handled as a controlled asset transfer, not a silent rename.
-    vehicle.id = vehicle.id || vehicle.registration;
-    vehicle.registration = vehicle.registration || vehicle.id;
-    vehicle.location = input.hub || input.location || vehicle.location || 'Sikhar Hub Central Yard';
-    vehicle.hub = input.hub || vehicle.hub || vehicle.location;
+    if (Object.prototype.hasOwnProperty.call(input, 'category') && input.category) {
+      vehicle.category = String(input.category).trim();
+      if (!Object.prototype.hasOwnProperty.call(input, 'model') || !input.model) {
+        vehicle.model = vehicle.category;
+      }
+    } else if (Object.prototype.hasOwnProperty.call(input, 'model') && input.model) {
+      vehicle.model = String(input.model).trim();
+      if (!vehicle.category) {
+        vehicle.category = vehicle.model;
+      }
+    }
+
+    if (vehicle.category) {
+      upsertCategoryRecord(data, vehicle.category, normalizeFuelType(vehicle.type, vehicle.category));
+    }
+
+    vehicle.id = vehicle.id || vehicle.registration || `VEH-${Date.now()}`;
     vehicle.driver = vehicle.driver || 'Unassigned';
-    vehicle.driverStatus = vehicle.driver !== 'Unassigned' ? 'Assigned' : 'Available in Yard';
-    vehicle.odometer = input.odometer !== undefined
-      ? `${Number(input.odometer) || 0} km`
-      : vehicle.odometer;
+    vehicle.driverStatus = vehicle.driver !== 'Unassigned' ? 'Assigned' : '';
+    if (Object.prototype.hasOwnProperty.call(input, 'odometer')) {
+      const cleanOdo = String(input.odometer || '').replace(/[^0-9.]/g, '');
+      vehicle.odometer = cleanOdo ? `${Number(cleanOdo).toLocaleString('en-IN')} km` : '';
+    }
 
     const moneyValue = (value, fallback) => {
       if (value === undefined || value === null) return fallback;
@@ -303,21 +695,15 @@ router.put('/vehicles/:id', (req, res) => {
     if (Object.prototype.hasOwnProperty.call(input, 'fitnessExpiry')) vehicle.fitness = expiryLabel(input.fitnessExpiry, vehicle.fitness);
     if (Object.prototype.hasOwnProperty.call(input, 'pucExpiry')) vehicle.puc = expiryLabel(input.pucExpiry, vehicle.puc);
     vehicle.since = 'Updated just now';
-    vehicle.nextAction = vehicle.status === 'Ready to Deploy' ? 'Put on Road' : (vehicle.nextAction || 'Commissioning Review');
 
-    data.summary = data.summary || { metrics: {} };
-    data.summary.metrics = data.summary.metrics || {};
-    const metric = (key, label, value) => {
-      data.summary.metrics[key] = { ...(data.summary.metrics[key] || {}), label, value };
-    };
-    metric('totalFleet', 'Total Fleet', data.vehicles.length);
-    metric('onRoad', 'On Road', data.vehicles.filter(v => v.status === 'On Road').length);
-    metric('atWorkshop', 'At Workshop', data.vehicles.filter(v => v.status === 'At Workshop').length);
-    metric('readyToDeploy', 'Ready to Deploy', data.vehicles.filter(v => v.status === 'Ready to Deploy').length);
-    metric('breakdown', 'Breakdown', data.vehicles.filter(v => v.status === 'Breakdown').length);
+    recalculateFleetMetrics(data);
 
     saveFleetData(data);
-    return res.json({ success: true, message: `Vehicle ${vehicle.registration} updated successfully.`, vehicle });
+    return res.json({
+      success: true,
+      message: `Vehicle ${vehicle.registration || vehicle.category || vehicle.id} updated successfully.`,
+      vehicle
+    });
   } catch (error) {
     console.error('Error updating vehicle asset:', error);
     return res.status(500).json({ success: false, message: 'Failed to update vehicle asset.' });
@@ -331,7 +717,10 @@ router.put('/vehicles/:id/status', (req, res) => {
     const vehicleId = req.params.id.toUpperCase();
     const data = getFleetData();
 
-    const vehicle = data.vehicles.find(v => v.id.toUpperCase() === vehicleId || v.registration.toUpperCase() === vehicleId);
+    const vehicle = data.vehicles.find(v =>
+      String(v.id || '').toUpperCase() === vehicleId ||
+      String(v.registration || '').toUpperCase() === vehicleId
+    );
     if (!vehicle) {
       return res.status(404).json({ success: false, message: 'Vehicle not found.' });
     }
@@ -371,7 +760,10 @@ router.post('/vehicles/:id/action', (req, res) => {
     const vehicleId = req.params.id.toUpperCase();
     const data = getFleetData();
 
-    const vehicleIndex = data.vehicles.findIndex(v => v.id.toUpperCase() === vehicleId || v.registration.toUpperCase() === vehicleId);
+    const vehicleIndex = data.vehicles.findIndex(v =>
+      String(v.id || '').toUpperCase() === vehicleId ||
+      String(v.registration || '').toUpperCase() === vehicleId
+    );
     if (vehicleIndex === -1) {
       return res.status(404).json({ success: false, message: 'Vehicle not found.' });
     }

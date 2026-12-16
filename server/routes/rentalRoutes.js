@@ -13,6 +13,7 @@ const INVOICES_FILE = path.join(__dirname, '../data/invoices.json');
 const DRIVERS_FILE = path.join(__dirname, '../data/drivers.json');
 const FLEET_FILE = path.join(__dirname, '../data/fleet.json');
 const TRIPS_FILE = path.join(__dirname, '../data/trips.json');
+const RAPIDO_LOGIN_HOURS_FILE = path.join(__dirname, '../data/rapido-login-hours.json');
 
 // Helpers for safe file I/O
 function readJson(file, fallback = {}) {
@@ -108,6 +109,78 @@ function getTripsForDate(dateOnly) {
   });
 }
 
+function getAllTripsForDate(dateOnly) {
+  const tripsJson = readJson(TRIPS_FILE, { trips: [] });
+  const rawList = Array.isArray(tripsJson) ? tripsJson : (tripsJson.trips || []);
+  return rawList.filter((t) => {
+    const tDate = toDateOnly(t.createdAt || t.updatedAt || t.invoiceDate || t.startTime || t.endTime);
+    return tDate === dateOnly;
+  });
+}
+
+function formatMinutesAsHours(totalMinutes) {
+  const mins = Math.max(0, Math.round(Number(totalMinutes) || 0));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return `${h}h ${String(m).padStart(2, '0')}m`;
+}
+
+function getApiLoginHoursRecordsForDate(dateOnly) {
+  const store = readJson(RAPIDO_LOGIN_HOURS_FILE, { records: [] });
+  const records = Array.isArray(store.records) ? store.records : [];
+  return records.filter((r) => toDateOnly(r.date) === dateOnly);
+}
+
+// Compute login hours strictly from explicit Rapido API loginHours / loginMinutes fields.
+// Never estimate login hours from first/last trip timestamps.
+function computeLoginHoursForDriver(allTripsOnDate, driverPhone, vehicleReg, dateOnly = '') {
+  const p10 = normalizePhone10(driverPhone);
+  const vReg = String(vehicleReg || '').trim().toUpperCase();
+
+  let explicitMinutes = 0;
+
+  if (dateOnly) {
+    const apiRecords = getApiLoginHoursRecordsForDate(dateOnly);
+    for (const r of apiRecords) {
+      const rPhone = normalizePhone10(r.phone);
+      const rVeh = String(r.vehicleNumber || '').trim().toUpperCase();
+      if ((p10 && rPhone && p10 === rPhone) || (vReg && rVeh && vReg === rVeh)) {
+        const mins = Number(r.loginMinutes || 0) || Math.round((Number(r.loginHours || 0) || 0) * 60);
+        if (mins > explicitMinutes) explicitMinutes = mins;
+      }
+    }
+  }
+
+  const matched = (allTripsOnDate || []).filter((t) => {
+    const tPhone = normalizePhone10(t.driverPhone);
+    const tVeh = String(t.vehicleNumber || t.vehicle || '').trim().toUpperCase();
+    if (p10 && tPhone && p10 === tPhone) return true;
+    if (vReg && tVeh && vReg === tVeh) return true;
+    return false;
+  });
+
+  for (const t of matched) {
+    const lm = Number(t.loginMinutes ?? t.login_minutes ?? t.onlineMinutes ?? t.online_minutes ?? 0) || 0;
+    const lh = Number(t.loginHours ?? t.login_hours ?? t.onlineHours ?? t.online_hours ?? t.captainLoginHours ?? 0) || 0;
+    const candidateMins = lm > 0 ? Math.round(lm) : Math.round(lh * 60);
+    if (candidateMins > explicitMinutes) explicitMinutes = candidateMins;
+  }
+
+  if (explicitMinutes <= 0) {
+    return {
+      loginHours: null,
+      loginMinutes: 0,
+      loginHoursLabel: null
+    };
+  }
+
+  return {
+    loginHours: Math.round((explicitMinutes / 60) * 100) / 100,
+    loginMinutes: explicitMinutes,
+    loginHoursLabel: formatMinutesAsHours(explicitMinutes)
+  };
+}
+
 function resolveRevenueSplit(slabs, dailyAmount, fallbackDriverPct = 75, fallbackSikharPct = 25) {
   const list = Array.isArray(slabs)
     ? slabs
@@ -149,7 +222,15 @@ function resolveRevenueSplit(slabs, dailyAmount, fallbackDriverPct = 75, fallbac
   };
 }
 
-function computeRapidoSummaryForDriver(tripsList, driverPhone, vehicleReg, driverSharePct = 75, sikharSharePct = 25, revenueSlabs = null) {
+const DEFAULT_RAPIDO_REVENUE_SLABS = [
+  { minAmount: 0, maxAmount: 2499, driverPercent: 20, sikharPercent: 80 },
+  { minAmount: 2500, maxAmount: 2999, driverPercent: 25, sikharPercent: 75 },
+  { minAmount: 3000, maxAmount: 3499, driverPercent: 28, sikharPercent: 72 },
+  { minAmount: 3500, maxAmount: 3999, driverPercent: 35, sikharPercent: 65 },
+  { minAmount: 4000, maxAmount: null, driverPercent: 40, sikharPercent: 60 }
+];
+
+function computeRapidoSummaryForDriver(tripsList, driverPhone, vehicleReg, driverSharePct = 20, sikharSharePct = 80, revenueSlabs = DEFAULT_RAPIDO_REVENUE_SLABS) {
   const p10 = normalizePhone10(driverPhone);
   const vReg = String(vehicleReg || '').trim().toUpperCase();
   const matched = tripsList.filter((t) => {
@@ -161,48 +242,32 @@ function computeRapidoSummaryForDriver(tripsList, driverPhone, vehicleReg, drive
   });
 
   let grossEarnings = 0;
-  let netEarnings = 0;
   let totalKm = 0;
 
   for (const t of matched) {
-    const gross = Number(t.grossFare ?? t.tripFare ?? 0) || 0;
-    const net = Number(t.netFare ?? gross) || 0;
+    const gross = Number(t.grossFare ?? t.tripFare ?? t.netFare ?? 0) || 0;
     const km = Number(t.distanceKm ?? t.estimatedDistance ?? 0) || 0;
     grossEarnings += gross;
-    netEarnings += net;
     totalKm += km;
   }
 
-  const hasSlabs = Array.isArray(revenueSlabs) && revenueSlabs.length > 0;
-  const resolved = hasSlabs
-    ? resolveRevenueSplit(revenueSlabs, grossEarnings, driverSharePct, sikharSharePct)
-    : {
-        driverPercent: Number(driverSharePct) || 75,
-        sikharPercent: Number(sikharSharePct) || 25,
-        appliedSlab: null
-      };
+  grossEarnings = Math.round(grossEarnings * 100) / 100;
 
-  let driverShare = 0;
-  let sikharShare = 0;
+  const slabsToUse = (Array.isArray(revenueSlabs) && revenueSlabs.length > 0)
+    ? revenueSlabs
+    : DEFAULT_RAPIDO_REVENUE_SLABS;
+  const resolved = resolveRevenueSplit(slabsToUse, grossEarnings, driverSharePct, sikharSharePct);
+
+  // Compute day totals directly on full day gross fare per applicable slab (no extra deductions)
+  const driverShare = Math.round((grossEarnings * (resolved.driverPercent / 100)) * 100) / 100;
+  const sikharShare = Math.round((grossEarnings - driverShare) * 100) / 100;
   const trips = [];
 
   for (const t of matched) {
-    const gross = Number(t.grossFare ?? t.tripFare ?? 0) || 0;
-    const net = Number(t.netFare ?? gross) || 0;
-    const dShare = hasSlabs
-      ? Math.round((net * (resolved.driverPercent / 100)) * 100) / 100
-      : (t.driverShare !== undefined && t.driverShare !== null
-          ? Number(t.driverShare) || 0
-          : Math.round((net * (resolved.driverPercent / 100)) * 100) / 100);
-    const sShare = hasSlabs
-      ? Math.round((net * (resolved.sikharPercent / 100)) * 100) / 100
-      : (t.sikharShare !== undefined && t.sikharShare !== null
-          ? Number(t.sikharShare) || 0
-          : Math.round((net * (resolved.sikharPercent / 100)) * 100) / 100);
+    const gross = Number(t.grossFare ?? t.tripFare ?? t.netFare ?? 0) || 0;
+    const dShare = Math.round((gross * (resolved.driverPercent / 100)) * 100) / 100;
+    const sShare = Math.round((gross - dShare) * 100) / 100;
     const km = Number(t.distanceKm ?? t.estimatedDistance ?? 0) || 0;
-
-    driverShare += dShare;
-    sikharShare += sShare;
 
     trips.push({
       id: t.id || t.tripId || t.rapidoOrderId || `TRP-${trips.length + 1}`,
@@ -212,19 +277,19 @@ function computeRapidoSummaryForDriver(tripsList, driverPhone, vehicleReg, drive
       drop: t.dropAddress || t.dropLocation || t.drop || '—',
       distanceKm: Math.round(km * 10) / 10,
       grossFare: Math.round(gross * 100) / 100,
-      netFare: Math.round(net * 100) / 100,
-      driverShare: Math.round(dShare * 100) / 100,
-      sikharShare: Math.round(sShare * 100) / 100,
+      netFare: Math.round(gross * 100) / 100,
+      driverShare: dShare,
+      sikharShare: sShare,
       status: t.status || 'completed'
     });
   }
 
   return {
     tripCount: matched.length,
-    grossEarnings: Math.round(grossEarnings * 100) / 100,
-    netEarnings: Math.round(netEarnings * 100) / 100,
-    driverShare: Math.round(driverShare * 100) / 100,
-    sikharShare: Math.round(sikharShare * 100) / 100,
+    grossEarnings,
+    netEarnings: grossEarnings,
+    driverShare,
+    sikharShare,
     totalKm: Math.round(totalKm * 10) / 10,
     driverSharePercent: resolved.driverPercent,
     sikharSharePercent: resolved.sikharPercent,
@@ -237,6 +302,163 @@ function addDaysToDateOnly(dateOnly, days) {
   const [y, m, d] = dateOnly.split('-').map(Number);
   const dt = new Date(y, m - 1, d + days);
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+function expandLeaveDates(startDate, endDate) {
+  const s = toDateOnly(startDate);
+  const e = toDateOnly(endDate || startDate);
+  if (!s || !e || s > e) return [];
+  const dates = [];
+  let cursor = s;
+  let guard = 0;
+  while (cursor <= e && guard < 31) {
+    dates.push(cursor);
+    cursor = addDaysToDateOnly(cursor, 1);
+    guard += 1;
+  }
+  return dates;
+}
+
+function isFixedLeaseRecord(lease) {
+  if (!lease) return false;
+  return !String(lease.dealType || '').toLowerCase().includes('revenue');
+}
+
+function getLeaseLeaves(lease, allLeaves = []) {
+  if (!lease || !Array.isArray(allLeaves)) return [];
+  return allLeaves.filter(
+    (lv) =>
+      lv &&
+      ((lv.leaseId && lease.id && lv.leaseId === lease.id) ||
+        (lv.leaseNumber && lease.leaseNumber && lv.leaseNumber === lease.leaseNumber))
+  );
+}
+
+function getApprovedLeaveDatesForLease(lease, allLeaves = []) {
+  if (!isFixedLeaseRecord(lease)) return [];
+  const dates = new Set();
+  for (const lv of getLeaseLeaves(lease, allLeaves)) {
+    if (String(lv.status || '').toLowerCase() !== 'approved') continue;
+    const list = Array.isArray(lv.dates) && lv.dates.length > 0 ? lv.dates : expandLeaveDates(lv.startDate, lv.endDate);
+    for (const d of list) {
+      const only = toDateOnly(d);
+      if (only) dates.add(only);
+    }
+  }
+  return [...dates].sort();
+}
+
+function isLeaseDateOnLeave(lease, dateStr, allLeaves = []) {
+  if (!isFixedLeaseRecord(lease)) return false;
+  const target = toDateOnly(dateStr);
+  if (!target) return false;
+  return getApprovedLeaveDatesForLease(lease, allLeaves).includes(target);
+}
+
+function applyLeaveExemptionToExistingInvoices(lease, leaveRecord, invoicesData, driversData) {
+  if (!lease || !leaveRecord || !isFixedLeaseRecord(lease)) {
+    return { waivedCount: 0, refundedAmount: 0, driversModified: false, invoicesModified: false };
+  }
+  const leaveDates = new Set(
+    (Array.isArray(leaveRecord.dates) && leaveRecord.dates.length > 0
+      ? leaveRecord.dates
+      : expandLeaveDates(leaveRecord.startDate, leaveRecord.endDate)
+    ).map(toDateOnly)
+  );
+
+  let waivedCount = 0;
+  let refundedAmount = 0;
+  let driversModified = false;
+  let invoicesModified = false;
+
+  const matchedDriver = (driversData.drivers || []).find((d) => matchesDriverSafe(d, lease));
+
+  for (const inv of (invoicesData.invoices || [])) {
+    if (!inv || inv.source === 'escrow-deposit' || inv.source === 'rapido-sharing') continue;
+    if (inv.status === 'Waived') continue;
+    const matchesLease =
+      (inv.leaseId && lease.id && inv.leaseId === lease.id) ||
+      (inv.leaseNumber && lease.leaseNumber && inv.leaseNumber === lease.leaseNumber);
+    if (!matchesLease) continue;
+
+    const invDate = toDateOnly(inv.invoiceDate);
+    if (!leaveDates.has(invDate)) continue;
+
+    const totalAmt = Number(inv.totalAmount || 0);
+    const paidAmt = Number(inv.amountPaid || 0);
+    const dueAmt = Number(inv.balanceDue !== undefined ? inv.balanceDue : Math.max(0, totalAmt - paidAmt));
+    const invNumber = inv.invoiceNumber || inv.id;
+
+    if (matchedDriver) {
+      matchedDriver.wallet = matchedDriver.wallet || {
+        spendableBalance: 0,
+        postedBalance: 0,
+        activeHolds: 0,
+        lowBalanceThreshold: 500,
+        outstandingDues: 0,
+        pendingLeaseDues: 0,
+        pendingLeases: []
+      };
+
+      if (inv.status === 'Paid' && paidAmt > 0 && String(inv.paymentMethod || '').toLowerCase().includes('wallet')) {
+        const curSpendable = Number(matchedDriver.wallet.spendableBalance || 0);
+        const curPosted = Number(matchedDriver.wallet.postedBalance ?? curSpendable);
+        matchedDriver.wallet.spendableBalance = Math.round((curSpendable + paidAmt) * 100) / 100;
+        matchedDriver.wallet.postedBalance = Math.round((curPosted + paidAmt) * 100) / 100;
+
+        const txEntry = {
+          id: `WTX-LVE-${Date.now().toString().slice(-5)}${waivedCount}`,
+          date: `${formatDisplayDate(invDate)}, Leave Exemption`,
+          type: `Leave Rent Refund (${lease.leaseNumber})`,
+          amount: `+₹${paidAmt.toLocaleString('en-IN')}`,
+          category: 'credit',
+          method: `Approved Leave ${invDate} · ${invNumber}`,
+          status: 'Refunded'
+        };
+        if (Array.isArray(matchedDriver.wallet.transactionHistory)) {
+          matchedDriver.wallet.transactionHistory.unshift(txEntry);
+        }
+        matchedDriver.wallet.recentTransactions = [txEntry, ...(matchedDriver.wallet.recentTransactions || [])];
+        refundedAmount += paidAmt;
+        driversModified = true;
+      } else if (dueAmt > 0) {
+        matchedDriver.wallet.outstandingDues = Math.max(
+          0,
+          Math.round((Number(matchedDriver.wallet.outstandingDues || 0) - dueAmt) * 100) / 100
+        );
+        matchedDriver.wallet.pendingLeaseDues = Math.max(
+          0,
+          Math.round((Number(matchedDriver.wallet.pendingLeaseDues || 0) - dueAmt) * 100) / 100
+        );
+        if (Array.isArray(matchedDriver.wallet.pendingLeases)) {
+          matchedDriver.wallet.pendingLeases = matchedDriver.wallet.pendingLeases.filter(
+            (p) => p.invoiceNumber !== invNumber
+          );
+        }
+        driversModified = true;
+      }
+
+      if (driversModified) {
+        const threshold = Number(matchedDriver.wallet.lowBalanceThreshold || 500);
+        if (Number(matchedDriver.wallet.outstandingDues || 0) > 0 || matchedDriver.wallet.spendableBalance < 0) {
+          matchedDriver.wallet.status = 'Breached';
+        } else if (matchedDriver.wallet.spendableBalance <= threshold) {
+          matchedDriver.wallet.status = 'Low Balance';
+        } else {
+          matchedDriver.wallet.status = 'Healthy';
+        }
+      }
+    }
+
+    inv.status = 'Waived';
+    inv.balanceDue = 0;
+    inv.waivedDate = new Date().toISOString();
+    inv.notes = `Waived — Approved Driver Leave / Absent on ${formatDisplayDate(invDate)} (No Lease Rent Cut).`;
+    waivedCount += 1;
+    invoicesModified = true;
+  }
+
+  return { waivedCount, refundedAmount, driversModified, invoicesModified };
 }
 
 function clearDriverPendingFromInvoice(invoice, clearedAmount) {
@@ -494,6 +716,10 @@ export function reconcileDailyLeaseInvoices() {
 
       while (cursor <= effectiveEnd && guard < 45) {
         guard++;
+        if (isLeaseDateOnLeave(lease, cursor, leasesData.leaves || [])) {
+          cursor = addDaysToDateOnly(cursor, stepDays);
+          continue;
+        }
         const alreadyExists = (invoicesData.invoices || []).some(
           inv =>
             inv.source !== 'escrow-deposit' &&
@@ -550,17 +776,26 @@ export function reconcileDailyLeaseInvoices() {
         cursor = addDaysToDateOnly(cursor, stepDays);
       }
     } else {
-      const driverSharePct = Number(lease.driverSharePercent || 75);
-      const sikharSharePct = Number(lease.sikharSharePercent || 25);
+      const driverSharePct = Number(lease.driverSharePercent || 20);
+      const sikharSharePct = Number(lease.sikharSharePercent || 80);
+      const leaseSlabs = (Array.isArray(lease.revenueSlabs) && lease.revenueSlabs.length > 0)
+        ? lease.revenueSlabs
+        : DEFAULT_RAPIDO_REVENUE_SLABS;
       const rSummary = computeRapidoSummaryForDriver(
         todayCompletedTrips,
         lease.driverPhone || lease.customerPhone,
         lease.vehicleRegistration,
         driverSharePct,
         sikharSharePct,
-        lease.revenueSlabs || null
+        leaseSlabs
       );
       if (rSummary.tripCount > 0 && rSummary.sikharShare > 0) {
+        const loginStats = computeLoginHoursForDriver(
+          getAllTripsForDate(todayStr),
+          lease.driverPhone || lease.customerPhone,
+          lease.vehicleRegistration,
+          todayStr
+        );
         const alreadyExists = (invoicesData.invoices || []).some(
           inv =>
             inv.source !== 'escrow-deposit' &&
@@ -570,8 +805,6 @@ export function reconcileDailyLeaseInvoices() {
         );
         if (!alreadyExists) {
           const totalAmt = rSummary.sikharShare;
-          const base = Math.round((totalAmt / 1.05) * 100) / 100;
-          const gst = Math.round((totalAmt - base) * 100) / 100;
           const invNumber = `INV-26-${Date.now().toString().slice(-5)}${String(createdCount + 1).padStart(2, '0')}`;
           const effDriverPct = rSummary.driverSharePercent;
           const effSikharPct = rSummary.sikharSharePercent;
@@ -593,9 +826,9 @@ export function reconcileDailyLeaseInvoices() {
             startDate: todayStr,
             endDate: todayStr,
             period: formatDisplayDate(todayStr),
-            baseAmount: base,
-            gstPercent: 5,
-            gstAmount: gst,
+            baseAmount: totalAmt,
+            gstPercent: 0,
+            gstAmount: 0,
             totalAmount: totalAmt,
             amountPaid: 0,
             balanceDue: totalAmt,
@@ -613,7 +846,10 @@ export function reconcileDailyLeaseInvoices() {
               sikharShare: rSummary.sikharShare,
               driverSharePercent: effDriverPct,
               sikharSharePercent: effSikharPct,
-              appliedSlab: rSummary.appliedSlab
+              appliedSlab: rSummary.appliedSlab,
+              loginHours: loginStats.loginHours,
+              loginMinutes: loginStats.loginMinutes,
+              loginHoursLabel: loginStats.loginHoursLabel
             },
             notes: `Rapido Revenue Share (${effDriverPct}% Driver / ${effSikharPct}% Sikhar${rSummary.appliedSlab ? ` · Slab ${rSummary.appliedSlab.label}` : ''} on ${rSummary.tripCount} trips).`
           };
@@ -830,13 +1066,35 @@ router.get('/leases', (req, res) => {
     );
   }
 
+  const todayStr = getTodayDateOnly();
+  const allLeaves = Array.isArray(data.leaves) ? data.leaves : [];
+  const enrichedList = list.map((l) => {
+    const approvedLeaveDates = getApprovedLeaveDatesForLease(l, allLeaves);
+    const leaseLeaves = getLeaseLeaves(l, allLeaves);
+    const isRev = String(l.dealType || '').toLowerCase().includes('revenue');
+    const hasCustomSlabs = Array.isArray(l.revenueSlabs) && l.revenueSlabs.length > 0;
+    const normalizedSlabs = isRev ? (hasCustomSlabs ? l.revenueSlabs : DEFAULT_RAPIDO_REVENUE_SLABS) : [];
+    const normalizedRateDisplay = isRev
+      ? (hasCustomSlabs ? (l.rateDisplay || `${l.revenueSlabs.length} Daily Earning Slabs`) : `${DEFAULT_RAPIDO_REVENUE_SLABS.length} Daily Earning Slabs`)
+      : l.rateDisplay;
+    return {
+      ...l,
+      revenueSlabs: isRev ? normalizedSlabs : l.revenueSlabs,
+      rateDisplay: normalizedRateDisplay,
+      approvedLeaveDates,
+      todayOnLeave: approvedLeaveDates.includes(todayStr),
+      leaves: leaseLeaves
+    };
+  });
+
   res.json({
     success: true,
     data: {
       summary: data.summary,
-      leases: list,
+      leases: enrichedList,
+      leaves: allLeaves,
       totalCount: (data.leases || []).length,
-      filteredCount: list.length
+      filteredCount: enrichedList.length
     }
   });
 });
@@ -1017,6 +1275,10 @@ router.post('/leases', (req, res) => {
         .sort((a, b) => a.minAmount - b.minAmount)
     : [];
 
+  const effectiveSlabs = isRevShare
+    ? (sanitizedSlabs.length > 0 ? sanitizedSlabs : DEFAULT_RAPIDO_REVENUE_SLABS)
+    : [];
+
   const newLease = {
     id: orderId,
     leaseNumber,
@@ -1038,14 +1300,12 @@ router.post('/leases', (req, res) => {
     billingFrequency,
     rateAmount: numericRate,
     rateDisplay: isRevShare
-      ? (sanitizedSlabs.length > 0
-          ? `${sanitizedSlabs.length} Daily Earning Slabs`
-          : `Driver ${driverSharePercent}% · Sikhar ${sikharSharePercent}%`)
+      ? `${effectiveSlabs.length} Daily Earning Slabs`
       : `₹${Number(rateAmount || 1000).toLocaleString('en-IN')} / ${billingFrequency.toLowerCase()}`,
     taxPercent: Number(taxPercent) || 0,
-    driverSharePercent: isRevShare ? Number(driverSharePercent) || 0 : null,
-    sikharSharePercent: isRevShare ? Number(sikharSharePercent) || 0 : null,
-    revenueSlabs: sanitizedSlabs,
+    driverSharePercent: isRevShare ? (effectiveSlabs[0]?.driverPercent ?? 20) : null,
+    sikharSharePercent: isRevShare ? (effectiveSlabs[0]?.sikharPercent ?? 80) : null,
+    revenueSlabs: effectiveSlabs,
     rapidoDriverId: isRevShare ? (rapidoDriverId || null) : null,
     securityDeposit: numDeposit,
     depositStatus: depStatus,
@@ -1529,10 +1789,36 @@ router.get('/invoices', (req, res) => {
     if (l.leaseNumber) leaseMap.set(l.leaseNumber, l);
   });
 
+  const tripsByDateCache = new Map();
+  const getCachedTripsForDate = (dStr) => {
+    if (!dStr) return [];
+    if (!tripsByDateCache.has(dStr)) {
+      tripsByDateCache.set(dStr, getAllTripsForDate(dStr));
+    }
+    return tripsByDateCache.get(dStr);
+  };
+
   let list = (data.invoices || []).map(inv => {
     const linkedLease = leaseMap.get(inv.leaseId) || leaseMap.get(inv.leaseNumber);
+    let rapidoMeta = inv.rapidoMeta;
+    if (inv.source === 'rapido-sharing' && (!rapidoMeta || !rapidoMeta.loginHoursLabel)) {
+      const invDate = toDateOnly(inv.rapidoMeta?.date || inv.invoiceDate);
+      const loginStats = computeLoginHoursForDriver(
+        getCachedTripsForDate(invDate),
+        inv.driverPhone || inv.customerPhone,
+        inv.vehicleRegistration,
+        invDate
+      );
+      rapidoMeta = {
+        ...(rapidoMeta || {}),
+        loginHours: loginStats.loginHours,
+        loginMinutes: loginStats.loginMinutes,
+        loginHoursLabel: loginStats.loginHoursLabel
+      };
+    }
     return {
       ...inv,
+      rapidoMeta,
       startDate: inv.startDate || linkedLease?.startDate || inv.invoiceDate || null,
       endDate: inv.endDate || linkedLease?.endDate || inv.dueDate || inv.invoiceDate || null
     };
@@ -1601,6 +1887,19 @@ router.post('/invoices', (req, res) => {
   }
 
   const data = readJson(INVOICES_FILE, { summary: {}, invoices: [] });
+  const invDateOnly = toDateOnly(startDate) || getTodayDateOnly();
+  if (leaseId || leaseNumber) {
+    const leasesData = readJson(LEASES_FILE, { leases: [], leaves: [] });
+    const targetLease = (leasesData.leases || []).find(
+      (l) => (leaseId && l.id === leaseId) || (leaseNumber && l.leaseNumber === leaseNumber)
+    );
+    if (targetLease && isLeaseDateOnLeave(targetLease, invDateOnly, leasesData.leaves || [])) {
+      return res.status(400).json({
+        success: false,
+        message: `Driver is on approved leave / absent on ${formatDisplayDate(invDateOnly)}. Lease rent cannot be billed for this date.`
+      });
+    }
+  }
   const invNumber = `INV-26-${Date.now().toString().slice(-6)}`;
   const totalAmt = Number(amount) || 1000;
   const base = Math.round((totalAmt / 1.05) * 100) / 100;
@@ -1960,19 +2259,36 @@ router.post('/invoices/:id/pay-razorpay-demo', (req, res) => {
 router.get('/rapido-sharing', (req, res) => {
   const selectedDate = toDateOnly(req.query.date) || getTodayDateOnly();
   const completedTrips = getTripsForDate(selectedDate);
+  const allTripsForDate = getAllTripsForDate(selectedDate);
   const leasesData = readJson(LEASES_FILE, { leases: [] });
   const driversData = readJson(DRIVERS_FILE, { drivers: [] });
   const invoicesData = readJson(INVOICES_FILE, { invoices: [] });
 
   const entriesMap = new Map();
 
+  const fixedLeasePhones = new Set();
+  const fixedLeaseRegs = new Set();
+  for (const l of (leasesData.leases || [])) {
+    if ((l.status === 'Active' || l.status === 'Pending Activation') && !String(l.dealType || '').toLowerCase().includes('revenue')) {
+      const fp10 = normalizePhone10(l.driverPhone || l.customerPhone);
+      const fvReg = String(l.vehicleRegistration || '').trim().toUpperCase();
+      if (fp10 && l.status === 'Active') fixedLeasePhones.add(fp10);
+      if (fvReg) fixedLeaseRegs.add(fvReg);
+    }
+  }
+
   for (const lease of (leasesData.leases || [])) {
+    if (lease.status !== 'Active') continue;
     if (!String(lease.dealType || '').toLowerCase().includes('revenue')) continue;
     const p10 = normalizePhone10(lease.driverPhone || lease.customerPhone);
     const key = p10 || lease.driverId || lease.vehicleRegistration || lease.id;
-    const dPct = Number(lease.driverSharePercent || 75);
-    const sPct = Number(lease.sikharSharePercent || 25);
-    const stats = computeRapidoSummaryForDriver(completedTrips, p10, lease.vehicleRegistration, dPct, sPct, lease.revenueSlabs || null);
+    const dPct = Number(lease.driverSharePercent || 20);
+    const sPct = Number(lease.sikharSharePercent || 80);
+    const leaseSlabs = (Array.isArray(lease.revenueSlabs) && lease.revenueSlabs.length > 0)
+      ? lease.revenueSlabs
+      : DEFAULT_RAPIDO_REVENUE_SLABS;
+    const stats = computeRapidoSummaryForDriver(completedTrips, p10, lease.vehicleRegistration, dPct, sPct, leaseSlabs);
+    const loginStats = computeLoginHoursForDriver(allTripsForDate, p10, lease.vehicleRegistration, selectedDate);
     const existingInvoice = (invoicesData.invoices || []).find(
       inv =>
         toDateOnly(inv.invoiceDate) === selectedDate &&
@@ -1994,6 +2310,7 @@ router.get('/rapido-sharing', (req, res) => {
       driverSharePercent: dPct,
       sikharSharePercent: sPct,
       ...stats,
+      ...loginStats,
       existingInvoice: existingInvoice
         ? {
             id: existingInvoice.id,
@@ -2009,6 +2326,9 @@ router.get('/rapido-sharing', (req, res) => {
   const groupedByTripPhone = new Map();
   for (const t of completedTrips) {
     const p10 = normalizePhone10(t.driverPhone);
+    const vRegUpper = String(t.vehicleNumber || t.vehicle || '').trim().toUpperCase();
+    if (vRegUpper && fixedLeaseRegs.has(vRegUpper)) continue;
+    if (p10 && fixedLeasePhones.has(p10)) continue;
     const key = p10 || String(t.vehicleNumber || t.vehicle || t.id).toUpperCase();
     if (entriesMap.has(key)) continue;
     if (!groupedByTripPhone.has(key)) {
@@ -2021,7 +2341,8 @@ router.get('/rapido-sharing', (req, res) => {
     const sample = list[0];
     const p10 = normalizePhone10(sample.driverPhone);
     const matchedDriver = (driversData.drivers || []).find(d => normalizePhone10(d.phone) === p10);
-    const stats = computeRapidoSummaryForDriver(list, p10, sample.vehicleNumber || sample.vehicle, 75, 25);
+    const stats = computeRapidoSummaryForDriver(list, p10, sample.vehicleNumber || sample.vehicle, 20, 80, DEFAULT_RAPIDO_REVENUE_SLABS);
+    const loginStats = computeLoginHoursForDriver(allTripsForDate, p10, sample.vehicleNumber || sample.vehicle, selectedDate);
     const existingInvoice = (invoicesData.invoices || []).find(
       inv =>
         toDateOnly(inv.invoiceDate) === selectedDate &&
@@ -2038,10 +2359,11 @@ router.get('/rapido-sharing', (req, res) => {
       vehicleModel: sample.vehicleModel || 'Partner Fleet Vehicle',
       leaseId: null,
       leaseNumber: null,
-      leaseStatus: 'Rapido Feed',
-      driverSharePercent: 75,
-      sikharSharePercent: 25,
+      leaseStatus: 'Rapido Sharing',
+      driverSharePercent: stats.driverSharePercent,
+      sikharSharePercent: stats.sikharSharePercent,
       ...stats,
+      ...loginStats,
       existingInvoice: existingInvoice
         ? {
             id: existingInvoice.id,
@@ -2062,13 +2384,16 @@ router.get('/rapido-sharing', (req, res) => {
       acc.totalGross += r.grossEarnings;
       acc.totalDriverShare += r.driverShare;
       acc.totalSikharShare += r.sikharShare;
+      acc.totalLoginMinutes += Number(r.loginMinutes || 0);
       return acc;
     },
-    { driversCount: 0, totalTrips: 0, totalGross: 0, totalDriverShare: 0, totalSikharShare: 0 }
+    { driversCount: 0, totalTrips: 0, totalGross: 0, totalDriverShare: 0, totalSikharShare: 0, totalLoginMinutes: 0 }
   );
   totals.totalGross = Math.round(totals.totalGross * 100) / 100;
   totals.totalDriverShare = Math.round(totals.totalDriverShare * 100) / 100;
   totals.totalSikharShare = Math.round(totals.totalSikharShare * 100) / 100;
+  totals.totalLoginHours = totals.totalLoginMinutes > 0 ? Math.round((totals.totalLoginMinutes / 60) * 100) / 100 : null;
+  totals.totalLoginHoursLabel = totals.totalLoginMinutes > 0 ? formatMinutesAsHours(totals.totalLoginMinutes) : null;
 
   res.json({
     success: true,
@@ -2076,6 +2401,604 @@ router.get('/rapido-sharing', (req, res) => {
       date: selectedDate,
       totals,
       drivers: rows
+    }
+  });
+});
+
+// GET /api/rentals/rapido-dashboard - 100% real Rapido Fleet Performance Dashboard data
+router.get('/rapido-dashboard', (req, res) => {
+  const {
+    range = 'today',
+    date = '',
+    startDate = '',
+    endDate = ''
+  } = req.query;
+
+  const todayIst = getTodayDateOnly();
+  const anchorDate = toDateOnly(date) || todayIst;
+  const rangeKey = String(range || 'today').toLowerCase();
+
+  let rangeStart = anchorDate;
+  let rangeEnd = anchorDate;
+  if (rangeKey === '7d') {
+    rangeStart = addDaysToDateOnly(anchorDate, -6);
+    rangeEnd = anchorDate;
+  } else if (rangeKey === 'mtd') {
+    rangeStart = `${anchorDate.slice(0, 7)}-01`;
+    rangeEnd = anchorDate;
+  } else if (rangeKey === 'custom') {
+    const cs = toDateOnly(startDate) || anchorDate;
+    const ce = toDateOnly(endDate) || cs;
+    rangeStart = cs <= ce ? cs : ce;
+    rangeEnd = cs <= ce ? ce : cs;
+  }
+
+  const tripsJson = readJson(TRIPS_FILE, { trips: [] });
+  const allTrips = Array.isArray(tripsJson) ? tripsJson : (tripsJson.trips || []);
+  const fleetData = readJson(FLEET_FILE, { vehicles: [] });
+  const driversData = readJson(DRIVERS_FILE, { drivers: [] });
+  const leasesData = readJson(LEASES_FILE, { leases: [], leaves: [] });
+
+  const allFleetVehicles = Array.isArray(fleetData.vehicles) ? fleetData.vehicles : [];
+  const allDrivers = Array.isArray(driversData.drivers) ? driversData.drivers : [];
+  const allLeases = Array.isArray(leasesData.leases) ? leasesData.leases : [];
+
+  const getTripDate = (t) => toDateOnly(t.createdAt || t.updatedAt || t.invoiceDate || t.startTime || t.endTime);
+  const classifyTrip = (status) => {
+    const s = String(status || '').toLowerCase().trim();
+    if (!s) return 'live';
+    if (s.includes('disput')) return 'disputed';
+    if (s.includes('cancel') || s === 'aborted' || s === 'reassigned') return 'cancelled';
+    if (s === 'completed' || s === 'dropped') return 'completed';
+    return 'live';
+  };
+
+  // Build driver & lease lookup maps
+  const driverByPhone = new Map();
+  for (const d of allDrivers) {
+    const p10 = normalizePhone10(d.phone);
+    if (p10) driverByPhone.set(p10, d);
+  }
+
+  // Track active/pending leases so Fixed Lease cars and un-synced leased cars NEVER show in Rapido Dashboard or as free vehicles
+  const activeFixedLeasePhones = new Set();
+  const activeFixedLeaseRegs = new Set();
+  const anyActiveLeaseRegs = new Set();
+  const activeLeaseByPhone = new Map();
+  const activeLeaseByVeh = new Map();
+
+  for (const l of allLeases) {
+    const isCurrentLease = l.status === 'Active' || l.status === 'Pending Activation';
+    if (!isCurrentLease) continue;
+    const p10 = normalizePhone10(l.driverPhone || l.customerPhone);
+    const vReg = String(l.vehicleRegistration || '').trim().toUpperCase();
+    const isRevShare = String(l.dealType || '').toLowerCase().includes('revenue');
+
+    if (vReg) anyActiveLeaseRegs.add(vReg);
+
+    if (!isRevShare) {
+      if (p10 && l.status === 'Active') activeFixedLeasePhones.add(p10);
+      if (vReg) activeFixedLeaseRegs.add(vReg);
+      continue;
+    }
+
+    if (l.status === 'Active') {
+      if (p10 && !activeLeaseByPhone.has(p10)) activeLeaseByPhone.set(p10, l);
+      if (vReg && !activeLeaseByVeh.has(vReg)) activeLeaseByVeh.set(vReg, l);
+    }
+  }
+
+  const fleetByVeh = new Map();
+  for (const v of allFleetVehicles) {
+    const vReg = String(v.registration || '').trim().toUpperCase();
+    if (vReg) fleetByVeh.set(vReg, v);
+  }
+
+  // Vehicles that have ever logged Rapido webhook activity (excluding Fixed Lease vehicles)
+  const rapidoActiveHistoryRegs = new Set();
+  for (const t of allTrips) {
+    const reg = String(t.vehicleNumber || t.vehicle || '').trim().toUpperCase();
+    if (!reg || reg === 'RAPIDO FLEET' || reg === 'UNASSIGNED') continue;
+    if (activeFixedLeaseRegs.has(reg)) continue;
+    rapidoActiveHistoryRegs.add(reg);
+  }
+
+  // Build Rapido-only vehicle universe:
+  // Exclude ALL Fixed Lease vehicles AND exclude any leased vehicle that does not run on Rapido (never show leased cars as free!)
+  const allKnownVehicles = new Map();
+  for (const v of allFleetVehicles) {
+    const reg = String(v.registration || '').trim().toUpperCase();
+    if (!reg) continue;
+    if (activeFixedLeaseRegs.has(reg)) continue;
+    const stLower = String(v.status || '').toLowerCase();
+    if (stLower.includes('lease')) continue;
+    const leasedNoRapido = anyActiveLeaseRegs.has(reg) && !rapidoActiveHistoryRegs.has(reg);
+    if (leasedNoRapido) continue;
+    allKnownVehicles.set(reg, {
+      registration: reg,
+      model: v.model || 'Fleet Vehicle',
+      fuelType: v.fuelType || v.type || 'CNG',
+      fleetStatus: v.status || 'Active',
+      source: 'fleet'
+    });
+  }
+  for (const t of allTrips) {
+    const reg = String(t.vehicleNumber || t.vehicle || '').trim().toUpperCase();
+    if (!reg || reg === 'RAPIDO FLEET' || reg === 'UNASSIGNED') continue;
+    if (activeFixedLeaseRegs.has(reg)) continue;
+    if (!allKnownVehicles.has(reg)) {
+      allKnownVehicles.set(reg, {
+        registration: reg,
+        model: t.vehicleModel || 'Partner Fleet Vehicle',
+        fuelType: 'CNG',
+        fleetStatus: 'Active',
+        source: 'rapido'
+      });
+    }
+  }
+
+  // Single-pass index of Rapido API login hours & non-Fixed-Lease trips by date (O(N), zero loop disk reads)
+  const loginHoursJson = readJson(RAPIDO_LOGIN_HOURS_FILE, { records: [] });
+  const loginByDate = new Map();
+  for (const r of (Array.isArray(loginHoursJson.records) ? loginHoursJson.records : [])) {
+    const ld = toDateOnly(r.date);
+    if (!ld) continue;
+    if (!loginByDate.has(ld)) loginByDate.set(ld, []);
+    loginByDate.get(ld).push({
+      p10: normalizePhone10(r.phone),
+      vReg: String(r.vehicleNumber || '').trim().toUpperCase(),
+      mins: Number(r.loginMinutes || 0) || Math.round((Number(r.loginHours || 0) || 0) * 60)
+    });
+  }
+
+  const tripsByDate = new Map();
+  for (const t of allTrips) {
+    const d = getTripDate(t);
+    if (!d) continue;
+    const tReg = String(t.vehicleNumber || t.vehicle || '').trim().toUpperCase();
+    const tPhone = normalizePhone10(t.driverPhone);
+    if (tReg && activeFixedLeaseRegs.has(tReg)) continue;
+    if (tPhone && activeFixedLeasePhones.has(tPhone)) continue;
+    if (!tripsByDate.has(d)) tripsByDate.set(d, []);
+    tripsByDate.get(d).push({ t, d, p10: tPhone, reg: tReg });
+  }
+
+  // Helper to aggregate non-Fixed-Lease Rapido trips over a date window [wStart .. wEnd]
+  const aggregateWindow = (wStart, wEnd) => {
+    const windowDates = [];
+    const windowTrips = [];
+    let cur = wStart;
+    let g = 0;
+    while (cur && cur <= wEnd && g < 62) {
+      windowDates.push(cur);
+      const dayEntries = tripsByDate.get(cur);
+      if (dayEntries && dayEntries.length) {
+        for (const item of dayEntries) windowTrips.push(item);
+      }
+      cur = addDaysToDateOnly(cur, 1);
+      g += 1;
+    }
+
+    const grouped = new Map();
+    for (const item of windowTrips) {
+      const key = item.p10 || item.reg || item.t.id;
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key).push(item);
+    }
+
+    const rows = [];
+    let totalCompleted = 0;
+    let totalCancelled = 0;
+    let totalLive = 0;
+    let totalDisputed = 0;
+    let totalCustomerCancelled = 0;
+    let totalRiderCancelled = 0;
+    let totalOtherCancelled = 0;
+    let totalGross = 0;
+    let totalKmSum = 0;
+    let totalDriverShare = 0;
+    let totalSikharShare = 0;
+    let drivers10Plus = 0;
+    const activeVehicleSet = new Set();
+
+    for (const [key, entryList] of grouped.entries()) {
+      const sample = entryList[0]?.t || {};
+      const p10 = entryList[0]?.p10 || '';
+      let vRegFromTrips = '—';
+      for (const e of entryList) {
+        if (e.reg && e.reg !== 'RAPIDO FLEET' && e.reg !== 'UNASSIGNED') {
+          vRegFromTrips = e.reg;
+          break;
+        }
+      }
+
+      if (vRegFromTrips !== '—' && activeFixedLeaseRegs.has(vRegFromTrips)) continue;
+
+      const matchedDriver = p10 ? driverByPhone.get(p10) : null;
+      const lease = (p10 && activeLeaseByPhone.get(p10)) || (vRegFromTrips !== '—' && activeLeaseByVeh.get(vRegFromTrips)) || null;
+      const fleetVeh = vRegFromTrips !== '—' ? fleetByVeh.get(vRegFromTrips) : null;
+
+      for (const e of entryList) {
+        if (e.reg && e.reg !== 'RAPIDO FLEET' && e.reg !== 'UNASSIGNED' && !activeFixedLeaseRegs.has(e.reg)) {
+          activeVehicleSet.add(e.reg);
+        }
+      }
+
+      const businessModel = lease ? 'Lease' : 'Rapido Sharing';
+      const dPct = Number(lease?.driverSharePercent || 20);
+      const sPct = Number(lease?.sikharSharePercent || 80);
+      const effectiveSlabs = (Array.isArray(lease?.revenueSlabs) && lease.revenueSlabs.length > 0)
+        ? lease.revenueSlabs
+        : DEFAULT_RAPIDO_REVENUE_SLABS;
+
+      const completedList = [];
+      const completedByDate = new Map();
+      let cancelledCount = 0;
+      let customerCancelCount = 0;
+      let riderCancelCount = 0;
+      let otherCancelCount = 0;
+      let liveCount = 0;
+      let disputedCount = 0;
+      const cancelReasons = [];
+      const tripLoginMinsByDate = new Map();
+
+      for (const { t, d } of entryList) {
+        const lm = Number(t.loginMinutes ?? t.login_minutes ?? t.onlineMinutes ?? t.online_minutes ?? 0) || 0;
+        const lh = Number(t.loginHours ?? t.login_hours ?? t.onlineHours ?? t.online_hours ?? t.captainLoginHours ?? 0) || 0;
+        const candMins = lm > 0 ? Math.round(lm) : Math.round(lh * 60);
+        if (candMins > (tripLoginMinsByDate.get(d) || 0)) tripLoginMinsByDate.set(d, candMins);
+
+        const cat = classifyTrip(t.status);
+        if (cat === 'completed') {
+          completedList.push(t);
+          if (!completedByDate.has(d)) completedByDate.set(d, []);
+          completedByDate.get(d).push(t);
+        } else if (cat === 'cancelled') {
+          cancelledCount += 1;
+          const stLower = String(t.status || '').toLowerCase();
+          if (stLower.includes('customer')) customerCancelCount += 1;
+          else if (stLower.includes('rider')) riderCancelCount += 1;
+          else otherCancelCount += 1;
+          if (t.reason && !cancelReasons.includes(t.reason)) cancelReasons.push(t.reason);
+        } else if (cat === 'disputed') {
+          disputedCount += 1;
+        } else {
+          liveCount += 1;
+        }
+      }
+
+      // Evaluate daily collection slabs per calendar date so Today, 7D, and MTD calculate identically per vehicle/day
+      let aggGross = 0;
+      let aggDriverShare = 0;
+      let aggSikharShare = 0;
+      let aggKm = 0;
+      let lastDriverPct = dPct;
+      let lastSikharPct = sPct;
+      let lastSlab = null;
+
+      if (completedByDate.size > 0) {
+        for (const dayTripsList of completedByDate.values()) {
+          const dayStats = computeRapidoSummaryForDriver(
+            dayTripsList,
+            p10,
+            vRegFromTrips !== '—' ? vRegFromTrips : '',
+            dPct,
+            sPct,
+            effectiveSlabs
+          );
+          aggGross += dayStats.grossEarnings;
+          aggDriverShare += dayStats.driverShare;
+          aggSikharShare += dayStats.sikharShare;
+          aggKm += dayStats.totalKm;
+          lastDriverPct = dayStats.driverSharePercent;
+          lastSikharPct = dayStats.sikharSharePercent;
+          lastSlab = dayStats.appliedSlab;
+        }
+      }
+
+      const compSummary = {
+        grossEarnings: Math.round(aggGross * 100) / 100,
+        driverShare: Math.round(aggDriverShare * 100) / 100,
+        sikharShare: Math.round(aggSikharShare * 100) / 100,
+        totalKm: Math.round(aggKm * 10) / 10,
+        driverSharePercent: lastDriverPct,
+        sikharSharePercent: lastSikharPct,
+        appliedSlab: lastSlab
+      };
+
+      // Compute API-only login hours across all dates in the window using pre-indexed lookups
+      let totalLoginMinutes = 0;
+      for (const dStr of windowDates) {
+        let dayMaxMins = tripLoginMinsByDate.get(dStr) || 0;
+        const apiRecords = loginByDate.get(dStr);
+        if (apiRecords) {
+          for (const rec of apiRecords) {
+            if ((p10 && rec.p10 && p10 === rec.p10) || (vRegFromTrips !== '—' && rec.vReg && vRegFromTrips === rec.vReg)) {
+              if (rec.mins > dayMaxMins) dayMaxMins = rec.mins;
+            }
+          }
+        }
+        totalLoginMinutes += dayMaxMins;
+      }
+
+      const settledCount = completedList.length + cancelledCount;
+      const fulfillmentRate = settledCount > 0 ? Math.round((completedList.length / settledCount) * 1000) / 10 : 0;
+      const cancellationRate = settledCount > 0 ? Math.round((cancelledCount / settledCount) * 1000) / 10 : 0;
+
+      if (completedList.length >= 10) drivers10Plus += 1;
+
+      totalCompleted += completedList.length;
+      totalCancelled += cancelledCount;
+      totalLive += liveCount;
+      totalDisputed += disputedCount;
+      totalCustomerCancelled += customerCancelCount;
+      totalRiderCancelled += riderCancelCount;
+      totalOtherCancelled += otherCancelCount;
+      totalGross += compSummary.grossEarnings;
+      totalKmSum += compSummary.totalKm;
+      totalDriverShare += compSummary.driverShare;
+      totalSikharShare += compSummary.sikharShare;
+
+      rows.push({
+        key,
+        driverId: matchedDriver?.id || lease?.driverId || null,
+        driverName: matchedDriver?.name || lease?.driverName || lease?.customerName || sample.driver || `Captain (${p10 || key})`,
+        driverPhone: matchedDriver?.phone || lease?.driverPhone || sample.driverPhone || '—',
+        vehicleRegistration: vRegFromTrips,
+        vehicleModel: fleetVeh?.model || lease?.vehicleModel || sample.vehicleModel || 'Partner Fleet Vehicle',
+        fuelType: fleetVeh?.fuelType || fleetVeh?.type || lease?.vehicleType || 'CNG',
+        businessModel,
+        leaseId: lease?.id || null,
+        leaseNumber: lease?.leaseNumber || null,
+        driverSharePercent: compSummary.driverSharePercent,
+        sikharSharePercent: compSummary.sikharSharePercent,
+        appliedSlab: compSummary.appliedSlab,
+        totalOrders: entryList.length,
+        completedTrips: completedList.length,
+        cancelledTrips: cancelledCount,
+        customerCancelled: customerCancelCount,
+        riderCancelled: riderCancelCount,
+        otherCancelled: otherCancelCount,
+        liveTrips: liveCount,
+        disputedTrips: disputedCount,
+        fulfillmentRate,
+        cancellationRate,
+        totalKm: compSummary.totalKm,
+        grossRevenue: compSummary.grossEarnings,
+        driverShare: compSummary.driverShare,
+        sikharShare: compSummary.sikharShare,
+        loginHours: totalLoginMinutes > 0 ? Math.round((totalLoginMinutes / 60) * 100) / 100 : null,
+        loginMinutes: totalLoginMinutes,
+        loginHoursLabel: totalLoginMinutes > 0 ? formatMinutesAsHours(totalLoginMinutes) : null,
+        cancelReasons,
+        status: liveCount > 0 || completedList.length > 0 ? 'Active' : 'Cancelled Only'
+      });
+    }
+
+    rows.sort((a, b) => (b.grossRevenue - a.grossRevenue) || (b.completedTrips - a.completedTrips));
+
+    const totalSettled = totalCompleted + totalCancelled;
+    const fulfillmentRate = totalSettled > 0 ? Math.round((totalCompleted / totalSettled) * 1000) / 10 : 0;
+    const cancellationRate = totalSettled > 0 ? Math.round((totalCancelled / totalSettled) * 1000) / 10 : 0;
+
+    return {
+      rows,
+      activeVehicleSet,
+      activeDriversCount: rows.length,
+      drivers10Plus,
+      totalOrders: windowTrips.length,
+      totalCompleted,
+      totalCancelled,
+      totalLive,
+      totalDisputed,
+      totalCustomerCancelled,
+      totalRiderCancelled,
+      totalOtherCancelled,
+      fulfillmentRate,
+      cancellationRate,
+      totalKm: Math.round(totalKmSum * 10) / 10,
+      totalGross: Math.round(totalGross * 100) / 100,
+      totalDriverShare: Math.round(totalDriverShare * 100) / 100,
+      totalSikharShare: Math.round(totalSikharShare * 100) / 100
+    };
+  };
+
+  const currentAgg = aggregateWindow(rangeStart, rangeEnd);
+
+  // Compute 7-day daily trend (anchorDate - 6d .. anchorDate)
+  const trend7d = [];
+  let baselineActiveSum = 0;
+  let baselineFulfillSum = 0;
+  let baselineCancelSum = 0;
+  let baseline10PlusSum = 0;
+  let baselineGrossSum = 0;
+  let baselineDaysWithData = 0;
+
+  for (let offset = -6; offset <= 0; offset += 1) {
+    const dStr = addDaysToDateOnly(anchorDate, offset);
+    const dayAgg = aggregateWindow(dStr, dStr);
+    trend7d.push({
+      date: dStr,
+      label: formatDisplayDate(dStr).replace(/\s+\d{4}$/, ''),
+      totalOrders: dayAgg.totalOrders,
+      completed: dayAgg.totalCompleted,
+      cancelled: dayAgg.totalCancelled,
+      fulfillmentRate: dayAgg.fulfillmentRate,
+      cancellationRate: dayAgg.cancellationRate,
+      grossRevenue: dayAgg.totalGross,
+      activeVehicles: dayAgg.activeVehicleSet.size
+    });
+    if (offset < 0 && dayAgg.totalOrders > 0) {
+      baselineActiveSum += dayAgg.activeVehicleSet.size;
+      baselineFulfillSum += dayAgg.fulfillmentRate;
+      baselineCancelSum += dayAgg.cancellationRate;
+      baseline10PlusSum += dayAgg.drivers10Plus;
+      baselineGrossSum += dayAgg.totalGross;
+      baselineDaysWithData += 1;
+    }
+  }
+
+  // Match baseline apples-to-apples:
+  // Single-day ('today'): compare vs preceding 7-day daily average.
+  // Multi-day ('7d' | 'mtd' | 'custom'): compare vs preceding equal-length period ONLY when both have full daily coverage; else compare daily-rate metrics.
+  const isSingleDayRange = rangeStart === rangeEnd;
+  let baselineLabel = 'vs 7D daily avg';
+  let baseActive = null;
+  let baseFulfill = null;
+  let baseCancel = null;
+  let base10Plus = null;
+  let baseGross = null;
+  let currGrossForDelta = currentAgg.totalGross;
+
+  if (isSingleDayRange) {
+    baseActive = baselineDaysWithData > 0 ? baselineActiveSum / baselineDaysWithData : null;
+    baseFulfill = baselineDaysWithData > 0 ? baselineFulfillSum / baselineDaysWithData : null;
+    baseCancel = baselineDaysWithData > 0 ? baselineCancelSum / baselineDaysWithData : null;
+    base10Plus = baselineDaysWithData > 0 ? baseline10PlusSum / baselineDaysWithData : null;
+    baseGross = baselineDaysWithData > 0 ? baselineGrossSum / baselineDaysWithData : null;
+  } else {
+    baselineLabel = 'vs prev period';
+    const daySpan = Math.max(1, Math.round((new Date(`${rangeEnd}T00:00:00Z`) - new Date(`${rangeStart}T00:00:00Z`)) / 86400000) + 1);
+    const prevEnd = addDaysToDateOnly(rangeStart, -1);
+    const prevStart = addDaysToDateOnly(prevEnd, -(daySpan - 1));
+
+    let currActiveDays = 0;
+    let prevActiveDays = 0;
+    for (let i = 0; i < daySpan && i < 62; i += 1) {
+      const cd = addDaysToDateOnly(rangeStart, i);
+      const pd = addDaysToDateOnly(prevStart, i);
+      if ((tripsByDate.get(cd)?.length || 0) > 0) currActiveDays += 1;
+      if ((tripsByDate.get(pd)?.length || 0) > 0) prevActiveDays += 1;
+    }
+
+    const prevAgg = aggregateWindow(prevStart, prevEnd);
+    if (prevAgg.totalOrders > 0) {
+      baseFulfill = prevAgg.fulfillmentRate;
+      baseCancel = prevAgg.cancellationRate;
+      if (prevActiveDays > 0 && currActiveDays > 0) {
+        // Normalize revenue comparison by active operating days when earlier window is sparse
+        baselineLabel = prevActiveDays < currActiveDays ? 'vs prev daily avg' : 'vs prev period';
+        currGrossForDelta = currentAgg.totalGross / currActiveDays;
+        baseGross = prevAgg.totalGross / prevActiveDays;
+      }
+      if (prevActiveDays >= currActiveDays) {
+        baseActive = prevAgg.activeVehicleSet.size;
+        base10Plus = prevAgg.drivers10Plus;
+      }
+    }
+  }
+
+  // Rapido Fleet Mix & Inactive / Not Logged In vehicles (ZERO leased-out or Fixed Lease vehicles!)
+  let revenueShareContractVehicles = 0;
+  let rapidoFeedVehicles = 0;
+  let maintCount = 0;
+  const inactiveVehicles = [];
+  let effectiveTotalFleet = 0;
+
+  for (const [reg, veh] of allKnownVehicles.entries()) {
+    const activeRevLease = activeLeaseByVeh.get(reg) || null;
+    const isActiveInPeriod = currentAgg.activeVehicleSet.has(reg);
+    const isMaint = String(veh.fleetStatus || '').toLowerCase().includes('maint');
+
+    // Never show any vehicle currently given in a lease as free/inactive in Rapido Dashboard
+    if (!isActiveInPeriod && anyActiveLeaseRegs.has(reg)) continue;
+
+    effectiveTotalFleet += 1;
+    if (activeRevLease) revenueShareContractVehicles += 1;
+    else rapidoFeedVehicles += 1;
+
+    if (!isActiveInPeriod) {
+      if (isMaint) maintCount += 1;
+      inactiveVehicles.push({
+        registration: reg,
+        model: veh.model,
+        fuelType: veh.fuelType,
+        businessModel: 'Rapido Sharing',
+        driverName: 'Partner Captain',
+        driverPhone: '',
+        leaseNumber: null,
+        reason: isMaint ? 'In Maintenance' : 'Not Logged In (Period)'
+      });
+    }
+  }
+
+  const totalFleetCount = effectiveTotalFleet;
+  const activeOnPlatformCount = currentAgg.activeVehicleSet.size;
+  const activePct = totalFleetCount > 0 ? Math.round((activeOnPlatformCount / totalFleetCount) * 1000) / 10 : 0;
+  const remainingCount = Math.max(0, totalFleetCount - activeOnPlatformCount);
+  maintCount = Math.min(remainingCount, maintCount);
+  const idleCount = Math.max(0, remainingCount - maintCount);
+
+  const revenueShareRows = currentAgg.rows.filter((r) => r.businessModel === 'Lease' || Boolean(r.leaseId));
+  const cancellationRows = currentAgg.rows
+    .filter((r) => r.cancelledTrips > 0)
+    .sort((a, b) => (b.cancelledTrips - a.cancelledTrips) || (b.cancellationRate - a.cancellationRate));
+
+  res.json({
+    success: true,
+    data: {
+      range: rangeKey,
+      rangeStart,
+      rangeEnd,
+      anchorDate,
+      baselineLabel,
+      kpis: {
+        activeOnPlatform: activeOnPlatformCount,
+        totalFleet: totalFleetCount,
+        activePct,
+        activeDeltaVs7d: baseActive !== null ? Math.round((activeOnPlatformCount - baseActive) * 10) / 10 : null,
+        fulfillmentRate: currentAgg.fulfillmentRate,
+        fulfillmentDeltaVs7d: baseFulfill !== null ? Math.round((currentAgg.fulfillmentRate - baseFulfill) * 10) / 10 : null,
+        cancellationRate: currentAgg.cancellationRate,
+        cancellationDeltaVs7d: baseCancel !== null ? Math.round((currentAgg.cancellationRate - baseCancel) * 10) / 10 : null,
+        totalOrders: currentAgg.totalOrders,
+        totalCompleted: currentAgg.totalCompleted,
+        totalCancelled: currentAgg.totalCancelled,
+        totalLive: currentAgg.totalLive,
+        totalDisputed: currentAgg.totalDisputed,
+        totalCustomerCancelled: currentAgg.totalCustomerCancelled,
+        totalRiderCancelled: currentAgg.totalRiderCancelled,
+        totalOtherCancelled: currentAgg.totalOtherCancelled,
+        totalKm: currentAgg.totalKm,
+        drivers10Plus: currentAgg.drivers10Plus,
+        activeDriversCount: currentAgg.activeDriversCount,
+        drivers10PlusDeltaPct: base10Plus !== null && base10Plus > 0
+          ? Math.round(((currentAgg.drivers10Plus - base10Plus) / base10Plus) * 1000) / 10
+          : null,
+        grossRevenue: currentAgg.totalGross,
+        grossDeltaPctVs7d: baseGross !== null && baseGross > 0
+          ? Math.round(((currGrossForDelta - baseGross) / baseGross) * 1000) / 10
+          : null,
+        driverShareTotal: currentAgg.totalDriverShare,
+        sikharShareTotal: currentAgg.totalSikharShare
+      },
+      utilization: {
+        totalFleet: totalFleetCount,
+        activeOnPlatform: activeOnPlatformCount,
+        activePct,
+        idleOrNotLoggedIn: idleCount,
+        idlePct: totalFleetCount > 0 ? Math.round((idleCount / totalFleetCount) * 1000) / 10 : 0,
+        maintenanceOnly: maintCount,
+        maintenancePct: totalFleetCount > 0 ? Math.round((maintCount / totalFleetCount) * 1000) / 10 : 0
+      },
+      fleetMix: {
+        totalFleet: totalFleetCount,
+        rapidoFeedVehicles,
+        rapidoFeedPct: totalFleetCount > 0 ? Math.round((rapidoFeedVehicles / totalFleetCount) * 1000) / 10 : 0,
+        revenueShareContractVehicles,
+        revenueShareContractPct: totalFleetCount > 0 ? Math.round((revenueShareContractVehicles / totalFleetCount) * 1000) / 10 : 0,
+        activeInWindow: activeOnPlatformCount,
+        activeInWindowPct: activePct,
+        idleInWindow: idleCount,
+        idleInWindowPct: totalFleetCount > 0 ? Math.round((idleCount / totalFleetCount) * 1000) / 10 : 0
+      },
+      trend7d,
+      tabs: {
+        performance: currentAgg.rows,
+        revenueShare: revenueShareRows,
+        inactive: inactiveVehicles,
+        cancellations: cancellationRows
+      }
     }
   });
 });
@@ -2094,11 +3017,37 @@ router.post('/rapido-sharing/generate-invoice', (req, res) => {
     grossEarnings = 0,
     driverShare = 0,
     sikharShare = 0,
-    tripCount = 0
+    driverSharePercent = null,
+    sikharSharePercent = null,
+    appliedSlab = null,
+    tripCount = 0,
+    loginHours = null,
+    loginMinutes = null,
+    loginHoursLabel = null
   } = req.body || {};
 
   const billDate = toDateOnly(date) || getTodayDateOnly();
-  const amount = Math.round((Number(sikharShare) || 0) * 100) / 100;
+  const computedLogin = !loginHoursLabel
+    ? computeLoginHoursForDriver(getAllTripsForDate(billDate), driverPhone, vehicleRegistration, billDate)
+    : null;
+  const finalLoginHours = loginHours !== null ? Number(loginHours) : (computedLogin?.loginHours ?? null);
+  const finalLoginMinutes = loginMinutes !== null ? Number(loginMinutes) : (computedLogin?.loginMinutes || 0);
+  const finalLoginLabel = loginHoursLabel || computedLogin?.loginHoursLabel || null;
+
+  const grossNum = Math.round((Number(grossEarnings) || 0) * 100) / 100;
+  const resolvedSplit = grossNum > 0
+    ? resolveRevenueSplit(DEFAULT_RAPIDO_REVENUE_SLABS, grossNum, Number(driverSharePercent) || 20, Number(sikharSharePercent) || 80)
+    : null;
+  const effDriverPct = driverSharePercent !== null ? Number(driverSharePercent) : (resolvedSplit?.driverPercent ?? 20);
+  const effSikharPct = sikharSharePercent !== null ? Number(sikharSharePercent) : (resolvedSplit?.sikharPercent ?? 80);
+  const effSlab = appliedSlab || resolvedSplit?.appliedSlab || null;
+  const computedDriverShare = grossNum > 0
+    ? Math.round((grossNum * (effDriverPct / 100)) * 100) / 100
+    : Math.round((Number(driverShare) || 0) * 100) / 100;
+  const amount = grossNum > 0
+    ? Math.round((grossNum - computedDriverShare) * 100) / 100
+    : Math.round((Number(sikharShare) || 0) * 100) / 100;
+
   if (!driverName || amount <= 0) {
     return res.status(400).json({ success: false, message: 'Driver name and Sikhar share amount (> ₹0) are required to generate invoice.' });
   }
@@ -2122,8 +3071,6 @@ router.post('/rapido-sharing/generate-invoice', (req, res) => {
   }
 
   const invNumber = `INV-26-${Date.now().toString().slice(-6)}`;
-  const base = Math.round((amount / 1.05) * 100) / 100;
-  const gst = Math.round((amount - base) * 100) / 100;
 
   const newInvoice = {
     id: invNumber,
@@ -2142,9 +3089,9 @@ router.post('/rapido-sharing/generate-invoice', (req, res) => {
     startDate: billDate,
     endDate: billDate,
     period: formatDisplayDate(billDate),
-    baseAmount: base,
-    gstPercent: 5,
-    gstAmount: gst,
+    baseAmount: amount,
+    gstPercent: 0,
+    gstAmount: 0,
     totalAmount: amount,
     amountPaid: 0,
     balanceDue: amount,
@@ -2155,11 +3102,18 @@ router.post('/rapido-sharing/generate-invoice', (req, res) => {
     rapidoMeta: {
       date: billDate,
       tripCount: Number(tripCount) || 0,
-      grossEarnings: Number(grossEarnings) || 0,
-      driverShare: Number(driverShare) || 0,
-      sikharShare: amount
+      grossEarnings: grossNum,
+      netEarnings: grossNum,
+      driverShare: computedDriverShare,
+      sikharShare: amount,
+      driverSharePercent: effDriverPct,
+      sikharSharePercent: effSikharPct,
+      appliedSlab: effSlab,
+      loginHours: finalLoginHours,
+      loginMinutes: finalLoginMinutes,
+      loginHoursLabel: finalLoginLabel
     },
-    notes: `Rapido Revenue Share (${Number(tripCount) || 0} trips · Gross ₹${Number(grossEarnings || 0).toLocaleString('en-IN')}).`
+    notes: `Rapido Revenue Share (${effDriverPct}% Driver / ${effSikharPct}% Sikhar${effSlab?.label ? ` · Slab ${effSlab.label}` : ''} on ${Number(tripCount) || 0} trips · Gross ₹${grossNum.toLocaleString('en-IN')}).`
   };
 
   const driversData = readJson(DRIVERS_FILE, { drivers: [] });
@@ -2199,6 +3153,12 @@ router.get('/driver-summary', (req, res) => {
   const targetDriver = { id: driverId, phone: driverPhone, name: driverName };
   const driverLeases = (leasesData.leases || []).filter(l => matchesDriverSafe(targetDriver, l));
   const activeLease = driverLeases.find(l => l.status === 'Active') || driverLeases[0] || null;
+  const allLeaves = Array.isArray(leasesData.leaves) ? leasesData.leaves : [];
+  const driverLeaves = allLeaves.filter((lv) => {
+    if (activeLease && (lv.leaseId === activeLease.id || lv.leaseNumber === activeLease.leaseNumber)) return true;
+    return matchesDriverSafe(targetDriver, lv);
+  });
+  const approvedLeaveDates = activeLease ? getApprovedLeaveDatesForLease(activeLease, allLeaves) : [];
 
   const driverInvoices = (invoicesData.invoices || []).filter(i => matchesDriverSafe(targetDriver, i));
   const todayInvoices = driverInvoices.filter(i => toDateOnly(i.invoiceDate) === todayStr);
@@ -2219,6 +3179,9 @@ router.get('/driver-summary', (req, res) => {
       todayDate: todayStr,
       activeLease,
       leases: driverLeases,
+      leaves: driverLeaves,
+      approvedLeaveDates,
+      todayOnLeave: approvedLeaveDates.includes(todayStr),
       todayInvoices,
       invoices: driverInvoices,
       rapidoSummary: {
@@ -2336,6 +3299,312 @@ router.post('/leases/:id/pay-escrow-wallet', (req, res) => {
     success: true,
     message: `Remaining escrow ₹${pendingAmt.toLocaleString('en-IN')} paid from ${drv.name}'s wallet for ${lease.leaseNumber}.`,
     data: lease
+  });
+});
+
+// =========================================================================
+// 5. DRIVER LEAVE & ABSENT MANAGEMENT (FIXED LEASE ONLY)
+// =========================================================================
+
+// GET /api/rentals/leaves - List leave requests & admin-marked absences
+router.get('/leaves', (req, res) => {
+  const { driverId = '', driverPhone = '', leaseId = '', status = 'all', date = '' } = req.query;
+  const leasesData = readJson(LEASES_FILE, { summary: {}, leases: [], leaves: [] });
+  let list = Array.isArray(leasesData.leaves) ? [...leasesData.leaves] : [];
+
+  if (leaseId) {
+    list = list.filter((lv) => lv.leaseId === leaseId || lv.leaseNumber === leaseId);
+  }
+  if (driverId || driverPhone) {
+    const target = { id: driverId, phone: driverPhone };
+    list = list.filter((lv) => matchesDriverSafe(target, lv));
+  }
+  if (status && status !== 'all') {
+    const q = status.toLowerCase();
+    list = list.filter((lv) => String(lv.status || '').toLowerCase() === q);
+  }
+  if (date) {
+    const targetDate = toDateOnly(date);
+    list = list.filter((lv) => {
+      const dates = Array.isArray(lv.dates) && lv.dates.length > 0 ? lv.dates : expandLeaveDates(lv.startDate, lv.endDate);
+      return dates.includes(targetDate);
+    });
+  }
+
+  const allLeaves = Array.isArray(leasesData.leaves) ? leasesData.leaves : [];
+  const todayStr = getTodayDateOnly();
+  const approvedLeaves = allLeaves.filter((lv) => String(lv.status || '').toLowerCase() === 'approved');
+  const todayAbsentLeaves = approvedLeaves.filter((lv) => {
+    const dates = Array.isArray(lv.dates) && lv.dates.length > 0 ? lv.dates : expandLeaveDates(lv.startDate, lv.endDate);
+    return dates.includes(todayStr);
+  });
+
+  res.json({
+    success: true,
+    data: {
+      leaves: list,
+      summary: {
+        total: allLeaves.length,
+        pendingCount: allLeaves.filter((lv) => String(lv.status || '').toLowerCase() === 'pending').length,
+        approvedCount: approvedLeaves.length,
+        rejectedCount: allLeaves.filter((lv) => String(lv.status || '').toLowerCase() === 'rejected').length,
+        todayAbsentCount: todayAbsentLeaves.length,
+        totalExemptedDays: approvedLeaves.reduce((s, lv) => s + Number(lv.daysCount || (lv.dates || []).length || 0), 0),
+        totalWaivedAmount: Math.round(approvedLeaves.reduce((s, lv) => s + Number(lv.waivedAmount || 0), 0) * 100) / 100
+      }
+    }
+  });
+});
+
+// POST /api/rentals/leaves - Create leave request (Driver) or mark Absent/Leave (Admin)
+router.post('/leaves', (req, res) => {
+  const {
+    leaseId = '',
+    leaseNumber = '',
+    driverId = '',
+    driverPhone = '',
+    driverName = '',
+    startDate,
+    endDate,
+    reason = 'Personal / Family',
+    notes = '',
+    source = 'driver',
+    adminNote = ''
+  } = req.body || {};
+
+  const sDate = toDateOnly(startDate);
+  const eDate = toDateOnly(endDate || startDate);
+  if (!sDate || !eDate || sDate > eDate) {
+    return res.status(400).json({
+      success: false,
+      message: 'Please provide valid leave start and end dates.'
+    });
+  }
+
+  const dates = expandLeaveDates(sDate, eDate);
+  if (dates.length === 0) {
+    return res.status(400).json({
+      success: false,
+      message: 'Leave duration must be between 1 and 31 days.'
+    });
+  }
+
+  const leasesData = readJson(LEASES_FILE, { summary: {}, leases: [], leaves: [] });
+  const targetDriver = { id: driverId, phone: driverPhone, name: driverName };
+
+  let lease = null;
+  if (leaseId || leaseNumber) {
+    lease = (leasesData.leases || []).find(
+      (l) => (leaseId && l.id === leaseId) || (leaseNumber && l.leaseNumber === leaseNumber)
+    );
+  }
+  if (!lease && (driverId || driverPhone || driverName)) {
+    const driverLeases = (leasesData.leases || []).filter((l) => matchesDriverSafe(targetDriver, l));
+    lease =
+      driverLeases.find((l) => l.status === 'Active' && isFixedLeaseRecord(l)) ||
+      driverLeases.find((l) => l.status === 'Active') ||
+      driverLeases[0] ||
+      null;
+  }
+
+  if (!lease) {
+    return res.status(404).json({
+      success: false,
+      message: 'No active lease found for this driver.'
+    });
+  }
+
+  if (!isFixedLeaseRecord(lease)) {
+    return res.status(400).json({
+      success: false,
+      message: 'Leave requests are only applicable to Fixed Lease plans. Rapido / Revenue Share plans are billed per trip only—no rent is charged on off days.'
+    });
+  }
+
+  const leaseStart = toDateOnly(lease.startDate);
+  const leaseEnd = toDateOnly(lease.endDate);
+  if (leaseStart && sDate < leaseStart) {
+    return res.status(400).json({
+      success: false,
+      message: `Leave date cannot be before lease start date (${formatDisplayDate(leaseStart)}).`
+    });
+  }
+  if (leaseEnd && eDate > leaseEnd) {
+    return res.status(400).json({
+      success: false,
+      message: `Leave date cannot exceed lease end date (${formatDisplayDate(leaseEnd)}).`
+    });
+  }
+
+  leasesData.leaves = Array.isArray(leasesData.leaves) ? leasesData.leaves : [];
+  const existingConflict = leasesData.leaves.find((lv) => {
+    if (lv.leaseId !== lease.id && lv.leaseNumber !== lease.leaseNumber) return false;
+    const st = String(lv.status || '').toLowerCase();
+    if (st === 'rejected') return false;
+    const lvDates = Array.isArray(lv.dates) && lv.dates.length > 0 ? lv.dates : expandLeaveDates(lv.startDate, lv.endDate);
+    return dates.some((d) => lvDates.includes(d));
+  });
+
+  if (existingConflict) {
+    return res.status(409).json({
+      success: false,
+      message: `A ${existingConflict.status.toLowerCase()} leave already overlaps one or more selected dates (${existingConflict.startDate} to ${existingConflict.endDate}).`
+    });
+  }
+
+  const isAdminSource = String(source).toLowerCase() === 'admin';
+  const dailyRate = Number(lease.rateAmount || 0);
+  const waivedAmount = Math.round(dailyRate * dates.length * 100) / 100;
+  const leaveId = `LV-26-${Date.now().toString().slice(-6)}`;
+
+  const leaveRecord = {
+    id: leaveId,
+    leaseId: lease.id,
+    leaseNumber: lease.leaseNumber,
+    driverId: lease.driverId || driverId,
+    driverName: lease.driverName || lease.customerName || driverName,
+    driverPhone: lease.driverPhone || lease.customerPhone || driverPhone,
+    vehicleRegistration: lease.vehicleRegistration || '',
+    dealType: lease.dealType || 'Fixed Lease',
+    dailyRate,
+    startDate: sDate,
+    endDate: eDate,
+    dates,
+    daysCount: dates.length,
+    reason: String(reason || 'Personal / Family').trim(),
+    notes: String(notes || '').trim(),
+    status: isAdminSource ? 'Approved' : 'Pending',
+    source: isAdminSource ? 'admin' : 'driver',
+    requestedAt: new Date().toISOString(),
+    reviewedAt: isAdminSource ? new Date().toISOString() : null,
+    reviewedBy: isAdminSource ? 'Fleet Admin' : null,
+    adminNote: isAdminSource ? String(adminNote || 'Marked absent / leave by Fleet Admin — lease rent exempted.').trim() : '',
+    waivedAmount
+  };
+
+  let exemptionResult = { waivedCount: 0, refundedAmount: 0, driversModified: false, invoicesModified: false };
+  if (isAdminSource) {
+    const invoicesData = readJson(INVOICES_FILE, { summary: {}, invoices: [] });
+    const driversData = readJson(DRIVERS_FILE, { drivers: [] });
+    exemptionResult = applyLeaveExemptionToExistingInvoices(lease, leaveRecord, invoicesData, driversData);
+    if (exemptionResult.invoicesModified) {
+      recalculateInvoiceSummaries(invoicesData);
+      writeJson(INVOICES_FILE, invoicesData);
+    }
+    if (exemptionResult.driversModified) {
+      writeJson(DRIVERS_FILE, driversData);
+    }
+  }
+
+  leasesData.leaves.unshift(leaveRecord);
+  writeJson(LEASES_FILE, leasesData);
+
+  res.status(201).json({
+    success: true,
+    message: isAdminSource
+      ? `Marked ${leaveRecord.driverName} absent/on leave for ${dates.length} day(s). Daily lease rent (₹${waivedAmount.toLocaleString('en-IN')}) will not be cut${exemptionResult.refundedAmount > 0 ? ` (₹${exemptionResult.refundedAmount.toLocaleString('en-IN')} refunded to wallet)` : ''}.`
+      : `Leave request (${dates.length} day${dates.length === 1 ? '' : 's'}) submitted for Fleet Admin approval.`,
+    data: leaveRecord,
+    exemption: exemptionResult
+  });
+});
+
+// POST /api/rentals/leaves/:id/approve - Approve pending leave and waive/refund lease charges for those dates
+router.post('/leaves/:id/approve', (req, res) => {
+  const { id } = req.params;
+  const { adminNote = '' } = req.body || {};
+  const leasesData = readJson(LEASES_FILE, { summary: {}, leases: [], leaves: [] });
+  const leaves = Array.isArray(leasesData.leaves) ? leasesData.leaves : [];
+  const idx = leaves.findIndex((lv) => lv.id === id);
+
+  if (idx === -1) {
+    return res.status(404).json({ success: false, message: 'Leave request not found.' });
+  }
+
+  const leaveRecord = leaves[idx];
+  if (String(leaveRecord.status || '').toLowerCase() === 'approved') {
+    return res.json({ success: true, message: 'Leave request is already approved.', data: leaveRecord });
+  }
+
+  const lease = (leasesData.leases || []).find(
+    (l) => l.id === leaveRecord.leaseId || l.leaseNumber === leaveRecord.leaseNumber
+  );
+
+  leaveRecord.status = 'Approved';
+  leaveRecord.reviewedAt = new Date().toISOString();
+  leaveRecord.reviewedBy = 'Fleet Admin';
+  if (adminNote) leaveRecord.adminNote = String(adminNote).trim();
+
+  let exemptionResult = { waivedCount: 0, refundedAmount: 0, driversModified: false, invoicesModified: false };
+  if (lease) {
+    const invoicesData = readJson(INVOICES_FILE, { summary: {}, invoices: [] });
+    const driversData = readJson(DRIVERS_FILE, { drivers: [] });
+    exemptionResult = applyLeaveExemptionToExistingInvoices(lease, leaveRecord, invoicesData, driversData);
+    if (exemptionResult.invoicesModified) {
+      recalculateInvoiceSummaries(invoicesData);
+      writeJson(INVOICES_FILE, invoicesData);
+    }
+    if (exemptionResult.driversModified) {
+      writeJson(DRIVERS_FILE, driversData);
+    }
+  }
+
+  writeJson(LEASES_FILE, leasesData);
+
+  res.json({
+    success: true,
+    message: `Leave approved for ${leaveRecord.driverName} (${leaveRecord.daysCount} day(s)). Lease rent will not be cut for those dates${exemptionResult.refundedAmount > 0 ? ` — ₹${exemptionResult.refundedAmount.toLocaleString('en-IN')} refunded to wallet` : ''}.`,
+    data: leaveRecord,
+    exemption: exemptionResult
+  });
+});
+
+// POST /api/rentals/leaves/:id/reject - Reject pending leave request
+router.post('/leaves/:id/reject', (req, res) => {
+  const { id } = req.params;
+  const { adminNote = '' } = req.body || {};
+  const leasesData = readJson(LEASES_FILE, { summary: {}, leases: [], leaves: [] });
+  const leaves = Array.isArray(leasesData.leaves) ? leasesData.leaves : [];
+  const idx = leaves.findIndex((lv) => lv.id === id);
+
+  if (idx === -1) {
+    return res.status(404).json({ success: false, message: 'Leave request not found.' });
+  }
+
+  leaves[idx].status = 'Rejected';
+  leaves[idx].reviewedAt = new Date().toISOString();
+  leaves[idx].reviewedBy = 'Fleet Admin';
+  leaves[idx].adminNote = String(adminNote || 'Rejected by Fleet Admin').trim();
+
+  writeJson(LEASES_FILE, leasesData);
+
+  res.json({
+    success: true,
+    message: `Leave request ${id} rejected.`,
+    data: leaves[idx]
+  });
+});
+
+// DELETE /api/rentals/leaves/:id - Cancel/remove a leave entry
+router.delete('/leaves/:id', (req, res) => {
+  const { id } = req.params;
+  const leasesData = readJson(LEASES_FILE, { summary: {}, leases: [], leaves: [] });
+  const leaves = Array.isArray(leasesData.leaves) ? leasesData.leaves : [];
+  const idx = leaves.findIndex((lv) => lv.id === id);
+
+  if (idx === -1) {
+    return res.status(404).json({ success: false, message: 'Leave entry not found.' });
+  }
+
+  const [removed] = leaves.splice(idx, 1);
+  leasesData.leaves = leaves;
+  writeJson(LEASES_FILE, leasesData);
+  reconcileDailyLeaseInvoices();
+
+  res.json({
+    success: true,
+    message: `Leave entry ${removed.id} removed.`,
+    data: removed
   });
 });
 

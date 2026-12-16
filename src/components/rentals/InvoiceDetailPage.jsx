@@ -16,6 +16,7 @@ import {
   Info,
   X
 } from '../common/Icons';
+import sikharLogo from '../../assets/image copy 4.png';
 import {
   fetchInvoicesApi,
   payInvoiceWalletApi,
@@ -166,7 +167,7 @@ export default function InvoiceDetailPage({
       )}
 
       {/* Top Header & Breadcrumb */}
-      <div className="command-header">
+      <div className="si-inv-page-header">
         <div>
           <div className="breadcrumb-nav">
             <span
@@ -191,13 +192,13 @@ export default function InvoiceDetailPage({
             </span>
             <ChevronRight size={13} className="breadcrumb-sep" />
             <span className="breadcrumb-active">
-              Tax Invoice {invoice?.invoiceNumber || activeId}
+              Invoice {invoice?.invoiceNumber || activeId}
             </span>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginTop: '6px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginTop: '6px' }}>
             <h1 className="executive-greeting" style={{ margin: 0 }}>
-              Tax Invoice · {invoice?.invoiceNumber || 'INV-26-XXXX'}
+              Rental Invoice · {invoice?.invoiceNumber || 'INV-26-XXXX'}
             </h1>
             {invoice && (
               <span
@@ -209,11 +210,11 @@ export default function InvoiceDetailPage({
             )}
           </div>
           <div className="executive-subline">
-            Official GST Tax Invoice Document · SAC 996601 · Autonomous Fleet Ledger Entry
+            Payable to Sikhar Fleet Private Limited · GST Added · SAC 996601
           </div>
         </div>
 
-        <div className="command-actions-row">
+        <div className="si-inv-actions">
           <button
             type="button"
             className="btn secondary"
@@ -229,7 +230,7 @@ export default function InvoiceDetailPage({
             onClick={() => window.print()}
           >
             <Printer size={15} />
-            <span>Print Tax Invoice</span>
+            <span>Print Invoice</span>
           </button>
 
           {isPending && (
@@ -249,7 +250,7 @@ export default function InvoiceDetailPage({
       {loading ? (
         <div className="loading-state-box">
           <RefreshCw size={24} className="spin-icon" color="#1868f0" />
-          <p>Loading tax invoice document...</p>
+          <p>Loading invoice document...</p>
         </div>
       ) : !invoice ? (
         <div className="no-active-state-box">
@@ -266,181 +267,284 @@ export default function InvoiceDetailPage({
       ) : (
         /* Main Two-Column Layout */
         <div className="invoice-detail-split-stage">
-          {/* LEFT COLUMN: Authentic Printable Tax Invoice Paper Sheet */}
+          {/* LEFT COLUMN: Executive Printable Invoice Sheet */}
           <div className="invoice-paper-sheet-container">
-            <div className="formal-tax-invoice-sheet invoice-full-elevation">
-              {/* Corporate Letterhead Header */}
-              <div className="invoice-corp-header">
-                <div>
-                  <h2 className="corp-name">SIKHAR FLEET PRIVATE LIMITED</h2>
-                  <div className="corp-meta">
+            <div className="si-inv-sheet">
+              {/* Executive Letterhead Banner */}
+              <div className="si-inv-banner">
+                <div style={{ position: 'relative', zIndex: 2 }}>
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      background: '#ffffff',
+                      padding: '6px 14px',
+                      borderRadius: '10px',
+                      boxShadow: '0 4px 12px rgba(0, 0, 0, 0.18)',
+                      marginBottom: '10px'
+                    }}
+                  >
+                    <img
+                      src={sikharLogo}
+                      alt="Sikhar Fleet Logo"
+                      style={{ height: '34px', width: 'auto', display: 'block', objectFit: 'contain' }}
+                    />
+                  </div>
+                  <h2 className="si-inv-corp-name">
+                    SIKHAR <span style={{ color: '#38bdf8' }}>FLEET</span> PRIVATE LIMITED
+                  </h2>
+                  <div className="si-inv-corp-meta">
                     CIN: U60200HR2026PTC099882 · GSTIN: 06AAACS8899F1ZU<br />
                     Central Operations Hub: Sector 44, Gurgaon, Haryana - 122003<br />
-                    Email: billing@sikharfleet.com · Support: +91 124 498 7700
+                    billing@sikharfleet.com · +91 124 498 7700
                   </div>
                 </div>
 
-                <div className="invoice-meta-badge-box">
-                  <span className="inv-badge-title">TAX INVOICE</span>
-                  <strong className="inv-badge-no">{invoice.invoiceNumber}</strong>
-                  <span className="inv-badge-date">Invoice Date: {invoice.invoiceDate}</span>
+                <div className="si-inv-meta-right">
+                  <span className="si-inv-type-pill">RENTAL INVOICE</span>
+                  <strong className="si-inv-number">{invoice.invoiceNumber}</strong>
+                  <span className="si-inv-date-line">Invoice Date: {invoice.invoiceDate}</span>
                   <span
-                    className="inv-badge-date"
-                    style={{ color: isPaid ? '#16a34a' : '#ea580c', fontWeight: '700' }}
+                    className="si-inv-date-line"
+                    style={{ color: isPaid ? '#86efac' : '#fdba74', fontWeight: 700 }}
                   >
                     Due Date: {invoice.dueDate}
                   </span>
                 </div>
               </div>
 
-              {/* Billed To / Asset Information Grid */}
-              <div className="invoice-parties-grid">
-                <div className="party-box">
-                  <span className="party-label">BILLED TO (LESSEE / DRIVER):</span>
-                  <strong className="party-name">{invoice.customerName}</strong>
-                  <div className="party-details">
-                    Driver: {invoice.driverName || invoice.customerName}<br />
-                    Mobile Phone: {invoice.driverPhone}<br />
-                    Address: Gurgaon Operations Hub, Delhi NCR<br />
-                    Customer ID: {invoice.customerId || 'CUST-26-CORP'}
+              <div className="si-inv-body">
+                {/* Billed To / Asset Information Cards */}
+                <div className="si-inv-parties">
+                  <div className="si-inv-party-card">
+                    <div className="si-inv-party-kicker">Billed To (Lessee / Driver)</div>
+                    <div className="si-inv-party-title">{invoice.customerName}</div>
+                    <div className="si-inv-kv-list">
+                      <div className="si-inv-kv-row">
+                        <span>Driver</span>
+                        <strong>{invoice.driverName || invoice.customerName}</strong>
+                      </div>
+                      <div className="si-inv-kv-row">
+                        <span>Mobile Phone</span>
+                        <strong>{invoice.driverPhone || '—'}</strong>
+                      </div>
+                      <div className="si-inv-kv-row">
+                        <span>Customer ID</span>
+                        <strong>{invoice.customerId || 'CUST-26-CORP'}</strong>
+                      </div>
+                      <div className="si-inv-kv-row">
+                        <span>Hub Location</span>
+                        <strong>Gurgaon, Delhi NCR</strong>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="si-inv-party-card">
+                    <div className="si-inv-party-kicker">Vehicle &amp; Lease Details</div>
+                    <div className="si-inv-party-title" style={{ fontFamily: 'ui-monospace, monospace', color: '#1d4ed8' }}>
+                      {invoice.vehicleRegistration}
+                    </div>
+                    <div className="si-inv-kv-list">
+                      <div className="si-inv-kv-row">
+                        <span>Model</span>
+                        <strong>{invoice.vehicleModel || 'Commercial Fleet'}</strong>
+                      </div>
+                      <div className="si-inv-kv-row">
+                        <span>Billing Period</span>
+                        <strong>{invoice.period}</strong>
+                      </div>
+                      {invoice.leaseNumber && (
+                        <div className="si-inv-kv-row">
+                          <span>Lease Agreement</span>
+                          <span
+                            style={{ color: '#2563eb', fontWeight: 700, cursor: 'pointer', textDecoration: 'underline' }}
+                            onClick={() => onNavigate && onNavigate('bookings')}
+                            title="View Lease Agreement"
+                          >
+                            {invoice.leaseNumber}
+                          </span>
+                        </div>
+                      )}
+                      <div className="si-inv-kv-row">
+                        <span>Settlement Terms</span>
+                        <strong>Spendable Wallet / Razorpay UPI</strong>
+                      </div>
+                    </div>
                   </div>
                 </div>
 
-                <div className="party-box">
-                  <span className="party-label">COMMERCIAL VEHICLE &amp; LEASE DETAILS:</span>
-                  <strong className="party-name">{invoice.vehicleRegistration}</strong>
-                  <div className="party-details">
-                    Model: {invoice.vehicleModel}<br />
-                    Period: {invoice.period}<br />
-                    {invoice.leaseNumber && (
-                      <>
-                        Lease Agreement:{' '}
-                        <span
-                          style={{ color: '#2563eb', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}
-                          onClick={() => onNavigate && onNavigate('bookings')}
-                          title="View Lease Agreement"
-                        >
-                          {invoice.leaseNumber}
+                {/* Rapido Slab Settlement Breakdown (when Rapido Sharing invoice) */}
+                {(invoice.source === 'rapido-sharing' || invoice.rapidoMeta) && (() => {
+                  const rm = invoice.rapidoMeta || {};
+                  const gross = Number(rm.grossEarnings || 0);
+                  const dShare = Number(rm.driverShare || 0);
+                  const sShare = Number(rm.sikharShare ?? invoice.totalAmount ?? 0);
+                  const dPct = rm.driverSharePercent ?? (gross > 0 ? Math.round((dShare / gross) * 100) : 20);
+                  const sPct = rm.sikharSharePercent ?? (gross > 0 ? Math.round((sShare / gross) * 100) : 80);
+                  const slabLabel = rm.appliedSlab?.label || `Slab Split (${dPct}% / ${sPct}%)`;
+                  const tripCount = Number(rm.tripCount || 0);
+
+                  return (
+                    <div className="si-inv-slab-box">
+                      <div className="si-inv-slab-head">
+                        <span className="si-inv-slab-title">
+                          Rapido Sharing Slab Settlement Breakdown
                         </span>
-                        <br />
-                      </>
-                    )}
-                    Billing Type: Commercial Fleet Lease<br />
-                    Terms: Immediate Wallet Auto-Debit / Prepaid UPI
-                  </div>
-                </div>
-              </div>
+                        <span className="si-inv-slab-pill">
+                          {slabLabel}{tripCount > 0 ? ` · ${tripCount} Completed Trip${tripCount > 1 ? 's' : ''}` : ''}
+                        </span>
+                      </div>
 
-              {/* Line Items Table */}
-              <table className="tax-invoice-items-table">
-                <thead>
-                  <tr style={{ background: '#0f172a' }}>
-                    <th style={{ color: '#ffffff', background: '#0f172a' }}>#</th>
-                    <th style={{ color: '#ffffff', background: '#0f172a' }}>Description of Commercial Supply</th>
-                    <th style={{ color: '#ffffff', background: '#0f172a' }}>HSN / SAC</th>
-                    <th style={{ color: '#ffffff', background: '#0f172a' }}>Taxable Base</th>
-                    <th style={{ color: '#ffffff', background: '#0f172a' }}>CGST (2.5%)</th>
-                    <th style={{ color: '#ffffff', background: '#0f172a' }}>SGST (2.5%)</th>
-                    <th style={{ textAlign: 'right', color: '#ffffff', background: '#0f172a' }}>Total (₹)</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td>1</td>
-                    <td>
-                      {(() => {
-                        const info = getInvoiceChargeInfo(invoice);
-                        return (
-                          <>
-                            <strong>{info.title}</strong>
-                            <div style={{ fontSize: '11px', color: '#475569', marginTop: '2px', fontWeight: 600 }}>
-                              {info.detail}
-                            </div>
-                            <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
-                              {invoice.notes || `For ${invoice.vehicleModel} [${invoice.vehicleRegistration}] · ${invoice.period}`}
-                            </div>
-                          </>
-                        );
-                      })()}
-                    </td>
-                    <td>996601</td>
-                    <td>₹{invoice.baseAmount?.toLocaleString('en-IN')}</td>
-                    <td>₹{(invoice.gstAmount / 2).toFixed(2)}</td>
-                    <td>₹{(invoice.gstAmount / 2).toFixed(2)}</td>
-                    <td style={{ textAlign: 'right' }}>
-                      <strong style={{ fontSize: '14px', color: '#0f172a' }}>
+                      <div className="si-inv-slab-grid">
+                        <div className="si-inv-slab-stat">
+                          <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase' }}>
+                            Total Gross Fare
+                          </div>
+                          <div style={{ fontSize: '18px', fontWeight: 850, color: '#0f172a', marginTop: '4px' }}>
+                            ₹{gross.toLocaleString('en-IN')}
+                          </div>
+                          <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>
+                            100% Rapido Trip Collection
+                          </div>
+                        </div>
+
+                        <div className="si-inv-slab-stat is-driver">
+                          <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#15803d', textTransform: 'uppercase' }}>
+                            Driver Share ({dPct}%)
+                          </div>
+                          <div style={{ fontSize: '18px', fontWeight: 850, color: '#15803d', marginTop: '4px' }}>
+                            ₹{dShare.toLocaleString('en-IN')}
+                          </div>
+                          <div style={{ fontSize: '11px', color: '#166534', marginTop: '2px' }}>
+                            Driver Earnings Retained as per Slab
+                          </div>
+                        </div>
+
+                        <div className="si-inv-slab-stat is-sikhar">
+                          <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#1d4ed8', textTransform: 'uppercase' }}>
+                            Payable to Sikhar ({sPct}%)
+                          </div>
+                          <div style={{ fontSize: '18px', fontWeight: 850, color: '#1d4ed8', marginTop: '4px' }}>
+                            ₹{sShare.toLocaleString('en-IN')}
+                          </div>
+                          <div style={{ fontSize: '11px', color: '#1e40af', marginTop: '2px', fontWeight: 600 }}>
+                            Driver Pays Remaining to Sikhar
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* Clean Line Items Table */}
+                <div className="si-inv-table-wrap">
+                  <table className="si-inv-table">
+                    <thead>
+                      <tr>
+                        <th style={{ width: '48px' }}>#</th>
+                        <th>Description of Commercial Supply</th>
+                        <th style={{ width: '110px' }}>HSN / SAC</th>
+                        <th style={{ textAlign: 'right', width: '175px' }}>Payable to Sikhar (₹)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td style={{ fontWeight: 700, color: '#64748b' }}>1</td>
+                        <td>
+                          {(() => {
+                            const info = getInvoiceChargeInfo(invoice);
+                            return (
+                              <>
+                                <strong style={{ fontSize: '13.5px', color: '#0f172a' }}>{info.title}</strong>
+                                <div style={{ fontSize: '11.5px', color: '#475569', marginTop: '3px', fontWeight: 600 }}>
+                                  {info.detail}
+                                </div>
+                                <div style={{ fontSize: '11px', color: '#64748b', marginTop: '3px' }}>
+                                  {invoice.notes || `For ${invoice.vehicleModel} [${invoice.vehicleRegistration}] · ${invoice.period}`}
+                                </div>
+                              </>
+                            );
+                          })()}
+                        </td>
+                        <td style={{ fontFamily: 'ui-monospace, monospace', fontWeight: 600, color: '#475569' }}>
+                          996601
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          <strong style={{ fontSize: '15px', color: '#0f172a', display: 'block' }}>
+                            ₹{invoice.totalAmount?.toLocaleString('en-IN')}
+                          </strong>
+                          <span style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>
+                            {invoice.source === 'rapido-sharing' || invoice.rapidoMeta ? 'As per Slab · No Extra GST' : 'GST Added'}
+                          </span>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Settlement Status & Totals Summary */}
+                <div className="si-inv-summary-row">
+                  <div
+                    className={`si-inv-status-panel ${
+                      isPaid ? 'paid' : isWaived ? 'waived' : isPartial ? 'partial' : 'due'
+                    }`}
+                  >
+                    <div
+                      style={{
+                        fontSize: '13px',
+                        fontWeight: 850,
+                        letterSpacing: '0.04em',
+                        textTransform: 'uppercase',
+                        color: isPaid ? '#15803d' : isWaived ? '#6d28d9' : isPartial ? '#b45309' : '#c2410c'
+                      }}
+                    >
+                      {isPaid
+                        ? '✓ Paid & Settled'
+                        : isWaived
+                        ? 'Waived & Closed'
+                        : isPartial
+                        ? 'Partially Paid'
+                        : 'Payment Payable to Sikhar'}
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#475569', lineHeight: 1.5 }}>
+                      {isPaid
+                        ? `Settled via ${invoice.paymentMethod || 'Spendable Wallet'} · Ref: ${invoice.receiptReference || 'WTX-INV-AUTO'}`
+                        : isWaived
+                        ? 'Credit note issued by administrator.'
+                        : isPartial
+                        ? `₹${invoice.amountPaid?.toLocaleString('en-IN')} paid · Balance payable to Sikhar via Wallet or Razorpay.`
+                        : `Payable by driver to Sikhar Fleet via Spendable Wallet or Razorpay · Due ${invoice.dueDate}.`}
+                    </div>
+                  </div>
+
+                  <div className="si-inv-totals-card">
+                    <div className="si-inv-total-line">
+                      <div>
+                        <span style={{ fontWeight: 700, color: '#0f172a' }}>Total Payable to Sikhar</span>
+                        <div style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>
+                          {invoice.source === 'rapido-sharing' || invoice.rapidoMeta ? 'As per Slab · No Extra GST' : 'GST Added'}
+                        </div>
+                      </div>
+                      <strong style={{ fontSize: '15px', color: '#0f172a' }}>
                         ₹{invoice.totalAmount?.toLocaleString('en-IN')}
                       </strong>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+                    </div>
 
-              {/* Totals Breakdown & Official Stamp */}
-              <div className="invoice-totals-breakdown">
-                <div className="invoice-payment-stamp">
-                  {isPaid ? (
-                    <div className="stamp-box paid">
-                      <span>PAID &amp; SETTLED</span>
-                      <small>via {invoice.paymentMethod || 'Driver Spendable Wallet'}</small>
-                      <small style={{ fontSize: '9px', opacity: 0.85, marginTop: '2px' }}>
-                        Ref: {invoice.receiptReference || 'WTX-INV-AUTO'}
-                      </small>
+                    <div className="si-inv-total-line">
+                      <span>Amount Paid</span>
+                      <strong style={{ color: '#047857' }}>
+                        ₹{invoice.amountPaid?.toLocaleString('en-IN')}
+                      </strong>
                     </div>
-                  ) : isWaived ? (
-                    <div className="stamp-box" style={{ border: '2px solid #7c3aed', color: '#7c3aed', background: '#faf5ff' }}>
-                      <span>WAIVED &amp; CLOSED</span>
-                      <small>CREDIT NOTE ISSUED</small>
-                    </div>
-                  ) : isPartial ? (
-                    <div className="stamp-box partial">
-                      <span>PARTIALLY PAID</span>
-                      <small>₹{invoice.amountPaid?.toLocaleString('en-IN')} Received</small>
-                      <small style={{ fontSize: '9.5px', marginTop: '2px', fontWeight: 700, color: '#c2410c' }}>
-                        Due: ₹{invoice.balanceDue?.toLocaleString('en-IN')}
-                      </small>
-                    </div>
-                  ) : (
-                    <div className="stamp-box unpaid">
-                      <span>PAYMENT DUE</span>
-                      <small>Due Date: {invoice.dueDate}</small>
-                    </div>
-                  )}
-                </div>
 
-                <div className="totals-calc-col">
-                  <div className="calc-row">
-                    <span>Total Taxable Base:</span>
-                    <strong>₹{invoice.baseAmount?.toLocaleString('en-IN')}</strong>
-                  </div>
-                  <div className="calc-row">
-                    <span>CGST (2.5%):</span>
-                    <strong>₹{(invoice.gstAmount / 2).toFixed(2)}</strong>
-                  </div>
-                  <div className="calc-row">
-                    <span>SGST (2.5%):</span>
-                    <strong>₹{(invoice.gstAmount / 2).toFixed(2)}</strong>
-                  </div>
-                  <div className="calc-row">
-                    <span>Total GST (5%):</span>
-                    <strong>₹{invoice.gstAmount?.toLocaleString('en-IN')}</strong>
-                  </div>
-                  <div className="calc-row grand-total">
-                    <span>Total Invoice Value:</span>
-                    <strong style={{ color: '#1868f0' }}>₹{invoice.totalAmount?.toLocaleString('en-IN')}</strong>
-                  </div>
-                  <div className="calc-row">
-                    <span>Amount Paid:</span>
-                    <strong style={{ color: '#047857' }}>₹{invoice.amountPaid?.toLocaleString('en-IN')}</strong>
-                  </div>
-                  <div className="calc-row">
-                    <span>Balance Outstanding Due:</span>
-                    <strong style={{ color: invoice.balanceDue > 0 ? '#ea580c' : '#047857', fontSize: '14px' }}>
-                      ₹{invoice.balanceDue?.toLocaleString('en-IN')}
-                    </strong>
+                    <div className="si-inv-total-line is-grand">
+                      <span>Balance Payable to Sikhar</span>
+                      <strong style={{ color: invoice.balanceDue > 0 ? '#ea580c' : '#047857', fontSize: '16px' }}>
+                        ₹{invoice.balanceDue?.toLocaleString('en-IN')}
+                      </strong>
+                    </div>
                   </div>
                 </div>
-              </div>
 
               {/* Official Payment Receipts & Part Vouchers Table */}
               {invoice.paymentHistory && invoice.paymentHistory.length > 0 && (
@@ -492,11 +596,12 @@ export default function InvoiceDetailPage({
               )}
 
               {/* Signatory Footer */}
-              <div className="invoice-footer-terms">
+              <div className="si-inv-footer">
                 <p style={{ margin: '0 0 4px 0' }}>
-                  <strong>SAC Code 996601:</strong> Rental services of passenger vehicles including motor cabs with operator.
+                  <strong>SAC Code 996601:</strong> Passenger Vehicle Rental &amp; Fleet Operations · Payable to Sikhar Fleet Private Limited (GST Added).
                 </p>
-                <span>Authorized Signatory for Sikhar Fleet Private Limited · Computer Generated Tax Invoice</span>
+                <span>Authorized Signatory for Sikhar Fleet Private Limited · Computer Generated Invoice</span>
+              </div>
               </div>
             </div>
           </div>
@@ -513,7 +618,7 @@ export default function InvoiceDetailPage({
 
                 <div className="audit-card-body">
                   <div className="outstanding-balance-hero">
-                    <span className="balance-label">OUTSTANDING BALANCE DUE</span>
+                    <span className="balance-label">PAYABLE TO SIKHAR (DUE)</span>
                     <div className="balance-val">₹{invoice.balanceDue?.toLocaleString('en-IN')}</div>
                   </div>
 
@@ -677,8 +782,8 @@ export default function InvoiceDetailPage({
                   <div className="timeline-node">
                     <div className="node-dot green"></div>
                     <div className="node-content">
-                      <div className="node-title">Invoice Created &amp; Tax Calculated</div>
-                      <div className="node-sub">SAC Code 996601 with 5% GST (2.5% CGST + 2.5% SGST)</div>
+                      <div className="node-title">Invoice Generated · Payable to Sikhar</div>
+                      <div className="node-sub">SAC Code 996601 · GST Added</div>
                       <span className="node-time">{invoice.invoiceDate}</span>
                     </div>
                   </div>

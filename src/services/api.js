@@ -343,6 +343,74 @@ export async function deleteVehicleApi(vehicleId) {
   }
 }
 
+export async function fetchVehicleCategoriesApi() {
+  try {
+    const response = await fetch(`${API_BASE}/fleet/categories`);
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.message || 'Failed to fetch vehicle categories.');
+    }
+    return data.categories || [];
+  } catch (err) {
+    console.error('Fetch vehicle categories API error:', err);
+    throw err;
+  }
+}
+
+export async function createVehicleCategoryApi(categoryData) {
+  try {
+    const response = await fetch(`${API_BASE}/fleet/categories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(categoryData)
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.message || 'Failed to create vehicle category.');
+    }
+    return data;
+  } catch (err) {
+    console.error('Create vehicle category API error:', err);
+    throw err;
+  }
+}
+
+export async function updateVehicleCategoryApi(categoryId, categoryData) {
+  try {
+    const response = await fetch(`${API_BASE}/fleet/categories/${encodeURIComponent(categoryId)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(categoryData)
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.message || 'Failed to update vehicle category.');
+    }
+    return data;
+  } catch (err) {
+    console.error('Update vehicle category API error:', err);
+    throw err;
+  }
+}
+
+export async function createVehiclesBulkApi(bulkData) {
+  try {
+    const response = await fetch(`${API_BASE}/fleet/vehicles/bulk`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(bulkData)
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.message || 'Failed to add vehicles.');
+    }
+    return data;
+  } catch (err) {
+    console.error('Bulk create vehicles API error:', err);
+    throw err;
+  }
+}
+
 
 // ========================================================
 // DRIVER CONTROL TOWER APIS
@@ -1037,6 +1105,34 @@ export async function fetchRapidoSharingApi(date = '') {
   }
 }
 
+export async function fetchRapidoDashboardApi({
+  range = 'today',
+  date = '',
+  startDate = '',
+  endDate = '',
+  signal,
+} = {}) {
+  try {
+    const params = new URLSearchParams();
+    if (range) params.append('range', range);
+    if (date) params.append('date', date);
+    if (startDate) params.append('startDate', startDate);
+    if (endDate) params.append('endDate', endDate);
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const response = await fetch(`${API_BASE}/rentals/rapido-dashboard${qs}`, { signal });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.message || 'Failed to fetch Rapido dashboard analytics.');
+    }
+    return data.data;
+  } catch (err) {
+    if (err?.name !== 'AbortError') {
+      console.error('Fetch Rapido dashboard error:', err);
+    }
+    throw err;
+  }
+}
+
 export async function generateRapidoSharingInvoiceApi(payload) {
   try {
     const response = await fetch(`${API_BASE}/rentals/rapido-sharing/generate-invoice`, {
@@ -1088,6 +1184,71 @@ export async function payEscrowFromWalletApi(leaseId) {
     console.error('Pay escrow from wallet error:', err);
     throw err;
   }
+}
+
+export async function fetchRentalLeavesApi(filters = {}) {
+  const params = new URLSearchParams();
+  if (filters.driverId) params.append('driverId', filters.driverId);
+  if (filters.driverPhone) params.append('driverPhone', filters.driverPhone);
+  if (filters.leaseId) params.append('leaseId', filters.leaseId);
+  if (filters.status && filters.status !== 'all') params.append('status', filters.status);
+  if (filters.date) params.append('date', filters.date);
+  const response = await fetch(`${API_BASE}/rentals/leaves?${params.toString()}`);
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.message || 'Failed to fetch leave requests.');
+  }
+  return data.data;
+}
+
+export async function createRentalLeaveApi(payload) {
+  const response = await fetch(`${API_BASE}/rentals/leaves`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.message || 'Failed to submit leave request.');
+  }
+  return data;
+}
+
+export async function approveRentalLeaveApi(leaveId, adminNote = '') {
+  const response = await fetch(`${API_BASE}/rentals/leaves/${encodeURIComponent(leaveId)}/approve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ adminNote })
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.message || 'Failed to approve leave.');
+  }
+  return data;
+}
+
+export async function rejectRentalLeaveApi(leaveId, adminNote = '') {
+  const response = await fetch(`${API_BASE}/rentals/leaves/${encodeURIComponent(leaveId)}/reject`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ adminNote })
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.message || 'Failed to reject leave.');
+  }
+  return data;
+}
+
+export async function deleteRentalLeaveApi(leaveId) {
+  const response = await fetch(`${API_BASE}/rentals/leaves/${encodeURIComponent(leaveId)}`, {
+    method: 'DELETE'
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.message || 'Failed to remove leave entry.');
+  }
+  return data;
 }
 
 // ========================================================

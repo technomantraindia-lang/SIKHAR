@@ -13,6 +13,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const tripsFilePath = path.join(__dirname, '../data/trips.json');
 const stagingTripsFilePath = path.join(__dirname, '../data/trips-staging.json');
+const loginHoursFilePath = path.join(__dirname, '../data/rapido-login-hours.json');
 
 // Rapido / Zaptric Authorized API Keys for Staging and Production
 const PROD_API_KEY = process.env.RAPIDO_API_KEY_PROD || 'AGVvQ0JAWYCIThN7N4JFRbJcm9oDOSc3';
@@ -80,7 +81,16 @@ function handleOrderStatus(req, res, environment = 'production') {
     waitingCharges,
     parkingCharges,
     nightCharges,
-    tollCharges
+    tollCharges,
+    loginHours,
+    login_hours,
+    onlineHours,
+    online_hours,
+    captainLoginHours,
+    loginMinutes,
+    login_minutes,
+    onlineMinutes,
+    online_minutes
   } = req.body || {};
 
   console.log(`[RAPIDO ${environment.toUpperCase()} WEBHOOK] Order ${orderId} status update -> "${status}" for driver: ${phone || 'N/A'}`);
@@ -127,6 +137,8 @@ function handleOrderStatus(req, res, environment = 'production') {
       parkingCharges: Number(parkingCharges) || 0,
       nightCharges: Number(nightCharges) || 0,
       tollCharges: Number(tollCharges) || 0,
+      loginHours: Number(loginHours ?? login_hours ?? onlineHours ?? online_hours ?? captainLoginHours ?? existingTrip?.loginHours ?? 0) || 0,
+      loginMinutes: Number(loginMinutes ?? login_minutes ?? onlineMinutes ?? online_minutes ?? existingTrip?.loginMinutes ?? 0) || 0,
       reason: reason || null,
       createdAt: existingTrip?.createdAt || nowIso,
       updatedAt: nowIso
@@ -187,6 +199,81 @@ router.put('/staging/on_order_status', (req, res, next) => verifyRapidoApiKey(re
 router.put('/staging/on_order_status/:orderId', (req, res, next) => verifyRapidoApiKey(req, res, next, 'staging'), (req, res) => handleOrderStatus(req, res, 'staging'));
 router.put('/stage/on_order_status', (req, res, next) => verifyRapidoApiKey(req, res, next, 'staging'), (req, res) => handleOrderStatus(req, res, 'staging'));
 router.put('/stage/on_order_status/:orderId', (req, res, next) => verifyRapidoApiKey(req, res, next, 'staging'), (req, res) => handleOrderStatus(req, res, 'staging'));
+
+/**
+ * Store API-reported daily captain login hours (production & staging)
+ */
+function handleLoginHoursUpdate(req, res, environment = 'production') {
+  const {
+    phone,
+    vehicleNumber,
+    vehicle_number,
+    date,
+    loginHours,
+    login_hours,
+    onlineHours,
+    online_hours,
+    captainLoginHours,
+    loginMinutes,
+    login_minutes,
+    onlineMinutes,
+    online_minutes
+  } = req.body || {};
+
+  const hoursVal = Number(loginHours ?? login_hours ?? onlineHours ?? online_hours ?? captainLoginHours ?? 0) || 0;
+  const minsVal = Number(loginMinutes ?? login_minutes ?? onlineMinutes ?? online_minutes ?? 0) || 0;
+  const totalMinutes = minsVal > 0 ? Math.round(minsVal) : Math.round(hoursVal * 60);
+  const p10 = String(phone || '').replace(/\D/g, '').slice(-10);
+  const veh = String(vehicleNumber || vehicle_number || '').trim().toUpperCase();
+
+  if ((!p10 && !veh) || totalMinutes <= 0) {
+    return res.status(400).json({
+      success: false,
+      message: 'Valid driver phone or vehicleNumber and positive loginHours/loginMinutes are required.'
+    });
+  }
+
+  const targetDate = String(date || new Date(Date.now() + 5.5 * 60 * 60 * 1000).toISOString().slice(0, 10)).slice(0, 10);
+  let store = { records: [] };
+  if (fs.existsSync(loginHoursFilePath)) {
+    try {
+      store = JSON.parse(fs.readFileSync(loginHoursFilePath, 'utf8'));
+    } catch {
+      store = { records: [] };
+    }
+  }
+  if (!Array.isArray(store.records)) store.records = [];
+
+  const idx = store.records.findIndex(
+    (r) => r.date === targetDate && ((p10 && r.phone === p10) || (veh && r.vehicleNumber === veh))
+  );
+  const record = {
+    date: targetDate,
+    phone: p10,
+    vehicleNumber: veh,
+    loginMinutes: totalMinutes,
+    loginHours: Math.round((totalMinutes / 60) * 100) / 100,
+    environment,
+    updatedAt: new Date().toISOString()
+  };
+
+  if (idx >= 0) store.records[idx] = record;
+  else store.records.unshift(record);
+
+  fs.writeFileSync(loginHoursFilePath, JSON.stringify(store, null, 2), 'utf8');
+
+  return res.status(200).json({
+    success: true,
+    environment,
+    message: 'Rapido login hours recorded from API.',
+    data: record
+  });
+}
+
+router.put('/login_hours', (req, res, next) => verifyRapidoApiKey(req, res, next, 'production'), (req, res) => handleLoginHoursUpdate(req, res, 'production'));
+router.post('/login_hours', (req, res, next) => verifyRapidoApiKey(req, res, next, 'production'), (req, res) => handleLoginHoursUpdate(req, res, 'production'));
+router.put('/staging/login_hours', (req, res, next) => verifyRapidoApiKey(req, res, next, 'staging'), (req, res) => handleLoginHoursUpdate(req, res, 'staging'));
+router.post('/staging/login_hours', (req, res, next) => verifyRapidoApiKey(req, res, next, 'staging'), (req, res) => handleLoginHoursUpdate(req, res, 'staging'));
 
 /**
  * GET /api/v1/fleet/integration-status

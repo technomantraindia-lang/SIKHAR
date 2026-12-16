@@ -590,3 +590,20 @@ export const HelpCircle = createIcon(
   </>
 );
 
+export function SikharLogoMark({ size = 30 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-label="Sikhar Fleet Logo">
+      <path d="M16 3L3 27H29L16 3Z" fill="url(#sikhar-peak-grad)" />
+      <path d="M16 9.5L8 24H24L16 9.5Z" fill="#091529" />
+      <path d="M16 3V9.5" stroke="#7dd3fc" strokeWidth="1.6" strokeLinecap="round" />
+      <defs>
+        <linearGradient id="sikhar-peak-grad" x1="3" y1="3" x2="29" y2="27" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#38bdf8" />
+          <stop offset="0.6" stopColor="#2563eb" />
+          <stop offset="1" stopColor="#1d4ed8" />
+        </linearGradient>
+      </defs>
+    </svg>
+  );
+}
+

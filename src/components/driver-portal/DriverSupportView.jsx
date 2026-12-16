@@ -91,7 +91,7 @@ export default function DriverSupportView({ driverUser }) {
       {/* Directory Cards */}
       <div className="driver-two-col-grid" style={{
         display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))',
         gap: '20px'
       }}>
         {/* Left: Contact Directory */}

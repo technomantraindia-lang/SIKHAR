@@ -8,6 +8,7 @@ import DriverVehicleView from './DriverVehicleView';
 import DriverInvoicesView from './DriverInvoicesView';
 import DriverShiftsView from './DriverShiftsView';
 import DriverSupportView from './DriverSupportView';
+import DriverLeavesView from './DriverLeavesView';
 import {
   Home,
   Shield,
@@ -20,6 +21,7 @@ import { fetchDriverProfileApi } from '../../services/api';
 
 const DRIVER_ROUTES = new Set([
   'overview',
+  'leaves',
   'kyc',
   'documents',
   'wallet',
@@ -175,6 +177,7 @@ export default function DriverPortalShell({ user, onLogout }) {
           {activeRoute === 'wallet' && (
             <DriverWalletView
               driverUser={driverUser}
+              onNavigate={navigateDriverRoute}
               onRefresh={refreshProfile}
               refreshing={refreshing}
             />
@@ -202,6 +205,14 @@ export default function DriverPortalShell({ user, onLogout }) {
             />
           )}
 
+          {activeRoute === 'leaves' && (
+            <DriverLeavesView
+              driverUser={driverUser}
+              onRefresh={refreshProfile}
+              refreshing={refreshing}
+            />
+          )}
+
           {activeRoute === 'support' && (
             <DriverSupportView
               driverUser={driverUser}
@@ -215,7 +226,7 @@ export default function DriverPortalShell({ user, onLogout }) {
             { id: 'overview', label: 'Home', icon: Home },
             { id: 'kyc', label: 'Profile', icon: Shield },
             { id: 'wallet', label: 'Wallet', icon: CreditCard },
-            { id: 'vehicle', label: 'Vehicle', icon: Car },
+            { id: 'vehicle', label: 'Leases', icon: Car },
             { id: 'invoices', label: 'Invoices', icon: Receipt }
           ].map((item) => {
             const Icon = item.icon;

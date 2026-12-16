@@ -24,29 +24,6 @@
       "createdAt": "2026-12-10T09:00:03.797Z"
     },
     {
-      "id": "ASG-2026-1282",
-      "driverId": "drv-15",
-      "driverName": "Amit Kashyap",
-      "driverPhone": "9813763543",
-      "originalVehicle": null,
-      "assignedVehicle": {
-        "registration": "HR55AZ5576",
-        "model": "Maruti Suzuki CNG",
-        "type": "EV",
-        "startOdometer": "0 km"
-      },
-      "assignmentType": "permanent",
-      "durationDays": 1,
-      "startDate": "2026-12-09T15:48:35.100Z",
-      "endDate": "2026-12-10T15:48:35.100Z",
-      "reason": "WagonR Under Routine Service",
-      "notes": "Assigned Maruti Suzuki CNG to Amit Kashyap for 2 days.",
-      "oldVehicleAction": "yard_reserve",
-      "status": "Active",
-      "assignedBy": "Fleet Administrator",
-      "createdAt": "2026-12-09T15:48:35.262Z"
-    },
-    {
       "id": "ASG-2026-6833",
       "driverId": "drv-14",
       "driverName": "Anil",
@@ -94,6 +71,31 @@
     }
   ],
   "history": [
+    {
+      "id": "ASG-2026-1282",
+      "driverId": "drv-15",
+      "driverName": "Amit Kashyap",
+      "driverPhone": "9813763543",
+      "originalVehicle": null,
+      "assignedVehicle": {
+        "registration": "HR55AZ5576",
+        "model": "Maruti Suzuki CNG",
+        "type": "EV",
+        "startOdometer": "0 km"
+      },
+      "assignmentType": "permanent",
+      "durationDays": 1,
+      "startDate": "2026-12-09T15:48:35.100Z",
+      "endDate": "2026-12-10T15:48:35.100Z",
+      "reason": "WagonR Under Routine Service",
+      "notes": "Assigned Maruti Suzuki CNG to Amit Kashyap for 2 days.",
+      "oldVehicleAction": "yard_reserve",
+      "status": "Completed",
+      "assignedBy": "Fleet Administrator",
+      "createdAt": "2026-12-09T15:48:35.262Z",
+      "returnedAt": "2026-12-13T11:20:45.363Z",
+      "returnNotes": "Duty concluded successfully. Handover verified."
+    },
     {
       "id": "ASG-2026-6395",
       "driverId": "drv-19",

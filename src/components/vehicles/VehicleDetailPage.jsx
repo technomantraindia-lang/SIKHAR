@@ -94,8 +94,8 @@ export default function VehicleDetailPage({
       vehicle.driver !== 'Unassigned' &&
       vehicle.driver !== 'Yard Inventory';
     const confirmMsg = isAssigned
-      ? `Are you sure you want to permanently delete vehicle "${vehicle.registration}" (${vehicle.model})?\n\nAssigned driver "${vehicle.driver}" will automatically be unassigned.`
-      : `Are you sure you want to permanently delete vehicle "${vehicle.registration}" from the fleet registry?`;
+      ? `Are you sure you want to permanently delete vehicle "${vehicle.registration || vehicle.category || vehicle.id}" (${vehicle.model})?\n\nAssigned driver "${vehicle.driver}" will automatically be unassigned.`
+      : `Are you sure you want to permanently delete vehicle "${vehicle.registration || vehicle.category || vehicle.id}" from the fleet registry?`;
 
     if (!window.confirm(confirmMsg)) return;
 
@@ -148,7 +148,7 @@ export default function VehicleDetailPage({
     );
   }
 
-  const statusStr = vehicle.status || 'Ready to Deploy';
+  const statusStr = vehicle.status || '';
   let statusColor = 'blue';
   if (statusStr === 'On Road') statusColor = 'green';
   else if (statusStr.includes('Workshop') || statusStr.includes('Maintenance')) statusColor = 'amber';
@@ -164,14 +164,14 @@ export default function VehicleDetailPage({
   const hubLabel =
     vehicle.hub ||
     vehicle.location?.split('·')[0]?.trim() ||
-    'Central Yard';
+    '';
 
   const detailRows = [
-    { label: 'Registration Plate', value: vehicle.registration, mono: true },
-    { label: 'Make & Model', value: vehicle.model || '—' },
+    { label: 'Registration Plate', value: vehicle.registration || 'Pending Vehicle No.', mono: Boolean(vehicle.registration) },
+    { label: 'Category / Model', value: vehicle.category || vehicle.model || '—' },
     { label: 'Fuel Type', value: vehicle.type || '—' },
-    { label: 'Chassis (VIN) Number', value: vehicle.chassis || '—', mono: true },
-    { label: 'Assigned Hub / Yard', value: hubLabel },
+    { label: 'Chassis (VIN) Number', value: vehicle.chassis || '—', mono: Boolean(vehicle.chassis) },
+    ...(hubLabel ? [{ label: 'Hub / Location', value: hubLabel }] : []),
     {
       label: 'Driver Status',
       value: isDriverAssigned ? `Assigned (${vehicle.driver})` : 'Not Assigned'
@@ -223,7 +223,7 @@ export default function VehicleDetailPage({
               Vehicle Master
             </span>
             <ChevronRight size={14} className="breadcrumb-sep" />
-            <span className="breadcrumb-active">{vehicle.registration}</span>
+            <span className="breadcrumb-active">{vehicle.registration || vehicle.category || vehicle.model}</span>
           </div>
 
           <div
@@ -235,15 +235,16 @@ export default function VehicleDetailPage({
                 <span className="hsrp-chakra">☸</span>
                 <span className="hsrp-ind-text">IND</span>
               </div>
-              <div className="hsrp-plate-number">{vehicle.registration}</div>
+              <div className="hsrp-plate-number">{vehicle.registration || 'PENDING'}</div>
             </div>
 
             <div>
               <h1 className="executive-greeting" style={{ margin: 0, fontSize: '22px' }}>
-                {vehicle.model}
+                {vehicle.category || vehicle.model}
               </h1>
               <div className="executive-subline">
-                Hub: <strong>{hubLabel}</strong>
+                {vehicle.type ? <>Fuel: <strong>{vehicle.type}</strong></> : null}
+                {hubLabel ? <> · Hub: <strong>{hubLabel}</strong></> : null}
               </div>
             </div>
           </div>

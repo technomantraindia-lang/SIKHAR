@@ -46,11 +46,12 @@ export default function DriverTopHeader({
 
   const routeTitles = {
     overview: 'Dashboard Overview',
+    leaves: 'Leave Requests',
     kyc: 'Driver Profile',
     documents: 'Driver Profile',
     wallet: 'Smart Wallet',
     invoices: 'Rental Invoices',
-    vehicle: 'Allocated Vehicle Asset',
+    vehicle: 'Assigned Leases & Vehicle',
     shifts: 'Attendance & Shift Logs',
     support: '24/7 Hub Help & SOS'
   };
@@ -123,7 +124,7 @@ export default function DriverTopHeader({
             </div>
           </div>
 
-          {/* Center: Shift & Assigned Vehicle Pill (Desktop) */}
+          {/* Center: Duty & Assigned Vehicle Pill (Desktop) */}
           <div className="driver-header-center-shift" style={{
             display: 'flex',
             alignItems: 'center',
@@ -141,9 +142,8 @@ export default function DriverTopHeader({
               boxShadow: dutyStatus === 'On Duty' ? '0 0 6px #16a34a' : 'none'
             }} />
             <span style={{ fontSize: '11.5px', color: '#334155', fontWeight: 650 }}>
-              Shift: <strong>07:00 AM - 07:00 PM</strong>
+              Vehicle:
             </span>
-            <span style={{ color: '#cbd5e1' }}>•</span>
             <span style={{ fontSize: '11.5px', color: '#0284c7', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
               {driver.todayVehicle?.registration ? (
                 <>
@@ -162,7 +162,7 @@ export default function DriverTopHeader({
                   </span>
                 </>
               ) : (
-                <span>{driver.vehicle?.registration || 'DL52GD6605'}</span>
+                <span>{driver.vehicle?.registration || 'Unassigned'}</span>
               )}
             </span>
           </div>

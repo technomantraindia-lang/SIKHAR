@@ -25,7 +25,7 @@ export default function DriverShiftsView({ driverUser }) {
       {/* Attendance Stats Cards */}
       <div className="driver-kpis-grid" style={{
         display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 220px), 1fr))',
         gap: '14px'
       }}>
         <div style={{ background: '#ffffff', borderRadius: '14px', padding: '18px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
@@ -54,13 +54,13 @@ export default function DriverShiftsView({ driverUser }) {
 
         <div style={{ background: '#ffffff', borderRadius: '14px', padding: '18px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.04)' }}>
           <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 750, textTransform: 'uppercase', display: 'block', marginBottom: '4px' }}>
-            Allocated Shift Schedule
+            Fleet Access Mode
           </span>
           <div style={{ fontSize: '18px', fontWeight: 850, color: '#0284c7', marginBottom: '4px' }}>
-            07:00 AM - 07:00 PM
+            24-Hour Dedicated
           </div>
           <span style={{ fontSize: '12px', color: '#64748b' }}>
-            Dedicated 24-Hour Fleet Access
+            Full-Day Lease Vehicle Access
           </span>
         </div>
       </div>

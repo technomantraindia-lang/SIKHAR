@@ -20,6 +20,7 @@ import {
 } from '../common/Icons';
 import { fetchWalletHealthApi, topupDriverWalletApi, deductDriverWalletApi, payEscrowFromWalletApi } from '../../services/api';
 import AdminOptionSelect from '../common/AdminOptionSelect';
+import { exportToExcelSheet } from '../../utils/exportExcel';
 
 export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
   const [loading, setLoading] = useState(true);
@@ -332,20 +333,31 @@ export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
               </button>
               <button
                 className="btn secondary"
+                style={{ background: '#f0fdf4', borderColor: '#bbf7d0', color: '#15803d', fontWeight: 600 }}
                 onClick={() => {
-                  // Export simple CSV
-                  const headers = 'Driver,Phone,Vehicle,Spendable Balance,Posted Balance,Threshold,Outstanding,Status\n';
-                  const rows = filteredDrivers.map(d => `"${d.name}","${d.phone}","${d.vehicle?.registration || '—'}","${d.wallet?.spendableBalance || 0}","${d.wallet?.postedBalance || 0}","${d.wallet?.lowBalanceThreshold || 500}","${d.wallet?.outstandingDues || 0}","${d.wallet?.status || 'Healthy'}"`).join('\n');
-                  const blob = new Blob([headers + rows], { type: 'text/csv' });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = `Sikhar_Wallet_Health_${new Date().toISOString().slice(0, 10)}.csv`;
-                  a.click();
+                  exportToExcelSheet({
+                    fileName: `Sikhar_Wallet_Health_${new Date().toISOString().slice(0, 10)}.xls`,
+                    sheetName: 'Wallet Health',
+                    columns: [
+                      { key: 'id', label: 'Driver ID' },
+                      { key: 'name', label: 'Driver Name' },
+                      { key: 'phone', label: 'Phone' },
+                      { label: 'Vehicle Plate', value: (d) => d.vehicle?.registration || '—' },
+                      { label: 'Spendable Balance (INR)', type: 'number', value: (d) => Number(d.wallet?.spendableBalance ?? 0) },
+                      { label: 'Posted Balance (INR)', type: 'number', value: (d) => Number(d.wallet?.postedBalance ?? 0) },
+                      { label: 'Security Escrow (INR)', type: 'number', value: (d) => Number(d.wallet?.activeHolds ?? d.wallet?.escrowDeposit ?? 0) },
+                      { label: 'Low Balance Threshold (INR)', type: 'number', value: (d) => Number(d.wallet?.lowBalanceThreshold ?? 500) },
+                      { label: 'Pending Dues (INR)', type: 'number', value: (d) => Number(d.wallet?.outstandingDues ?? 0) },
+                      { label: 'Wallet Status', value: (d) => d.wallet?.status || 'Healthy' },
+                    ],
+                    rows: filteredDrivers,
+                  });
+                  showToast(`Exported ${filteredDrivers.length} wallet records to Excel sheet.`);
                 }}
+                title="Export driver wallets to Excel sheet (.xls)"
               >
                 <Download size={14} />
-                <span>Export</span>
+                <span>Export Sheet</span>
               </button>
               <button
                 className="btn primary"
@@ -714,6 +726,36 @@ export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
                 onClick={() => setActiveView('overview')}
               >
                 ← Back to Wallet Health
+              </button>
+              <button
+                className="btn secondary"
+                style={{ background: '#f0fdf4', borderColor: '#bbf7d0', color: '#15803d', fontWeight: 600 }}
+                onClick={() => {
+                  const ledgerRows = filteredTxns.length > 0
+                    ? filteredTxns
+                    : [{ date: new Date().toISOString().slice(0, 10), type: 'Wallet Balance Snapshot', amount: selectedDriver.wallet?.spendableBalance || 0, method: 'Current Balance', status: selectedDriver.wallet?.status || 'Healthy' }];
+                  exportToExcelSheet({
+                    fileName: `Sikhar_Wallet_${String(selectedDriver.name || selectedDriver.id).replace(/\s+/g, '_')}_${new Date().toISOString().slice(0, 10)}.xls`,
+                    sheetName: 'Driver Wallet Ledger',
+                    columns: [
+                      { label: 'Driver Name', value: () => selectedDriver.name || '' },
+                      { label: 'Phone', value: () => selectedDriver.phone || '' },
+                      { label: 'Vehicle Plate', value: () => selectedDriver.vehicle?.registration || '—' },
+                      { label: 'Current Balance (INR)', type: 'number', value: () => Number(selectedDriver.wallet?.spendableBalance ?? 0) },
+                      { key: 'date', label: 'Transaction Date' },
+                      { key: 'type', label: 'Entry / Type' },
+                      { key: 'amount', label: 'Amount' },
+                      { key: 'method', label: 'Channel / Notes' },
+                      { key: 'status', label: 'Status' },
+                    ],
+                    rows: ledgerRows,
+                  });
+                  showToast(`Exported ${selectedDriver.name}'s wallet ledger sheet.`);
+                }}
+                title="Export this driver's wallet ledger to Excel sheet (.xls)"
+              >
+                <Download size={14} />
+                <span>Export Sheet</span>
               </button>
               <button
                 className="btn secondary"

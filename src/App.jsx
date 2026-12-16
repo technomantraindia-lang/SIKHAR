@@ -2,10 +2,12 @@ import React, { useState, useEffect } from 'react';
 import TopHeader from './components/layout/TopHeader';
 import Sidebar from './components/layout/Sidebar';
 import ExecutiveDashboard from './components/dashboard/ExecutiveDashboard';
+import RapidoDashboardPage from './components/dashboard/RapidoDashboardPage';
 import FleetControlTower from './components/fleet/FleetControlTower';
 import DriverControlTower from './components/drivers/DriverControlTower';
 import VehicleManager from './components/vehicles/VehicleManager';
 import BookingLeasePage from './components/rentals/BookingLeasePage';
+import DriverLeavesPage from './components/rentals/DriverLeavesPage';
 import InvoicesPage from './components/rentals/InvoicesPage';
 import RapidoSharingPage from './components/rentals/RapidoSharingPage';
 import GenerateInvoicePage from './components/rentals/GenerateInvoicePage';
@@ -206,6 +208,11 @@ export default function App() {
               user={adminUser}
               onNavigate={(target) => navigateTo(target)}
             />
+          ) : activeRoute === 'rapido-dashboard' ? (
+            <RapidoDashboardPage
+              onNavigate={(target) => navigateTo(target)}
+              onBackToDashboard={() => navigateTo('dashboard')}
+            />
           ) : activeRoute === 'fleet' ? (
             <FleetControlTower
               onNavigate={(target) => navigateTo(target)}
@@ -223,6 +230,10 @@ export default function App() {
           ) : activeRoute === 'bookings' ? (
             <BookingLeasePage
               onNavigate={(target) => navigateTo(target)}
+              onBackToDashboard={() => navigateTo('dashboard')}
+            />
+          ) : activeRoute === 'driver-leaves' ? (
+            <DriverLeavesPage
               onBackToDashboard={() => navigateTo('dashboard')}
             />
           ) : activeRoute === 'invoices' ? (

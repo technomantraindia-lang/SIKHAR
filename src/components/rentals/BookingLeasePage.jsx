@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   FileText,
   Plus,
@@ -11,6 +11,8 @@ import {
   Shield,
   CreditCard,
   ChevronRight,
+  ChevronDown,
+  ArrowLeft,
   ArrowRight,
   TrendingUp,
   Receipt,
@@ -23,7 +25,11 @@ import {
   Info,
   X,
   Scan,
-  Camera
+  Camera,
+  Calendar,
+  AlertTriangle,
+  Phone,
+  Filter
 } from '../common/Icons';
 import {
   fetchLeasesApi,
@@ -34,11 +40,14 @@ import {
   endLeaseApi,
   fetchDriversApi,
   fetchFleetTowerApi,
-  fetchAssignmentsApi
+  fetchAssignmentsApi,
+  fetchRentalLeavesApi,
+  createRentalLeaveApi
 } from '../../services/api';
 import AdminOptionSelect from '../common/AdminOptionSelect';
 import CommercialLeaseAgreementPreviewModal from './CommercialLeaseAgreementPreviewModal';
 import DocumentOcrScannerModal from '../common/DocumentOcrScannerModal';
+import { exportToExcelSheet } from '../../utils/exportExcel';
 
 const LEASE_DRAFT_STORAGE_KEY = 'sikhar_booking_lease_draft_v2';
 const LEGACY_LEASE_DRAFT_STORAGE_KEY = 'sikhar_booking_lease_draft_v1';
@@ -79,6 +88,13 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
   const [drivers, setDrivers] = useState([]);
   const [vehicles, setVehicles] = useState([]);
   const [assignments, setAssignments] = useState([]);
+  const [leavesSummary, setLeavesSummary] = useState({});
+  const [leaveActionId, setLeaveActionId] = useState(null);
+  const [adminLeaveStart, setAdminLeaveStart] = useState(() => getLocalTodayIso());
+  const [adminLeaveEnd, setAdminLeaveEnd] = useState(() => getLocalTodayIso());
+  const [adminLeaveReason, setAdminLeaveReason] = useState('Driver Absent');
+  const [adminLeaveNotes, setAdminLeaveNotes] = useState('');
+  const [markLeaveModalLease, setMarkLeaveModalLease] = useState(null);
   const [toastMessage, setToastMessage] = useState(null);
 
   // Tab View: 'active' | 'new' | 'revshare'
@@ -90,12 +106,35 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
     }
   });
 
-  // Filter & Search
+  // Filter, Sort, Date & Pagination
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [dealFilter, setDealFilter] = useState('all');
+  const [timePreset, setTimePreset] = useState('all'); // 'all' | 'active_today' | 'started_7d' | 'mtd' | 'custom'
+  const [customFilterStart, setCustomFilterStart] = useState(() => `${getLocalTodayIso().slice(0, 7)}-01`);
+  const [customFilterEnd, setCustomFilterEnd] = useState(() => getLocalTodayIso());
+  const [showDateMenu, setShowDateMenu] = useState(false);
+  const [showFiltersPanel, setShowFiltersPanel] = useState(false);
+  const [depositFilter, setDepositFilter] = useState('all'); // 'all' | 'pending' | 'held'
+  const [leaveOnlyFilter, setLeaveOnlyFilter] = useState(false);
+  const [selectedLeaseIds, setSelectedLeaseIds] = useState(() => new Set());
+  const [openLeaseMenuId, setOpenLeaseMenuId] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
-  const LEASE_PAGE_SIZE = 10;
+  const [leasePageSize, setLeasePageSize] = useState(10);
+  const leaseDateMenuRef = useRef(null);
+
+  useEffect(() => {
+    const handleOutside = (e) => {
+      if (leaseDateMenuRef.current && !leaseDateMenuRef.current.contains(e.target)) {
+        setShowDateMenu(false);
+      }
+      if (!e.target.closest?.('[data-lease-action-root]')) {
+        setOpenLeaseMenuId(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
 
   // Selected lease for agreement document inspection modal
   const [inspectLease, setInspectLease] = useState(null);
@@ -130,13 +169,15 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
   const [rateAmount, setRateAmount] = useState(1000);
   const [taxPercent, setTaxPercent] = useState(5);
   const [securityDeposit, setSecurityDeposit] = useState('');
-  const [driverSharePercent, setDriverSharePercent] = useState(75);
-  const [sikharSharePercent, setSikharSharePercent] = useState(25);
+  const [driverSharePercent, setDriverSharePercent] = useState(20);
+  const [sikharSharePercent, setSikharSharePercent] = useState(80);
   const [useSlabs, setUseSlabs] = useState(true);
   const [revenueSlabs, setRevenueSlabs] = useState([
     { minAmount: 0, maxAmount: 2499, driverPercent: 20, sikharPercent: 80 },
     { minAmount: 2500, maxAmount: 2999, driverPercent: 25, sikharPercent: 75 },
-    { minAmount: 3000, maxAmount: '', driverPercent: 30, sikharPercent: 70 }
+    { minAmount: 3000, maxAmount: 3499, driverPercent: 28, sikharPercent: 72 },
+    { minAmount: 3500, maxAmount: 3999, driverPercent: 35, sikharPercent: 65 },
+    { minAmount: 4000, maxAmount: '', driverPercent: 40, sikharPercent: 60 }
   ]);
   const [rapidoDriverId, setRapidoDriverId] = useState('RAPIDO-RJ1024');
   const [billingStartDate, setBillingStartDate] = useState(getLocalTodayIso());
@@ -162,11 +203,11 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
       return;
     }
     if (Number(securityDeposit) <= 0) {
-      alert('Please enter a security deposit amount before confirming escrow payment.');
+      alert('Please enter a security deposit amount before confirming payment.');
       return;
     }
     if (!depositReceiptRef.trim()) {
-      alert('Please enter the UTR / bank transaction reference before confirming escrow payment.');
+      alert('Please enter the UTR / bank transaction reference before confirming security deposit payment.');
       return;
     }
     setIsDepositConfirmed(true);
@@ -413,8 +454,15 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
     setRateAmount(1000);
     setTaxPercent(5);
     setSecurityDeposit('');
-    setDriverSharePercent(75);
-    setSikharSharePercent(25);
+    setDriverSharePercent(20);
+    setSikharSharePercent(80);
+    setRevenueSlabs([
+      { minAmount: 0, maxAmount: 2499, driverPercent: 20, sikharPercent: 80 },
+      { minAmount: 2500, maxAmount: 2999, driverPercent: 25, sikharPercent: 75 },
+      { minAmount: 3000, maxAmount: 3499, driverPercent: 28, sikharPercent: 72 },
+      { minAmount: 3500, maxAmount: 3999, driverPercent: 35, sikharPercent: 65 },
+      { minAmount: 4000, maxAmount: '', driverPercent: 40, sikharPercent: 60 }
+    ]);
     setRapidoDriverId('');
     setBillingStartDate(getLocalTodayIso());
     setLeaseEndDate('');
@@ -428,16 +476,20 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
-      const [leasesRes, driversRes, fleetRes, asgRes] = await Promise.all([
+      const [leasesRes, driversRes, fleetRes, asgRes, leavesRes] = await Promise.all([
         fetchLeasesApi('all', 'all', ''),
         fetchDriversApi('all', 'all'),
         fetchFleetTowerApi('all'),
-        fetchAssignmentsApi()
+        fetchAssignmentsApi(),
+        fetchRentalLeavesApi({}).catch(() => null)
       ]);
 
       if (leasesRes) {
         setLeases(leasesRes.leases || (Array.isArray(leasesRes) ? leasesRes : []));
         setSummary(leasesRes.summary || {});
+      }
+      if (leavesRes) {
+        setLeavesSummary(leavesRes.summary || {});
       }
       if (fleetRes && fleetRes.vehicles) {
         setVehicles(fleetRes.vehicles);
@@ -531,6 +583,30 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
     }
   };
 
+  const handleAdminMarkLeaveSubmit = async (e, overrideLeaseId = '') => {
+    if (e && e.preventDefault) e.preventDefault();
+    if (!overrideLeaseId) return;
+    try {
+      setLeaveActionId('create-admin-leave');
+      const res = await createRentalLeaveApi({
+        leaseId: overrideLeaseId,
+        startDate: adminLeaveStart,
+        endDate: adminLeaveEnd || adminLeaveStart,
+        reason: adminLeaveReason,
+        notes: adminLeaveNotes,
+        source: 'admin'
+      });
+      showToast(`✅ ${res?.message || 'Driver marked absent / on leave — no lease rent cut.'}`);
+      setAdminLeaveNotes('');
+      setMarkLeaveModalLease(null);
+      await loadData();
+    } catch (err) {
+      alert(err.message || 'Could not mark driver leave.');
+    } finally {
+      setLeaveActionId(null);
+    }
+  };
+
   // Overlap validation helper: checks if driver, phone, or vehicle is already assigned on an active/pending lease
   const findActiveOverlapConflict = ({
     checkDriver = false,
@@ -620,12 +696,12 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
     setSikharSharePercent(100 - dVal);
   };
 
-  // Confirm pending security deposit into escrow
+  // Confirm pending security deposit
   const handleConfirmLeaseDeposit = async (leaseId, amount, ref) => {
     try {
       setLoading(true);
       const res = await confirmLeaseDepositApi(leaseId, amount, ref);
-      showToast(`✅ ${res.message || 'Security deposit confirmed and locked in escrow!'}`);
+      showToast(`✅ ${res.message || 'Security deposit confirmed!'}`);
       await loadData();
     } catch (err) {
       console.error('Deposit confirmation error:', err);
@@ -737,14 +813,37 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
     return nameMatch || phoneMatch || regMatch;
   });
 
-  // Filtered leases for instant, zero-flicker search and status filtering
-  const filteredLeases = leases.filter((l) => {
-    if (statusFilter === 'active' && l.status !== 'Active') return false;
-    if (statusFilter === 'pending' && !l.status?.toLowerCase().includes('pending')) return false;
-    if (statusFilter === 'ended' && l.status !== 'Ended' && l.status !== 'Expired') return false;
+  const todayIso = getLocalTodayIso();
 
-    if (dealFilter === 'fixed' && !l.dealType?.toLowerCase().includes('fixed')) return false;
-    if (dealFilter === 'revenue' && !l.dealType?.toLowerCase().includes('revenue')) return false;
+  // Filtered leases for instant, zero-flicker search, status, date, and extra filters
+  const baseScopedLeases = leases.filter((l) => {
+    if (timePreset === 'active_today') {
+      const sIso = String(l.startDate || '').slice(0, 10);
+      const eIso = String(l.endDate || '2999-12-31').slice(0, 10);
+      if (sIso && todayIso < sIso) return false;
+      if (eIso && todayIso > eIso) return false;
+    } else if (timePreset === 'started_7d') {
+      const sIso = String(l.startDate || '').slice(0, 10);
+      const dt = new Date(`${todayIso}T00:00:00Z`);
+      dt.setUTCDate(dt.getUTCDate() - 6);
+      const minIso = dt.toISOString().slice(0, 10);
+      if (!sIso || sIso < minIso || sIso > todayIso) return false;
+    } else if (timePreset === 'mtd') {
+      const sIso = String(l.startDate || '').slice(0, 10);
+      const monthStart = `${todayIso.slice(0, 7)}-01`;
+      if (!sIso || sIso < monthStart || sIso > todayIso) return false;
+    } else if (timePreset === 'custom') {
+      const sIso = String(l.startDate || '').slice(0, 10);
+      const eIso = String(l.endDate || sIso || '2999-12-31').slice(0, 10);
+      const fStart = customFilterStart <= customFilterEnd ? customFilterStart : customFilterEnd;
+      const fEnd = customFilterStart <= customFilterEnd ? customFilterEnd : customFilterStart;
+      if (sIso && sIso > fEnd) return false;
+      if (eIso && eIso < fStart) return false;
+    }
+
+    if (depositFilter === 'pending' && l.depositStatus !== 'Pending') return false;
+    if (depositFilter === 'held' && l.depositStatus === 'Pending') return false;
+    if (leaveOnlyFilter && !l.todayOnLeave && !(Array.isArray(l.approvedLeaveDates) && l.approvedLeaveDates.length > 0)) return false;
 
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase().trim();
@@ -752,6 +851,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
         (l.customerName && l.customerName.toLowerCase().includes(q)) ||
         (l.customerPhone && l.customerPhone.includes(q)) ||
         (l.driverName && l.driverName.toLowerCase().includes(q)) ||
+        (l.driverPhone && l.driverPhone.includes(q)) ||
         (l.vehicleRegistration && l.vehicleRegistration.toLowerCase().includes(q)) ||
         (l.vehicleModel && l.vehicleModel.toLowerCase().includes(q)) ||
         (l.id && l.id.toLowerCase().includes(q)) ||
@@ -761,8 +861,80 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
     return true;
   });
 
+  const filteredLeases = useMemo(() => {
+    const tabFiltered = baseScopedLeases.filter((l) => {
+      if (statusFilter === 'active' && l.status !== 'Active') return false;
+      if (statusFilter === 'pending' && !l.status?.toLowerCase().includes('pending')) return false;
+      if (statusFilter === 'ended' && l.status !== 'Ended' && l.status !== 'Expired') return false;
+
+      if (dealFilter === 'fixed' && !l.dealType?.toLowerCase().includes('fixed')) return false;
+      if (dealFilter === 'revenue' && !l.dealType?.toLowerCase().includes('revenue')) return false;
+      return true;
+    });
+
+    return [...tabFiltered].sort((a, b) =>
+      String(b.leaseNumber || '').localeCompare(String(a.leaseNumber || '')),
+    );
+  }, [baseScopedLeases, statusFilter, dealFilter]);
+
+  const timePresetLabel = useMemo(() => {
+    if (timePreset === 'active_today') return 'Active Today';
+    if (timePreset === 'started_7d') return 'Started Last 7D';
+    if (timePreset === 'mtd') return 'Started This Month';
+    if (timePreset === 'custom') return `${formatLeaseDate(customFilterStart)} – ${formatLeaseDate(customFilterEnd)}`;
+    return 'All Time';
+  }, [timePreset, customFilterStart, customFilterEnd]);
+
+  const handleExportLeasesExcel = () => {
+    const sourceRows = selectedLeaseIds.size > 0
+      ? filteredLeases.filter((r) => selectedLeaseIds.has(r.id))
+      : filteredLeases;
+    if (sourceRows.length === 0) {
+      showToast('No leases to export for current view.');
+      return;
+    }
+    exportToExcelSheet({
+      fileName: `Sikhar_Bookings_Leases_${todayIso}.xls`,
+      sheetName: 'Bookings & Leases',
+      columns: [
+        { key: 'leaseNumber', label: 'Lease ID' },
+        { key: 'id', label: 'Order ID' },
+        { label: 'Driver / Customer', value: (l) => l.customerName || l.driverName || '' },
+        { label: 'Phone', value: (l) => l.customerPhone || l.driverPhone || '' },
+        { key: 'vehicleRegistration', label: 'Vehicle Plate' },
+        { key: 'vehicleModel', label: 'Vehicle Model' },
+        { key: 'dealType', label: 'Lease Type' },
+        { label: 'Plan / Rate', value: (l) => l.rateDisplay || (l.rateAmount ? `₹${l.rateAmount} / daily` : 'Custom') },
+        { label: 'Security Deposit (INR)', type: 'number', value: (l) => Number(l.securityDeposit || 0) },
+        { label: 'Deposit Status', value: (l) => (l.depositStatus === 'Pending' ? 'Pending Security Deposit' : 'Security Deposit Paid') },
+        { key: 'status', label: 'Status' },
+        { label: 'Start Date', value: (l) => String(l.startDate || '').slice(0, 10) },
+        { label: 'End Date', value: (l) => String(l.endDate || '').slice(0, 10) },
+      ],
+      rows: sourceRows,
+    });
+    showToast(`Exported ${sourceRows.length} lease records to Excel sheet.`);
+  };
+
+  const activeCount = baseScopedLeases.filter((l) => l.status === 'Active').length;
+  const pendingCount = baseScopedLeases.filter((l) => l.status?.toLowerCase().includes('pending')).length;
+  const endedCount = baseScopedLeases.filter((l) => l.status === 'Ended' || l.status === 'Expired').length;
+  const revShareCount = baseScopedLeases.filter((l) => l.dealType?.toLowerCase().includes('revenue')).length;
+  const fixedCount = baseScopedLeases.filter((l) => l.dealType?.toLowerCase().includes('fixed')).length;
+  const revActiveCount = leases.filter((l) => l.status === 'Active' && l.dealType?.toLowerCase().includes('revenue')).length;
+  const fixedActiveCount = leases.filter((l) => l.status === 'Active' && l.dealType?.toLowerCase().includes('fixed')).length;
+
   return (
-    <div className="terminal-content rentals-stage-container">
+    <div
+      style={{
+        padding: '20px 26px 36px',
+        maxWidth: '1540px',
+        margin: '0 auto',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '16px',
+      }}
+    >
       {/* Toast Notification */}
       {toastMessage && (
         <div className="clean-toast-notification">
@@ -781,24 +953,83 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
         </div>
       )}
 
-      {/* Top Breadcrumb & Page Header */}
-      <div className="command-header">
+      {/* 1. Top Breadcrumb & Page Header */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '14px',
+        }}
+      >
         <div>
-          <div className="breadcrumb-nav">
-            <span className="breadcrumb-link" onClick={() => onBackToDashboard && onBackToDashboard()}>Dashboard</span>
-            <ChevronRight size={13} className="breadcrumb-sep" />
-            <span className="breadcrumb-link">Rentals &amp; Collections</span>
-            <ChevronRight size={13} className="breadcrumb-sep" />
-            <span className="breadcrumb-active">Bookings &amp; Leases</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', color: '#64748b', marginBottom: '4px' }}>
+            <span
+              onClick={() => onBackToDashboard && onBackToDashboard()}
+              style={{ cursor: 'pointer', fontWeight: 500 }}
+            >
+              Operations
+            </span>
+            <ChevronRight size={13} />
+            <span style={{ color: '#0f172a', fontWeight: 600 }}>Bookings &amp; Leases</span>
           </div>
-          <h1 className="executive-greeting" style={{ marginTop: '4px' }}>
-            Bookings &amp; Commercial Fleet Leases
+          <h1 style={{ margin: 0, fontSize: '23px', fontWeight: 700, color: '#0f172a', letterSpacing: '-0.02em' }}>
+            Bookings &amp; Leases
           </h1>
+          <p style={{ margin: '3px 0 0', fontSize: '13.5px', color: '#64748b' }}>
+            Manage lease bookings, revenue share and fixed leases for fleet vehicles.
+          </p>
         </div>
 
-        <div className="command-actions-row">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
           <button
-            className={`btn ${activeTab === 'new' ? 'secondary' : 'primary'}`}
+            type="button"
+            onClick={() => onNavigate && onNavigate('driver-leaves')}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '7px',
+              padding: '9px 14px',
+              borderRadius: '10px',
+              border: Number(leavesSummary?.pendingCount || 0) > 0 ? '1px solid #f59e0b' : '1px solid #cbd5e1',
+              background: Number(leavesSummary?.pendingCount || 0) > 0 ? '#fffbeb' : '#ffffff',
+              color: Number(leavesSummary?.pendingCount || 0) > 0 ? '#92400e' : '#0f172a',
+              fontSize: '13px',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            <Calendar size={14} />
+            <span>
+              Driver Leaves{Number(leavesSummary?.pendingCount || 0) > 0 ? ` (${leavesSummary.pendingCount} Pending)` : ''}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportLeasesExcel}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '7px',
+              padding: '9px 14px',
+              borderRadius: '10px',
+              border: '1px solid #bbf7d0',
+              background: '#f0fdf4',
+              color: '#15803d',
+              fontSize: '13px',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+            title="Export bookings & leases data to Excel sheet (.xls)"
+          >
+            <Download size={14} />
+            <span>Export Data (Excel)</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               if (activeTab === 'new') {
                 setActiveTab('active');
@@ -808,191 +1039,580 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                 setWizardStep(1);
               }
             }}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '7px',
+              padding: '9px 16px',
+              borderRadius: '10px',
+              border: '1px solid #1d4ed8',
+              background: '#1d4ed8',
+              color: '#ffffff',
+              fontSize: '13px',
+              fontWeight: 600,
+              cursor: 'pointer',
+              boxShadow: '0 1px 2px rgba(29, 78, 216, 0.25)',
+            }}
           >
             {activeTab === 'new' ? <FileText size={15} /> : <Plus size={15} />}
             <span>{activeTab === 'new' ? 'View Active Leases' : 'New Lease Order'}</span>
           </button>
-          <button
-            className="btn secondary"
-            onClick={loadData}
-            title="Sync lease records"
-          >
-            <RefreshCw size={15} />
-            <span>Sync Records</span>
-          </button>
         </div>
       </div>
 
-      {/* Metric Highlight Cards */}
-      <div className="assignment-stats-strip four-col">
-        <div className="assignment-stat-card">
-          <div className="stat-card-top">
-            <span className="stat-card-label">TOTAL LEASE ORDERS</span>
-            <div className="stat-icon-bubble blue">
-              <FileText size={16} />
-            </div>
+      {/* 2. 3 Pastel KPI Summary Cards (100% Original Live Summary Data) */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+          gap: '14px',
+        }}
+      >
+        {/* Card 1: Total Leases (Blue) */}
+        <div
+          style={{
+            background: 'linear-gradient(135deg, #f8fbff 0%, #eff6ff 100%)',
+            border: '1px solid #bfdbfe',
+            borderRadius: '12px',
+            padding: '16px 18px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '16px',
+          }}
+        >
+          <div
+            style={{
+              width: '44px',
+              height: '44px',
+              borderRadius: '999px',
+              background: '#dbeafe',
+              color: '#2563eb',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
+          >
+            <FileText size={20} />
           </div>
-          <div className="stat-card-val">{summary.totalLeases ?? leases.length}</div>
-          <div className="stat-card-subline">
-            <span className="subline-highlight">{summary.activeLeases ?? 0} Active</span> · {summary.pendingActivation ?? 0} Pending Handover
+          <div>
+            <div style={{ fontSize: '13px', fontWeight: 600, color: '#334155' }}>Total Lease Orders</div>
+            <div style={{ fontSize: '26px', fontWeight: 700, color: '#0f172a', lineHeight: 1.15, marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+              {summary.totalLeases ?? leases.length}
+            </div>
+            <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
+              {summary.activeLeases ?? 0} Active · {summary.pendingActivation ?? 0} Pending · {summary.endedLeases ?? 0} Ended
+            </div>
           </div>
         </div>
 
-        <div className="assignment-stat-card">
-          <div className="stat-card-top">
-            <span className="stat-card-label">FIXED SUBSCRIPTIONS</span>
-            <div className="stat-icon-bubble green">
-              <Car size={16} />
-            </div>
+        {/* Card 2: Revenue Share (Green) */}
+        <div
+          style={{
+            background: 'linear-gradient(135deg, #f6fef9 0%, #ecfdf5 100%)',
+            border: '1px solid #a7f3d0',
+            borderRadius: '12px',
+            padding: '16px 18px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '16px',
+          }}
+        >
+          <div
+            style={{
+              width: '44px',
+              height: '44px',
+              borderRadius: '999px',
+              background: '#d1fae5',
+              color: '#059669',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
+          >
+            <Car size={20} />
           </div>
-          <div className="stat-card-val">{summary.fixedLeases ?? 0}</div>
-          <div className="stat-card-subline">
-            Fixed daily &amp; weekly recurring billing
+          <div>
+            <div style={{ fontSize: '13px', fontWeight: 600, color: '#334155' }}>
+              Revenue Share ({revActiveCount} Active)
+            </div>
+            <div style={{ fontSize: '26px', fontWeight: 700, color: '#0f172a', lineHeight: 1.15, marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+              {summary.revenueShareLeases ?? 0}
+            </div>
+            <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
+              Slab-Based Revenue Share · Rapido Sync
+            </div>
           </div>
         </div>
 
-        <div className="assignment-stat-card">
-          <div className="stat-card-top">
-            <span className="stat-card-label">REVENUE SHARE (RAPIDO)</span>
-            <div className="stat-icon-bubble purple">
-              <TrendingUp size={16} />
+        {/* Card 3: Fixed Lease (Purple) */}
+        <div
+          style={{
+            background: 'linear-gradient(135deg, #fcfaff 0%, #f5f3ff 100%)',
+            border: '1px solid #ddd6fe',
+            borderRadius: '12px',
+            padding: '16px 18px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '16px',
+          }}
+        >
+          <div
+            style={{
+              width: '44px',
+              height: '44px',
+              borderRadius: '999px',
+              background: '#ede9fe',
+              color: '#7c3aed',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0,
+            }}
+          >
+            <Calendar size={20} />
+          </div>
+          <div>
+            <div style={{ fontSize: '13px', fontWeight: 600, color: '#334155' }}>
+              Fixed Lease ({fixedActiveCount} Active)
             </div>
-          </div>
-          <div className="stat-card-val">{summary.revenueShareLeases ?? 0}</div>
-          <div className="stat-card-subline">
-            75% Driver Entitlement · 25% Sikhar Retained
-          </div>
-        </div>
-
-        <div className="assignment-stat-card">
-          <div className="stat-card-top">
-            <span className="stat-card-label">ESCROW DEPOSITS SECURED</span>
-            <div className="stat-icon-bubble amber">
-              <Shield size={16} />
+            <div style={{ fontSize: '26px', fontWeight: 700, color: '#0f172a', lineHeight: 1.15, marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+              {summary.fixedLeases ?? 0}
             </div>
-          </div>
-          <div className="stat-card-val">₹{(summary.totalEscrowDeposits ?? 0).toLocaleString('en-IN')}</div>
-          <div className="stat-card-subline">
-            100% held in safe institutional escrow
+            <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
+              Daily Rental · Security Deposit: ₹{Number(summary.totalEscrowDeposits ?? 0).toLocaleString('en-IN')}
+            </div>
           </div>
         </div>
       </div>
 
       {/* ========================================================
-         TAB 1: ACTIVE LEASES DIRECTORY & TABLE (DEFAULT)
+         TAB 1: LEASES DIRECTORY & TABLE (DEFAULT)
          ======================================================== */}
       {activeTab === 'active' ? (
-        <div className="active-assignments-container">
-          {/* Controls Bar */}
-          <div className="assignment-controls-bar">
-            <div className="controls-search-wrap">
-              <Search size={15} color="#64748b" />
-              <input
-                type="text"
-                placeholder="Search by customer, phone, lease ID, or plate..."
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
+        <div
+          style={{
+            background: '#ffffff',
+            border: '1px solid #e2e8f0',
+            borderRadius: '14px',
+            padding: '16px 18px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '14px',
+            boxShadow: '0 1px 3px rgba(15, 23, 42, 0.04)',
+          }}
+        >
+          {/* Unified Filter Tabs + Time Range + Extra Filters */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '12px',
+            }}
+          >
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                padding: '4px',
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                borderRadius: '11px',
+                gap: '4px',
+                flexWrap: 'wrap',
+              }}
+            >
+              {[
+                { id: 'all', label: `All Leases (${baseScopedLeases.length})` },
+                { id: 'active', label: `Active (${activeCount})` },
+                { id: 'pending', label: `Pending Activation (${pendingCount})` },
+                { id: 'ended', label: `Ended (${endedCount})` },
+              ].map((t) => {
+                const isAct = statusFilter === t.id && dealFilter === 'all';
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => {
+                      setStatusFilter(t.id);
+                      if (t.id === 'all') setDealFilter('all');
+                      setCurrentPage(1);
+                    }}
+                    style={{
+                      padding: '7px 13px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      background: (t.id === 'all' ? isAct : statusFilter === t.id) ? '#1d4ed8' : 'transparent',
+                      color: (t.id === 'all' ? isAct : statusFilter === t.id) ? '#ffffff' : '#334155',
+                      fontSize: '12.5px',
+                      fontWeight: (t.id === 'all' ? isAct : statusFilter === t.id) ? 700 : 600,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+
+              <span style={{ width: '1px', height: '20px', background: '#cbd5e1', margin: '0 4px' }} />
+
+              <button
+                type="button"
+                onClick={() => {
+                  setDealFilter((prev) => (prev === 'revenue' ? 'all' : 'revenue'));
                   setCurrentPage(1);
                 }}
-                className="clean-search-input"
-              />
+                style={{
+                  padding: '7px 12px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background: dealFilter === 'revenue' ? '#7c3aed' : 'transparent',
+                  color: dealFilter === 'revenue' ? '#ffffff' : '#334155',
+                  fontSize: '12.5px',
+                  fontWeight: dealFilter === 'revenue' ? 700 : 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Revenue Share ({revShareCount})
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setDealFilter((prev) => (prev === 'fixed' ? 'all' : 'fixed'));
+                  setCurrentPage(1);
+                }}
+                style={{
+                  padding: '7px 12px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background: dealFilter === 'fixed' ? '#2563eb' : 'transparent',
+                  color: dealFilter === 'fixed' ? '#ffffff' : '#334155',
+                  fontSize: '12.5px',
+                  fontWeight: dealFilter === 'fixed' ? 700 : 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Fixed Lease ({fixedCount})
+              </button>
             </div>
 
-            <div className="controls-right-filters">
-              <div className="pill-filter-group">
+            {/* Right Controls: Time Range + Filters + Export */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <div ref={leaseDateMenuRef} style={{ position: 'relative' }}>
                 <button
-                  className={`pill-filter-btn ${statusFilter === 'all' ? 'active' : ''}`}
-                  onClick={() => {
-                    setStatusFilter('all');
-                    setCurrentPage(1);
+                  type="button"
+                  onClick={() => setShowDateMenu((prev) => !prev)}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '7px',
+                    padding: '8px 13px',
+                    borderRadius: '9px',
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    color: '#0f172a',
+                    fontSize: '13px',
+                    fontWeight: 500,
+                    cursor: 'pointer',
                   }}
                 >
-                  All ({leases.length})
+                  <Calendar size={14} color="#64748b" />
+                  <span>{timePresetLabel}</span>
+                  <ChevronDown size={14} color="#64748b" />
                 </button>
-                <button
-                  className={`pill-filter-btn ${statusFilter === 'active' ? 'active' : ''}`}
-                  onClick={() => {
-                    setStatusFilter('active');
-                    setCurrentPage(1);
-                  }}
-                >
-                  Active ({leases.filter(l => l.status === 'Active').length})
-                </button>
-                <button
-                  className={`pill-filter-btn ${statusFilter === 'pending' ? 'active' : ''}`}
-                  onClick={() => {
-                    setStatusFilter('pending');
-                    setCurrentPage(1);
-                  }}
-                >
-                  Pending ({leases.filter(l => l.status?.toLowerCase().includes('pending')).length})
-                </button>
-                <button
-                  className={`pill-filter-btn ${statusFilter === 'ended' ? 'active' : ''}`}
-                  onClick={() => {
-                    setStatusFilter('ended');
-                    setCurrentPage(1);
-                  }}
-                >
-                  Ended ({leases.filter(l => l.status === 'Ended' || l.status === 'Expired').length})
-                </button>
-              </div>
 
-              <div className="pill-filter-group">
-                <button
-                  className={`pill-filter-btn ${dealFilter === 'all' ? 'active' : ''}`}
-                  onClick={() => {
-                    setDealFilter('all');
-                    setCurrentPage(1);
-                  }}
-                >
-                  All Deals
-                </button>
-                <button
-                  className={`pill-filter-btn ${dealFilter === 'fixed' ? 'active' : ''}`}
-                  onClick={() => {
-                    setDealFilter('fixed');
-                    setCurrentPage(1);
-                  }}
-                >
-                  Fixed Lease
-                </button>
-                <button
-                  className={`pill-filter-btn ${dealFilter === 'revenue' ? 'active' : ''}`}
-                  onClick={() => {
-                    setDealFilter('revenue');
-                    setCurrentPage(1);
-                  }}
-                >
-                  Revenue Share
-                </button>
+                {showDateMenu && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 'calc(100% + 6px)',
+                      right: 0,
+                      width: '270px',
+                      background: '#ffffff',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: '12px',
+                      padding: '10px',
+                      boxShadow: '0 10px 25px rgba(15, 23, 42, 0.12)',
+                      zIndex: 40,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '5px',
+                    }}
+                  >
+                    {[
+                      { id: 'all', label: 'All Time' },
+                      { id: 'active_today', label: 'Tenure Active Today' },
+                      { id: 'started_7d', label: 'Started Last 7 Days' },
+                      { id: 'mtd', label: 'Started This Month (MTD)' },
+                      { id: 'custom', label: 'Custom Date Window' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setTimePreset(opt.id);
+                          setCurrentPage(1);
+                          if (opt.id !== 'custom') setShowDateMenu(false);
+                        }}
+                        style={{
+                          textAlign: 'left',
+                          padding: '7px 10px',
+                          borderRadius: '7px',
+                          border: 'none',
+                          background: timePreset === opt.id ? '#eff6ff' : 'transparent',
+                          color: timePreset === opt.id ? '#1d4ed8' : '#334155',
+                          fontSize: '12.5px',
+                          fontWeight: timePreset === opt.id ? 700 : 500,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                    {timePreset === 'custom' && (
+                      <div style={{ marginTop: '4px', paddingTop: '8px', borderTop: '1px solid #f1f5f9', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        <label style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>
+                          From
+                          <input
+                            type="date"
+                            value={customFilterStart}
+                            onChange={(e) => {
+                              setCustomFilterStart(e.target.value);
+                              setCurrentPage(1);
+                            }}
+                            style={{ width: '100%', marginTop: '2px', padding: '5px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px' }}
+                          />
+                        </label>
+                        <label style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>
+                          To
+                          <input
+                            type="date"
+                            value={customFilterEnd}
+                            onChange={(e) => {
+                              setCustomFilterEnd(e.target.value);
+                              setCurrentPage(1);
+                            }}
+                            style={{ width: '100%', marginTop: '2px', padding: '5px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px' }}
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <button
-                className="btn primary"
-                onClick={() => {
-                  resetLeaseWizard();
-                  setActiveTab('new');
-                  setWizardStep(1);
+                type="button"
+                onClick={() => setShowFiltersPanel((prev) => !prev)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '8px 13px',
+                  borderRadius: '9px',
+                  border: showFiltersPanel || depositFilter !== 'all' || leaveOnlyFilter ? '1px solid #1d4ed8' : '1px solid #cbd5e1',
+                  background: showFiltersPanel ? '#eff6ff' : '#ffffff',
+                  color: showFiltersPanel ? '#1d4ed8' : '#0f172a',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
                 }}
               >
-                <Plus size={14} />
-                <span>Create Lease</span>
+                <Filter size={14} />
+                <span>Filters</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportLeasesExcel}
+                title="Export visible leases as Excel sheet (.xls)"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '8px 12px',
+                  borderRadius: '9px',
+                  border: '1px solid #cbd5e1',
+                  background: '#ffffff',
+                  color: '#0f172a',
+                  fontSize: '13px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                <Download size={14} color="#475569" />
               </button>
             </div>
           </div>
 
+          {/* Collapsible Extra Filters Panel */}
+          {showFiltersPanel && (
+            <div
+              style={{
+                padding: '10px 14px',
+                borderRadius: '10px',
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '14px',
+                flexWrap: 'wrap',
+              }}
+            >
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', fontWeight: 600, color: '#334155' }}>
+                Security Deposit:
+                <select
+                  value={depositFilter}
+                  onChange={(e) => {
+                    setDepositFilter(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  style={{ padding: '5px 10px', borderRadius: '7px', border: '1px solid #cbd5e1', background: '#ffffff', fontSize: '12.5px', color: '#0f172a' }}
+                >
+                  <option value="all">All Deposits</option>
+                  <option value="held">Security Deposit Paid</option>
+                  <option value="pending">Pending Security Deposit</option>
+                </select>
+              </label>
+
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12.5px', fontWeight: 600, color: '#334155', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={leaveOnlyFilter}
+                  onChange={(e) => {
+                    setLeaveOnlyFilter(e.target.checked);
+                    setCurrentPage(1);
+                  }}
+                  style={{ accentColor: '#1d4ed8' }}
+                />
+                <span>Has Leave / Absent Dates</span>
+              </label>
+
+              {(depositFilter !== 'all' || leaveOnlyFilter || timePreset !== 'all' || statusFilter !== 'all' || dealFilter !== 'all' || searchQuery) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDepositFilter('all');
+                    setLeaveOnlyFilter(false);
+                    setTimePreset('all');
+                    setStatusFilter('all');
+                    setDealFilter('all');
+                    setSearchQuery('');
+                    setCurrentPage(1);
+                  }}
+                  style={{
+                    marginLeft: 'auto',
+                    padding: '5px 10px',
+                    borderRadius: '7px',
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    color: '#dc2626',
+                    fontSize: '12px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Reset All Filters
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Search Box */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '10px',
+              padding: '10px 14px',
+              borderRadius: '10px',
+              border: '1px solid #e2e8f0',
+              background: '#ffffff',
+            }}
+          >
+            <Search size={16} color="#94a3b8" />
+            <input
+              type="text"
+              placeholder="Search by driver, customer, vehicle number, lease ID or plate..."
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setCurrentPage(1);
+              }}
+              style={{
+                border: 'none',
+                outline: 'none',
+                width: '100%',
+                fontSize: '13.5px',
+                color: '#0f172a',
+                background: 'transparent',
+              }}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setCurrentPage(1);
+                }}
+                style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#94a3b8', padding: 0 }}
+              >
+                <X size={15} />
+              </button>
+            )}
+          </div>
+
+          {/* Bulk Selection Banner */}
+          {selectedLeaseIds.size > 0 && (
+            <div
+              style={{
+                padding: '8px 14px',
+                borderRadius: '9px',
+                background: '#eff6ff',
+                border: '1px solid #bfdbfe',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                fontSize: '12.5px',
+                color: '#1e40af',
+              }}
+            >
+              <span>
+                <strong>{selectedLeaseIds.size}</strong> lease{selectedLeaseIds.size === 1 ? '' : 's'} selected
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <button
+                  type="button"
+                  onClick={handleExportLeasesExcel}
+                  style={{ padding: '4px 10px', borderRadius: '6px', border: '1px solid #93c5fd', background: '#ffffff', color: '#1d4ed8', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
+                >
+                  Export Selected (Excel)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedLeaseIds(new Set())}
+                  style={{ padding: '4px 10px', borderRadius: '6px', border: 'none', background: 'transparent', color: '#475569', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Leases Table */}
           {loading ? (
             <div className="loading-state-box">
-              <RefreshCw size={24} className="spin-icon" color="#1868f0" />
+              <RefreshCw size={24} className="spin-icon" color="#1d4ed8" />
               <p>Loading lease agreements...</p>
             </div>
           ) : filteredLeases.length === 0 ? (
             <div className="no-active-state-box">
               <div className="empty-graphic-circle">
-                <FileText size={36} color="#0284c7" />
+                <FileText size={36} color="#1d4ed8" />
               </div>
               <h3>No Leases Found</h3>
               <p>No commercial lease agreements matched your current search filters.</p>
@@ -1002,6 +1622,9 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                   setSearchQuery('');
                   setStatusFilter('all');
                   setDealFilter('all');
+                  setTimePreset('all');
+                  setDepositFilter('all');
+                  setLeaveOnlyFilter(false);
                 }}
               >
                 Reset Filters
@@ -1009,211 +1632,469 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
             </div>
           ) : (() => {
             const totalLeasesCount = filteredLeases.length;
-            const totalLeasePages = Math.max(1, Math.ceil(totalLeasesCount / LEASE_PAGE_SIZE));
+            const totalLeasePages = Math.max(1, Math.ceil(totalLeasesCount / leasePageSize));
             const safeLeasePage = Math.min(currentPage, totalLeasePages);
-            const leaseStartIdx = (safeLeasePage - 1) * LEASE_PAGE_SIZE;
-            const paginatedLeases = filteredLeases.slice(leaseStartIdx, leaseStartIdx + LEASE_PAGE_SIZE);
+            const leaseStartIdx = (safeLeasePage - 1) * leasePageSize;
+            const paginatedLeases = filteredLeases.slice(leaseStartIdx, leaseStartIdx + leasePageSize);
+            const allPageChecked = paginatedLeases.length > 0 && paginatedLeases.every((l) => selectedLeaseIds.has(l.id));
+            const leasePageNums = [];
+            for (let i = 1; i <= totalLeasePages; i += 1) leasePageNums.push(i);
 
             return (
-              <div className="table-wrapper">
-                <table className="enterprise-table clean-leases-table">
-                  <thead>
-                    <tr>
-                      <th>Lease &amp; Driver</th>
-                      <th>Vehicle</th>
-                      <th>Deal &amp; Rate</th>
-                      <th>Deposit &amp; Wallet</th>
-                      <th>Status</th>
-                      <th style={{ textAlign: 'right' }}>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {paginatedLeases.map((l) => (
-                      <tr key={l.id} className="interactive-table-row">
-                        <td>
-                          <div style={{ fontWeight: 700, color: '#0f172a' }}>{l.customerName}</div>
-                          <div className="sub-cell-text">
-                            <span className="mono-text" style={{ color: '#2563eb' }}>{l.leaseNumber}</span> · {l.customerPhone}
-                          </div>
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                            <span className="veh-reg-badge primary">{l.vehicleRegistration}</span>
-                            {l.vehicleType && (
-                              <span className={`fuel-type-pill ${(l.vehicleType || 'cng').toLowerCase()}`}>
-                                {l.vehicleType}
-                              </span>
-                            )}
-                          </div>
-                          <div className="sub-cell-text">{l.vehicleModel}</div>
-                        </td>
-                        <td>
-                          <span className={`pill ${l.dealType === 'Revenue Share' ? 'purple' : 'blue'}`}>
-                            {l.dealType}
-                          </span>
-                          <div style={{ fontWeight: 700, color: '#0f172a', fontSize: '12.5px', marginTop: '4px' }}>
-                            {l.rateDisplay || (l.rateAmount ? `₹${l.rateAmount} / day` : 'Custom')}
-                          </div>
-                        </td>
-                        <td>
-                          <strong style={{ color: l.depositStatus === 'Pending' ? '#d97706' : '#047857' }}>
-                            ₹{Number(l.securityDeposit || 0).toLocaleString('en-IN')}
-                          </strong>
-                          <div className="sub-cell-text" style={{ color: l.depositStatus === 'Pending' ? '#b45309' : '#059669', fontWeight: '600' }}>
-                            {l.depositStatus === 'Pending' ? 'Pending Deposit' : `✓ ${l.depositStatus || 'Held in Escrow'}`}
-                          </div>
-                          {l.walletChargeStatus === 'Paid from Wallet' && (
-                            <span style={{
-                              display: 'inline-block',
-                              marginTop: '4px',
-                              padding: '2px 7px',
-                              borderRadius: '999px',
-                              background: '#dcfce7',
-                              color: '#166534',
-                              fontSize: '10.5px',
-                              fontWeight: 700
-                            }}>
-                              Paid from Wallet
-                            </span>
-                          )}
-                          {l.walletChargeStatus === 'Pending Lease' && (
-                            <span style={{
-                              display: 'inline-block',
-                              marginTop: '4px',
-                              padding: '2px 7px',
-                              borderRadius: '999px',
-                              background: '#fef3c7',
-                              color: '#b45309',
-                              fontSize: '10.5px',
-                              fontWeight: 700
-                            }}>
-                              Pending Lease (₹{Number(l.walletPending || l.rateAmount || 0).toLocaleString('en-IN')})
-                            </span>
-                          )}
-                        </td>
-                        <td>
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'flex-start' }}>
-                            <span
-                              className={`status-pill ${l.status === 'Active' ? 'good' : (l.status === 'Ended' || l.status === 'Expired') ? '' : 'warn'}`}
-                              style={(l.status === 'Ended' || l.status === 'Expired') ? { background: '#f1f5f9', color: '#475569', borderColor: '#cbd5e1' } : undefined}
-                            >
-                              {l.status}
-                            </span>
-                            {(l.startDate || l.endDate) && (
-                              <span className="sub-cell-text" style={{ fontSize: '11px', color: '#475569' }}>
-                                {formatLeaseDate(l.startDate)} → {formatLeaseDate(l.endDate)}
-                              </span>
-                            )}
-                            {l.status === 'Active' && l.endDate && String(l.endDate).slice(0, 10) === getLocalTodayIso() && (
-                              <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#b45309' }}>
-                                Ends Today
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                        <td style={{ textAlign: 'right' }}>
-                          <div className="table-actions-cluster">
-                            {l.depositStatus === 'Pending' && (
-                              <button
-                                className="btn-action-pill"
-                                style={{ background: '#fef3c7', borderColor: '#fde68a', color: '#b45309' }}
-                                onClick={() => {
-                                  const ref = prompt(`Confirm escrow deposit of ₹${Number(l.securityDeposit || 75000).toLocaleString('en-IN')} for ${l.customerName}? Enter Bank UTR / Reference:`, `UTR-ESC-${Date.now().toString().slice(-6)}`);
-                                  if (ref) handleConfirmLeaseDeposit(l.id, l.securityDeposit, ref);
-                                }}
-                                title="Confirm pending security deposit in escrow"
-                              >
-                                <Shield size={12} />
-                                <span>Deposit</span>
-                              </button>
-                            )}
-                            {l.status?.toLowerCase().includes('pending') && (
-                              <button
-                                className="btn-action-pill primary-wallet"
-                                style={{ background: '#059669', borderColor: '#059669' }}
-                                onClick={() => handleDirectActivateLease(l.id)}
-                                title="Activate this pending lease"
-                              >
-                                <CheckCircle2 size={12} />
-                                <span>Activate</span>
-                              </button>
-                            )}
-                            <button
-                              className="btn-action-pill outline-collect"
-                              onClick={() => setInspectLease(l)}
-                              title="Inspect agreement details"
-                            >
-                              <Eye size={12} />
-                              <span>View</span>
-                            </button>
-                            <button
-                              className="btn-action-pill primary-wallet"
-                              onClick={() => {
-                                try {
-                                  localStorage.setItem('sikhar_invoice_target_lease_id', l.id);
-                                } catch {
-                                  // ignore
-                                }
-                                if (onNavigate) onNavigate('generate-invoice');
-                              }}
-                              title="Generate a rental invoice for this lease"
-                            >
-                              <FileText size={12} />
-                              <span>+ Invoice</span>
-                            </button>
-                          </div>
-                        </td>
+              <>
+                <div style={{ overflowX: 'auto', border: '1px solid #e2e8f0', borderRadius: '10px' }}>
+                  <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
+                    <thead>
+                      <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0', color: '#475569', fontSize: '12px', fontWeight: 700 }}>
+                        <th style={{ padding: '12px 14px', width: '36px' }}>
+                          <input
+                            type="checkbox"
+                            checked={allPageChecked}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setSelectedLeaseIds((prev) => {
+                                const next = new Set(prev);
+                                paginatedLeases.forEach((l) => {
+                                  if (checked) next.add(l.id);
+                                  else next.delete(l.id);
+                                });
+                                return next;
+                              });
+                            }}
+                            style={{ width: '15px', height: '15px', cursor: 'pointer', accentColor: '#1d4ed8' }}
+                          />
+                        </th>
+                        <th style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>Lease ID</th>
+                        <th style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>Driver / Customer</th>
+                        <th style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>Vehicle (Plate)</th>
+                        <th style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>Lease Type</th>
+                        <th style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>Plan / Rate</th>
+                        <th style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>Security Deposit</th>
+                        <th style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>Status</th>
+                        <th style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>Tenure</th>
+                        <th style={{ padding: '12px 14px', textAlign: 'right', whiteSpace: 'nowrap' }}>Actions</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {paginatedLeases.map((l) => {
+                        const isRev = String(l.dealType || '').toLowerCase().includes('revenue');
+                        const isActive = l.status === 'Active';
+                        const isEnded = l.status === 'Ended' || l.status === 'Expired';
+                        const isPending = l.status?.toLowerCase().includes('pending');
+                        const isChecked = selectedLeaseIds.has(l.id);
+                        const isMenuOpen = openLeaseMenuId === l.id;
 
+                        return (
+                          <tr
+                            key={l.id}
+                            style={{
+                              borderBottom: '1px solid #f1f5f9',
+                              background: isChecked ? '#f8fbff' : '#ffffff',
+                            }}
+                          >
+                            <td style={{ padding: '11px 14px' }}>
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => {
+                                  setSelectedLeaseIds((prev) => {
+                                    const next = new Set(prev);
+                                    if (next.has(l.id)) next.delete(l.id);
+                                    else next.add(l.id);
+                                    return next;
+                                  });
+                                }}
+                                style={{ width: '15px', height: '15px', cursor: 'pointer', accentColor: '#1d4ed8' }}
+                              />
+                            </td>
+
+                            {/* Lease ID */}
+                            <td style={{ padding: '11px 12px', whiteSpace: 'nowrap' }}>
+                              <div
+                                onClick={() => setInspectLease(l)}
+                                style={{
+                                  color: '#1d4ed8',
+                                  fontWeight: 700,
+                                  fontSize: '13px',
+                                  cursor: 'pointer',
+                                  fontVariantNumeric: 'tabular-nums',
+                                }}
+                                title="Click to inspect lease agreement"
+                              >
+                                {l.leaseNumber || l.id}
+                              </div>
+                            </td>
+
+                            {/* Driver / Customer */}
+                            <td style={{ padding: '11px 12px' }}>
+                              <div style={{ fontWeight: 700, color: '#0f172a', fontSize: '13px' }}>
+                                {l.customerName || l.driverName || '—'}
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '5px', fontSize: '11.5px', color: '#64748b', marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
+                                <Phone size={11} color="#94a3b8" />
+                                <span>{l.customerPhone || l.driverPhone || '—'}</span>
+                              </div>
+                              {l.walletChargeStatus === 'Pending Lease' && (
+                                <span style={{ display: 'inline-block', marginTop: '3px', padding: '1px 6px', borderRadius: '999px', background: '#fef3c7', color: '#b45309', fontSize: '10px', fontWeight: 700 }}>
+                                  Pending Wallet Due (₹{Number(l.walletPending || l.rateAmount || 0).toLocaleString('en-IN')})
+                                </span>
+                              )}
+                            </td>
+
+                            {/* Vehicle (Plate) */}
+                            <td style={{ padding: '11px 12px' }}>
+                              <span
+                                style={{
+                                  display: 'inline-block',
+                                  padding: '2px 8px',
+                                  borderRadius: '6px',
+                                  border: '1px solid #cbd5e1',
+                                  background: '#f8fafc',
+                                  color: '#0f172a',
+                                  fontWeight: 700,
+                                  fontSize: '11.5px',
+                                  letterSpacing: '0.02em',
+                                }}
+                              >
+                                {l.vehicleRegistration || '—'}
+                              </span>
+                              <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '3px' }}>
+                                {l.vehicleModel || 'Fleet Vehicle'}
+                              </div>
+                            </td>
+
+                            {/* Lease Type */}
+                            <td style={{ padding: '11px 12px', whiteSpace: 'nowrap' }}>
+                              <span
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '5px',
+                                  padding: '4px 10px',
+                                  borderRadius: '7px',
+                                  background: isRev ? '#f5f3ff' : '#eff6ff',
+                                  border: isRev ? '1px solid #ddd6fe' : '1px solid #bfdbfe',
+                                  color: isRev ? '#6d28d9' : '#1d4ed8',
+                                  fontSize: '12px',
+                                  fontWeight: 600,
+                                }}
+                              >
+                                {isRev ? <Users size={12} /> : <Car size={12} />}
+                                <span>{l.dealType}</span>
+                              </span>
+                            </td>
+
+                            {/* Plan / Rate */}
+                            <td style={{ padding: '11px 12px', fontWeight: 600, color: '#0f172a', whiteSpace: 'nowrap' }}>
+                              {l.rateDisplay || (l.rateAmount ? `₹${Number(l.rateAmount).toLocaleString('en-IN')} / daily` : 'Custom')}
+                            </td>
+
+                            {/* Security Deposit */}
+                            <td style={{ padding: '11px 12px', whiteSpace: 'nowrap' }}>
+                              <div style={{ fontWeight: 700, color: '#0f172a', fontVariantNumeric: 'tabular-nums' }}>
+                                ₹{Number(l.securityDeposit || 0).toLocaleString('en-IN')}
+                              </div>
+                              {l.depositStatus === 'Pending' && (
+                                <div style={{ fontSize: '10.5px', fontWeight: 600, color: '#d97706' }}>
+                                  Pending Security Deposit
+                                </div>
+                              )}
+                            </td>
+
+                            {/* Status */}
+                            <td style={{ padding: '11px 12px', whiteSpace: 'nowrap' }}>
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'flex-start' }}>
+                                <span
+                                  style={{
+                                    display: 'inline-block',
+                                    padding: '4px 10px',
+                                    borderRadius: '7px',
+                                    fontSize: '12px',
+                                    fontWeight: 600,
+                                    background: isActive ? '#dcfce7' : isEnded ? '#f1f5f9' : '#fef3c7',
+                                    color: isActive ? '#15803d' : isEnded ? '#475569' : '#b45309',
+                                  }}
+                                >
+                                  {l.status}
+                                </span>
+                                {l.todayOnLeave && (
+                                  <span style={{ fontSize: '10px', fontWeight: 700, color: '#b91c1c', background: '#fef2f2', padding: '1px 6px', borderRadius: '999px', border: '1px solid #fecaca' }}>
+                                    On Leave Today · No Rent
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+
+                            {/* Tenure */}
+                            <td style={{ padding: '11px 12px', whiteSpace: 'nowrap', fontSize: '12.5px', color: '#334155', fontVariantNumeric: 'tabular-nums' }}>
+                              {l.startDate || l.endDate ? (
+                                <div>{formatLeaseDate(l.startDate)} – {formatLeaseDate(l.endDate)}</div>
+                              ) : '—'}
+                              {l.status === 'Active' && l.endDate && String(l.endDate).slice(0, 10) === todayIso && (
+                                <div style={{ fontSize: '10.5px', fontWeight: 700, color: '#b45309' }}>Ends Today</div>
+                              )}
+                            </td>
+
+                            {/* Actions */}
+                            <td style={{ padding: '11px 14px', textAlign: 'right', whiteSpace: 'nowrap', position: 'relative' }} data-lease-action-root="true">
+                              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                <button
+                                  type="button"
+                                  onClick={() => setInspectLease(l)}
+                                  style={{
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    gap: '5px',
+                                    padding: '5px 10px',
+                                    borderRadius: '7px',
+                                    border: '1px solid #cbd5e1',
+                                    background: '#ffffff',
+                                    color: '#0f172a',
+                                    fontSize: '12px',
+                                    fontWeight: 600,
+                                    cursor: 'pointer',
+                                  }}
+                                  title="Inspect agreement details"
+                                >
+                                  <Eye size={13} color="#475569" />
+                                  <span>View</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => setOpenLeaseMenuId(isMenuOpen ? null : l.id)}
+                                  title="More lease actions"
+                                  style={{
+                                    width: '28px',
+                                    height: '28px',
+                                    borderRadius: '7px',
+                                    border: isMenuOpen ? '1px solid #cbd5e1' : '1px solid transparent',
+                                    background: isMenuOpen ? '#f1f5f9' : 'transparent',
+                                    color: '#334155',
+                                    fontSize: '16px',
+                                    fontWeight: 700,
+                                    lineHeight: 1,
+                                    display: 'inline-flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'center',
+                                    cursor: 'pointer',
+                                  }}
+                                >
+                                  ⋮
+                                </button>
+                              </div>
+
+                              {isMenuOpen && (
+                                <div
+                                  style={{
+                                    position: 'absolute',
+                                    right: '14px',
+                                    top: 'calc(100% - 4px)',
+                                    minWidth: '195px',
+                                    background: '#ffffff',
+                                    border: '1px solid #e2e8f0',
+                                    borderRadius: '10px',
+                                    padding: '6px',
+                                    boxShadow: '0 10px 25px rgba(15, 23, 42, 0.14)',
+                                    zIndex: 50,
+                                    textAlign: 'left',
+                                    display: 'flex',
+                                    flexDirection: 'column',
+                                    gap: '2px',
+                                  }}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenLeaseMenuId(null);
+                                      setInspectLease(l);
+                                    }}
+                                    style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 10px', borderRadius: '7px', border: 'none', background: 'transparent', color: '#0f172a', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer' }}
+                                  >
+                                    <Eye size={14} color="#2563eb" />
+                                    <span>View Lease Details</span>
+                                  </button>
+
+                                  {isActive && !isRev && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenLeaseMenuId(null);
+                                        setAdminLeaveStart(todayIso);
+                                        setAdminLeaveEnd(todayIso);
+                                        setAdminLeaveReason('Driver Absent');
+                                        setAdminLeaveNotes('');
+                                        setMarkLeaveModalLease(l);
+                                      }}
+                                      style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 10px', borderRadius: '7px', border: 'none', background: 'transparent', color: '#1d4ed8', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer' }}
+                                    >
+                                      <Calendar size={14} />
+                                      <span>Mark Absent / Leave</span>
+                                    </button>
+                                  )}
+
+                                  {l.depositStatus === 'Pending' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenLeaseMenuId(null);
+                                        const ref = prompt(`Confirm security deposit of ₹${Number(l.securityDeposit || 75000).toLocaleString('en-IN')} for ${l.customerName}? Enter Bank UTR / Reference:`, `UTR-DEP-${Date.now().toString().slice(-6)}`);
+                                        if (ref) handleConfirmLeaseDeposit(l.id, l.securityDeposit, ref);
+                                      }}
+                                      style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 10px', borderRadius: '7px', border: 'none', background: 'transparent', color: '#b45309', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer' }}
+                                    >
+                                      <Shield size={14} />
+                                      <span>Confirm Security Deposit</span>
+                                    </button>
+                                  )}
+
+                                  {isPending && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setOpenLeaseMenuId(null);
+                                        handleDirectActivateLease(l.id);
+                                      }}
+                                      style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 10px', borderRadius: '7px', border: 'none', background: 'transparent', color: '#059669', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer' }}
+                                    >
+                                      <CheckCircle2 size={14} />
+                                      <span>Activate Lease</span>
+                                    </button>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setOpenLeaseMenuId(null);
+                                      try {
+                                        localStorage.setItem('sikhar_invoice_target_lease_id', l.id);
+                                      } catch {
+                                        // ignore
+                                      }
+                                      if (onNavigate) onNavigate('generate-invoice');
+                                    }}
+                                    style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 10px', borderRadius: '7px', border: 'none', background: 'transparent', color: '#0f172a', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer' }}
+                                  >
+                                    <FileText size={14} color="#6d28d9" />
+                                    <span>Generate Invoice</span>
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Pagination Bar */}
                 <div
                   style={{
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     flexWrap: 'wrap',
-                    gap: '10px',
-                    padding: '12px 16px',
-                    borderTop: '1px solid #e2e8f0',
-                    background: '#f8fafc',
-                    fontSize: '12.5px',
-                    color: '#475569'
+                    gap: '12px',
+                    paddingTop: '4px',
                   }}
                 >
-                  <span>
-                    Showing <strong>{leaseStartIdx + 1}–{Math.min(leaseStartIdx + LEASE_PAGE_SIZE, totalLeasesCount)}</strong> of{' '}
+                  <span style={{ fontSize: '13px', color: '#475569', fontVariantNumeric: 'tabular-nums' }}>
+                    Showing <strong>{leaseStartIdx + 1}–{Math.min(leaseStartIdx + leasePageSize, totalLeasesCount)}</strong> of{' '}
                     <strong>{totalLeasesCount}</strong> leases
                   </span>
 
-                  {totalLeasePages > 1 && (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                    <select
+                      value={leasePageSize}
+                      onChange={(e) => {
+                        setLeasePageSize(Number(e.target.value));
+                        setCurrentPage(1);
+                      }}
+                      style={{
+                        padding: '6px 10px',
+                        borderRadius: '8px',
+                        border: '1px solid #cbd5e1',
+                        background: '#ffffff',
+                        fontSize: '12.5px',
+                        color: '#0f172a',
+                        fontWeight: 500,
+                      }}
+                    >
+                      <option value={10}>10 / page</option>
+                      <option value={25}>25 / page</option>
+                      <option value={50}>50 / page</option>
+                    </select>
+
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                       <button
                         type="button"
-                        className="btn-action-pill outline-collect"
                         disabled={safeLeasePage <= 1}
                         onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                        style={{ opacity: safeLeasePage <= 1 ? 0.5 : 1 }}
+                        style={{
+                          width: '32px',
+                          height: '32px',
+                          borderRadius: '8px',
+                          border: '1px solid #e2e8f0',
+                          background: '#ffffff',
+                          color: safeLeasePage <= 1 ? '#cbd5e1' : '#334155',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: safeLeasePage <= 1 ? 'not-allowed' : 'pointer',
+                        }}
                       >
-                        ← Previous
+                        <ArrowLeft size={14} />
                       </button>
-                      <span>
-                        Page <strong>{safeLeasePage}</strong> of <strong>{totalLeasePages}</strong>
-                      </span>
+
+                      {leasePageNums.map((num) => {
+                        const active = num === safeLeasePage;
+                        return (
+                          <button
+                            key={num}
+                            type="button"
+                            onClick={() => setCurrentPage(num)}
+                            style={{
+                              minWidth: '32px',
+                              height: '32px',
+                              padding: '0 8px',
+                              borderRadius: '8px',
+                              border: active ? '1px solid #1d4ed8' : '1px solid #e2e8f0',
+                              background: active ? '#1d4ed8' : '#ffffff',
+                              color: active ? '#ffffff' : '#334155',
+                              fontSize: '13px',
+                              fontWeight: active ? 700 : 500,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {num}
+                          </button>
+                        );
+                      })}
+
                       <button
                         type="button"
-                        className="btn-action-pill outline-collect"
                         disabled={safeLeasePage >= totalLeasePages}
                         onClick={() => setCurrentPage((p) => Math.min(totalLeasePages, p + 1))}
-                        style={{ opacity: safeLeasePage >= totalLeasePages ? 0.5 : 1 }}
+                        style={{
+                          width: '32px',
+                          height: '32px',
+                          borderRadius: '8px',
+                          border: '1px solid #e2e8f0',
+                          background: '#ffffff',
+                          color: safeLeasePage >= totalLeasePages ? '#cbd5e1' : '#334155',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          cursor: safeLeasePage >= totalLeasePages ? 'not-allowed' : 'pointer',
+                        }}
                       >
-                        Next →
+                        <ChevronRight size={14} />
                       </button>
                     </div>
-                  )}
+                  </div>
                 </div>
-              </div>
+              </>
             );
           })()}
         </div>
@@ -1244,7 +2125,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
               { num: 1, title: 'Customer & KYC', desc: 'Identity & documents' },
               { num: 2, title: 'Deal & Billing', desc: 'Rate or revenue share' },
               { num: 3, title: 'Reserve Vehicle', desc: 'Inventory reservation' },
-              { num: 4, title: 'Agreement & Deposit', desc: 'Signature & Escrow' },
+              { num: 4, title: 'Agreement & Deposit', desc: 'Signature & Security Deposit' },
               { num: 5, title: 'Assign & Activate', desc: 'Dispatch & billing' }
             ].map((s) => (
               <div
@@ -1509,8 +2390,8 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                         </h4>
                         <p className="lock-banner-desc">
                           {isEditingDetails
-                            ? 'You can now modify driver KYC or assigned vehicle details below if an error was made during initial registration.'
-                            : 'Driver KYC and assigned vehicle details are populated and locked by default so no manual typing is required.'}
+                            ? 'You can now modify driver KYC details below if an error was made during initial registration.'
+                            : 'Driver KYC details are populated and locked by default so no manual typing is required.'}
                         </p>
                       </div>
                     </div>
@@ -1540,10 +2421,10 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                     </div>
                   </div>
 
-                  {/* TWO COLUMN GRID: DRIVER KYC & ASSIGNED VEHICLE */}
-                  <div className="assignment-grid-columns">
+                  {/* DRIVER KYC PROFILE */}
+                  <div className="assignment-grid-columns" style={{ gridTemplateColumns: '1fr' }}>
                 {/* COLUMN 1: DRIVER PROFILE & KYC */}
-                <div className="assignment-section-box">
+                <div className="assignment-section-box full-width">
                   <div className="section-box-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                       <span className="step-number">1</span>
@@ -1692,150 +2573,6 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                     </div>
                   )}
                 </div>
-
-                {/* COLUMN 2: AUTO-FETCHED VEHICLE ASSIGNMENT */}
-                <div className="assignment-section-box">
-                  <div className="section-box-title">
-                    <span className="step-number">🚗</span>
-                    <h3>Assigned Vehicle Details</h3>
-                    {selectedVehicleReg ? (
-                      <span className="badge-assigned-source">
-                        {assignedVehicleSource || 'Auto-Linked'}
-                      </span>
-                    ) : (
-                      <span className="badge-unassigned-source">Unassigned</span>
-                    )}
-                  </div>
-
-                  {isEditingDetails ? (
-                    /* VEHICLE EDIT MODE */
-                    <div className="editable-fields-form">
-                      <div className="callout-notice-info" style={{ marginBottom: '12px' }}>
-                        <Info size={16} color="#0284c7" />
-                        <span>
-                          You can pick a ready fleet car or correct the registration plate and model assigned to this driver.
-                        </span>
-                      </div>
-
-                      <div className="form-field-group">
-                        <label className="input-label">Select from Ready Fleet Vehicles</label>
-                        <select
-                          className="styled-input-text"
-                          value={selectedVehicleReg}
-                          onChange={(e) => {
-                            const reg = e.target.value;
-                            setSelectedVehicleReg(reg);
-                            const matched = vehicles.find((v) => v.registration === reg);
-                            if (matched) {
-                              setSelectedVehicleObj(matched);
-                            }
-                            setAssignedVehicleSource('Manual Selection / Edited');
-                          }}
-                        >
-                          <option value="">-- Choose Vehicle Plate --</option>
-                          {vehicles.map((v) => (
-                            <option key={v.id || v.registration} value={v.registration}>
-                              {v.registration} • {v.model} ({v.type || 'CNG'}) - {v.status}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="form-field-group">
-                        <label className="input-label">Vehicle Registration Number</label>
-                        <input
-                          type="text"
-                          className="styled-input-text font-mono"
-                          value={selectedVehicleReg}
-                          onChange={(e) => setSelectedVehicleReg(e.target.value.toUpperCase())}
-                          placeholder="e.g. HR26WG4411"
-                        />
-                      </div>
-
-                      <div className="form-field-group">
-                        <label className="input-label">Vehicle Model Name</label>
-                        <input
-                          type="text"
-                          className="styled-input-text"
-                          value={selectedVehicleObj?.model || ''}
-                          onChange={(e) => {
-                            setSelectedVehicleObj((prev) => ({
-                              ...(prev || {}),
-                              model: e.target.value
-                            }));
-                          }}
-                          placeholder="e.g. Maruti WagonR Tour H3 CNG"
-                        />
-                      </div>
-                    </div>
-                  ) : (
-                    /* LOCKED VEHICLE READ-ONLY SNAPSHOT */
-                    <div className="locked-vehicle-snapshot">
-                      {selectedVehicleReg ? (
-                        <div className="locked-vehicle-card-active">
-                          <div className="locked-veh-top-bar">
-                            <div className="locked-veh-reg-plate">
-                              {selectedVehicleReg}
-                            </div>
-                            <span className={`fuel-type-pill ${(selectedVehicleObj?.type || 'cng').toLowerCase()}`}>
-                              {selectedVehicleObj?.type || 'CNG'}
-                            </span>
-                          </div>
-
-                          <h4 className="locked-veh-model-name">
-                            {selectedVehicleObj?.model || 'Commercial Vehicle'}
-                          </h4>
-
-                          <div className="locked-veh-meta-grid">
-                            <div className="locked-veh-meta-item">
-                              <span className="meta-item-lbl">Assigned Hub / Yard</span>
-                              <span className="meta-item-val">{selectedVehicleObj?.hub || selectedVehicleObj?.location || 'Central Yard'}</span>
-                            </div>
-                            <div className="locked-veh-meta-item">
-                              <span className="meta-item-lbl">Assignment Status</span>
-                              <span className="meta-item-val text-emerald">
-                                ✓ {selectedVehicleObj?.status || 'Assigned 1:1'}
-                              </span>
-                            </div>
-                          </div>
-
-                          <div className="locked-veh-guarantee-note">
-                            <Car size={15} color="#059669" />
-                            <span>
-                              Auto-fetched from Driver Assignment. This car is automatically locked &amp; reserved for this commercial lease contract.
-                            </span>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="locked-veh-unassigned-card">
-                          <Car size={32} color="#94a3b8" />
-                          <h4 className="unassigned-title">No Car Currently Assigned to Driver</h4>
-                          <p className="unassigned-desc">
-                            This driver does not have a linked car in the Driver Profile or Vehicle Assignment tower yet.
-                          </p>
-                          <div className="unassigned-options-row">
-                            <button
-                              type="button"
-                              className="btn secondary btn-sm"
-                              onClick={() => setIsEditingDetails(true)}
-                            >
-                              ✏️ Assign Car Here
-                            </button>
-                            <span className="unassigned-or">or</span>
-                            <span className="unassigned-hint">Select from Ready Inventory in Step 3</span>
-                          </div>
-                        </div>
-                      )}
-
-                      <div className="callout-notice-info" style={{ marginTop: '16px' }}>
-                        <Shield size={16} color="#0284c7" />
-                        <span>
-                          All driver documents and assigned vehicle data verified against Sikhar Fleet Registry. Ready to proceed to commercial lease contracting.
-                        </span>
-                      </div>
-                    </div>
-                  )}
-                </div>
               </div>
 
                   {(() => {
@@ -1858,7 +2595,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                         )}
                         <div className="assignment-submit-bar">
                           <span className="dispatch-summary-text">
-                            Step 1 of 5: Customer identity &amp; assigned vehicle verified. Ready to configure commercial deal terms.
+                            Step 1 of 5: Customer identity verified. Ready to configure commercial deal terms.
                           </span>
                           <button
                             type="button"
@@ -1926,7 +2663,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                       <TrendingUp size={18} />
                       <div className="toggle-btn-text">
                         <strong>Revenue Share (Rapido Fleet Integration)</strong>
-                        <span>Gross Rapido revenue ingested into platform; split as Driver 75% / Sikhar 25%.</span>
+                        <span>Gross Rapido revenue ingested into platform; settled via daily collection slabs.</span>
                       </div>
                     </div>
                     {dealType === 'Revenue Share' && <span className="selected-checkmark">✓ Selected</span>}
@@ -2536,11 +3273,11 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                   </div>
                 </div>
 
-                {/* Escrow Deposit Card */}
+                {/* Security Deposit Card */}
                 <div className="assignment-section-box">
                   <div className="section-box-title">
                     <span className="step-number">4B</span>
-                    <h3>Security Deposit (Escrow Guarantee)</h3>
+                    <h3>Security Deposit</h3>
                   </div>
 
                   <div className="form-field-group">
@@ -2571,9 +3308,9 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                   <div className="digital-agreement-preview-box" style={{ background: '#f8fafc' }}>
                     <div className="agreement-signing-row">
                       <div>
-                        <strong>Escrow Status:</strong>
+                        <strong>Security Deposit Status:</strong>
                         <span className={`status-pill ${isDepositConfirmed ? 'good' : 'warn'}`} style={{ marginLeft: '6px' }}>
-                          {isDepositConfirmed ? '✓ Held in Escrow' : '⏳ Pending (Will Record as Pending Deposit Dues)'}
+                          {isDepositConfirmed ? '✓ Security Deposit Paid' : '⏳ Pending Security Deposit'}
                         </span>
                       </div>
                       <button
@@ -2581,7 +3318,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                         className={`btn ${isDepositConfirmed ? 'secondary' : 'primary'} small`}
                         onClick={handleToggleDepositConfirmation}
                       >
-                        {isDepositConfirmed ? 'Revoke Receipt' : 'Confirm Escrow Payment'}
+                        {isDepositConfirmed ? 'Revoke Receipt' : 'Confirm Security Deposit'}
                       </button>
                     </div>
                   </div>
@@ -2590,8 +3327,8 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                     <Shield size={16} color={isDepositConfirmed ? "#047857" : "#b45309"} />
                     <span style={{ color: isDepositConfirmed ? "#166534" : "#92400e" }}>
                       {isDepositConfirmed
-                        ? '✓ Security deposit confirmed. Funds will be locked in institutional escrow upon activation.'
-                        : 'ℹ Optional Deposit Gate: If deposit is not confirmed now, you can still proceed with activation — the ' + depositDisplay + ' deposit will be tracked as Pending Deposit Dues against the driver.'}
+                        ? '✓ Security deposit confirmed. Funds will be recorded as received upon activation.'
+                        : 'ℹ Optional Deposit Gate: If security deposit is not confirmed now, you can still proceed with activation — the ' + depositDisplay + ' deposit will be tracked as Pending Security Deposit against the driver.'}
                     </span>
                   </div>
                 </div>
@@ -2642,7 +3379,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                   <div className="summary-tile">
                     <span className="tile-label">COMMERCIAL DEAL</span>
                     <strong className="tile-val">{dealType}</strong>
-                    <span className="tile-sub">{dealType === 'Fixed Lease' ? `₹${rateAmount}/day` : '75% Driver / 25% Sikhar'}</span>
+                    <span className="tile-sub">{dealType === 'Fixed Lease' ? `₹${rateAmount}/day` : (useSlabs ? 'Daily Collection Slabs' : `${driverSharePercent}% Driver / ${sikharSharePercent}% Sikhar`)}</span>
                     <span className="tile-sub">{formatLeaseDate(billingStartDate)} → {formatLeaseDate(leaseEndDate)}</span>
                   </div>
 
@@ -2652,7 +3389,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                       {depositDisplay}
                     </strong>
                     <span className="tile-sub" style={{ color: isDepositConfirmed ? '#059669' : '#b45309' }}>
-                      {isDepositConfirmed ? '✓ Verified & Held in Escrow' : '⏳ Pending Deposit Dues'}
+                      {isDepositConfirmed ? '✓ Security Deposit Paid' : '⏳ Pending Security Deposit'}
                     </span>
                   </div>
                 </div>
@@ -2664,11 +3401,11 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                   <div className="check-line good">✓ Formal lease agreement digitally executed</div>
                   {isDepositConfirmed ? (
                     <div className="check-line good">
-                      ✓ Security deposit of {depositDisplay} held in institutional escrow
+                      ✓ Security deposit of {depositDisplay} received
                     </div>
                   ) : (
                     <div className="check-line warn" style={{ color: '#b45309', background: '#fffbeb', padding: '7px 12px', borderRadius: '6px' }}>
-                      ⏳ Security deposit of {depositDisplay} pending — will be tracked as Pending Deposit Dues
+                      ⏳ Security deposit of {depositDisplay} pending — will be tracked as Pending Security Deposit
                     </div>
                   )}
                 </div>
@@ -2714,7 +3451,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
               <div className="wizard-badge">PLATFORM PARTNER READINESS (PDF PAGE 10)</div>
               <h2 className="wizard-title">Rapido Revenue Share &amp; Split Ledger</h2>
               <p className="wizard-desc">
-                In this model, the full gross earnings of the driver are received from Rapido into the Sikhar settlement flow. The system splits the earnings into Driver Entitlement (75%) and Sikhar Retained Share (25%).
+                In this model, the full gross earnings of the driver are received from Rapido into the Sikhar settlement flow. The system splits earnings using the configured daily collection slabs.
               </p>
             </div>
           </div>
@@ -2730,13 +3467,13 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                 </div>
                 <span className="formula-arrow">→</span>
                 <div className="formula-item green">
-                  <span className="item-pct">75%</span>
+                  <span className="item-pct">20%–40%</span>
                   <strong>Driver Wallet Entitlement</strong>
-                  <span className="item-sub">Credited once upon reconciliation</span>
+                  <span className="item-sub">Based on daily slab</span>
                 </div>
                 <span className="formula-plus">+</span>
                 <div className="formula-item blue">
-                  <span className="item-pct">25%</span>
+                  <span className="item-pct">60%–80%</span>
                   <strong>Sikhar Fleet Share</strong>
                   <span className="item-sub">Retained operational margin</span>
                 </div>
@@ -2815,7 +3552,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                       <strong style={{ color: inspectLease.depositStatus === 'Pending' ? '#d97706' : '#047857' }}>
                         ₹{Number(inspectLease.securityDeposit || 0).toLocaleString('en-IN')}{' '}
-                        {inspectLease.depositStatus === 'Pending' ? '(⏳ Pending Deposit Dues)' : '(✓ Held in Escrow)'}
+                        {inspectLease.depositStatus === 'Pending' ? '(⏳ Pending Security Deposit)' : '(✓ Security Deposit Paid)'}
                       </strong>
                       {inspectLease.depositStatus === 'Pending' && (
                         <button
@@ -2823,7 +3560,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                           className="btn primary small"
                           style={{ padding: '3px 8px', fontSize: '11px', background: '#059669', borderColor: '#059669' }}
                           onClick={() => {
-                            const ref = prompt(`Confirm escrow deposit of ₹${Number(inspectLease.securityDeposit || 75000).toLocaleString('en-IN')}? Enter Bank UTR:`, `UTR-ESC-${Date.now().toString().slice(-6)}`);
+                            const ref = prompt(`Confirm security deposit of ₹${Number(inspectLease.securityDeposit || 75000).toLocaleString('en-IN')}? Enter Bank UTR:`, `UTR-DEP-${Date.now().toString().slice(-6)}`);
                             if (ref) {
                               handleConfirmLeaseDeposit(inspectLease.id, inspectLease.securityDeposit, ref);
                               setInspectLease(null);
@@ -2856,6 +3593,14 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                       {inspectLease.status}
                     </span>
                   </div>
+                  {Array.isArray(inspectLease.approvedLeaveDates) && inspectLease.approvedLeaveDates.length > 0 && (
+                    <div className="summary-row">
+                      <span>Approved Leave / Absent Dates:</span>
+                      <strong style={{ color: '#b91c1c' }}>
+                        {inspectLease.approvedLeaveDates.map(formatLeaseDate).join(', ')} (No Rent Cut)
+                      </strong>
+                    </div>
+                  )}
                 </div>
 
                 {Array.isArray(inspectLease.revenueSlabs) && inspectLease.revenueSlabs.length > 0 && (
@@ -2892,6 +3637,25 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
 
             <div className="clean-modal-footer">
               <button className="btn secondary" onClick={() => setInspectLease(null)}>Close</button>
+              {inspectLease.status === 'Active' && !String(inspectLease.dealType || '').toLowerCase().includes('revenue') && (
+                <button
+                  className="btn secondary"
+                  style={{ color: '#1d4ed8', borderColor: '#bfdbfe', background: '#eff6ff' }}
+                  onClick={() => {
+                    const target = inspectLease;
+                    const today = getLocalTodayIso();
+                    setInspectLease(null);
+                    setAdminLeaveStart(today);
+                    setAdminLeaveEnd(today);
+                    setAdminLeaveReason('Driver Absent');
+                    setAdminLeaveNotes('');
+                    setMarkLeaveModalLease(target);
+                  }}
+                >
+                  <Calendar size={14} />
+                  <span>Mark Leave / Absent</span>
+                </button>
+              )}
               {inspectLease.status === 'Active' && (
                 <button
                   className="btn secondary"
@@ -2929,6 +3693,97 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                 <span>View Invoices &amp; Ledger →</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Quick Modal: Mark Fixed Lease Driver Absent / On Leave */}
+      {markLeaveModalLease && (
+        <div className="clean-modal-backdrop">
+          <div className="clean-modal-dialog" style={{ maxWidth: '480px' }}>
+            <div className="clean-modal-header">
+              <div className="modal-title-wrap">
+                <Calendar size={18} color="#1d4ed8" />
+                <h3>Mark Leave / Absent · {markLeaveModalLease.leaseNumber}</h3>
+              </div>
+              <button className="modal-close-btn" onClick={() => setMarkLeaveModalLease(null)}>✕</button>
+            </div>
+            <form onSubmit={(e) => handleAdminMarkLeaveSubmit(e, markLeaveModalLease.id)}>
+              <div className="clean-modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '10px 12px', fontSize: '12.5px' }}>
+                  <strong>{markLeaveModalLease.driverName || markLeaveModalLease.customerName}</strong> · {markLeaveModalLease.vehicleRegistration}
+                  <div style={{ color: '#64748b', marginTop: '2px' }}>
+                    Daily Rate: ₹{Number(markLeaveModalLease.rateAmount || 0).toLocaleString('en-IN')}/day — rent will NOT be deducted for selected leave dates.
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                  <div>
+                    <label className="input-label">From Date</label>
+                    <input
+                      type="date"
+                      className="styled-input-text"
+                      value={adminLeaveStart}
+                      min={markLeaveModalLease.startDate ? String(markLeaveModalLease.startDate).slice(0, 10) : undefined}
+                      max={markLeaveModalLease.endDate ? String(markLeaveModalLease.endDate).slice(0, 10) : undefined}
+                      onChange={(e) => {
+                        setAdminLeaveStart(e.target.value);
+                        if (adminLeaveEnd < e.target.value) setAdminLeaveEnd(e.target.value);
+                      }}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="input-label">To Date</label>
+                    <input
+                      type="date"
+                      className="styled-input-text"
+                      value={adminLeaveEnd}
+                      min={adminLeaveStart}
+                      max={markLeaveModalLease.endDate ? String(markLeaveModalLease.endDate).slice(0, 10) : undefined}
+                      onChange={(e) => setAdminLeaveEnd(e.target.value)}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="input-label">Reason / Status</label>
+                  <select
+                    className="styled-input-text"
+                    value={adminLeaveReason}
+                    onChange={(e) => setAdminLeaveReason(e.target.value)}
+                  >
+                    <option value="Driver Absent">Driver Absent</option>
+                    <option value="Personal / Family">Personal / Family</option>
+                    <option value="Medical / Health">Medical / Health</option>
+                    <option value="Hub Approved Off">Hub Approved Off</option>
+                    <option value="Vehicle Maintenance Off">Vehicle Maintenance Off</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="input-label">Admin Note (Optional)</label>
+                  <input
+                    type="text"
+                    className="styled-input-text"
+                    value={adminLeaveNotes}
+                    onChange={(e) => setAdminLeaveNotes(e.target.value)}
+                    placeholder="Optional note..."
+                  />
+                </div>
+              </div>
+              <div className="clean-modal-footer">
+                <button type="button" className="btn secondary" onClick={() => setMarkLeaveModalLease(null)}>Cancel</button>
+                <button
+                  type="submit"
+                  className="btn primary"
+                  disabled={leaveActionId === 'create-admin-leave'}
+                >
+                  {leaveActionId === 'create-admin-leave' ? 'Saving...' : 'Mark Absent & Exempt Rent'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

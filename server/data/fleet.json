@@ -7,12 +7,12 @@
     "metrics": {
       "totalFleet": {
         "label": "Total Fleet",
-        "value": 10,
+        "value": 9,
         "subline": "100% of fleet"
       },
       "onRoad": {
         "label": "On Road",
-        "value": 9,
+        "value": 8,
         "subline": "83.6% of fleet",
         "status": "good"
       },
@@ -62,7 +62,7 @@
         "status": "good"
       }
     },
-    "totalFleet": 6
+    "totalFleet": 9
   },
   "vehicles": [
     {
@@ -116,18 +116,18 @@
       "id": "HR55AZ5576",
       "registration": "HR55AZ5576",
       "model": "Maruti Suzuki CNG",
-      "type": "EV",
+      "type": "CNG",
       "connectorType": "CCS2 (Combined Charging System)",
-      "driver": "Amit Kashyap",
-      "driverPhone": "9813763543",
+      "driver": "Chandan Mishra",
+      "driverPhone": "7269000192",
       "driverStatus": "On Duty",
       "status": "On Road",
-      "location": "Sikhar Hub Central Yard",
+      "location": "Sikhar Central Yard",
       "hub": "Sikhar Central Yard",
-      "since": "Allocated just now",
-      "duration": "0d Allocation",
-      "nextAction": "Operating normally",
-      "actionType": "NORMAL",
+      "since": "Updated just now",
+      "duration": "0d 0h",
+      "nextAction": "Put on Road",
+      "actionType": "PUT_ON_ROAD",
       "odometer": "0 km",
       "battery": "",
       "health": "Healthy",
@@ -143,7 +143,7 @@
       "challansCount": 0,
       "challansAmount": "₹0",
       "dailyRentRate": "",
-      "notes": "",
+      "notes": "[Returned from temporary assignment with Amit Kashyap on 13/12/2026]",
       "assignmentHistory": [
         {
           "driver": "Amit Kashyap",
@@ -157,7 +157,11 @@
       ],
       "allocatedTo": "Amit Kashyap",
       "allocatedUntil": "2026-12-10T15:48:35.100Z",
-      "allocationType": "permanent"
+      "allocationType": "permanent",
+      "permitExpiry": "",
+      "insuranceExpiry": "",
+      "fitnessExpiry": "",
+      "pucExpiry": ""
     },
     {
       "id": "HR55AV3676",
@@ -306,10 +310,10 @@
       "model": "QA WagonR CNG",
       "type": "CNG",
       "connectorType": "Standard CNG Valve",
-      "driver": "Unassigned",
+      "driver": "Mantra Tester",
       "driverPhone": "—",
       "driverStatus": "Available in Yard",
-      "status": "Ready to Deploy",
+      "status": "On Road",
       "location": "QA Central Hub",
       "hub": "QA Central Hub",
       "since": "Allocated just now",
@@ -403,10 +407,10 @@
       "registration": "DL52GD6605",
       "model": "TATA TIGOR EV XPRESS T",
       "type": "EV",
-      "driver": "chetan",
+      "driver": "Unassigned",
       "driverPhone": "—",
       "driverStatus": "Available in Yard",
-      "status": "On Road",
+      "status": "Ready to Deploy",
       "location": "Sikhar Hub Central Operations Yard",
       "since": "Returned just now",
       "duration": "0d 0h",
@@ -439,34 +443,6 @@
           "reason": "Temporary replacement car for 1 day"
         }
       ]
-    },
-    {
-      "id": "DL1Z08899",
-      "registration": "DL1Z08899",
-      "model": "TATA TIGOR EV XPRESS T",
-      "type": "EV",
-      "driver": "Vikram Singh",
-      "driverPhone": "—",
-      "driverStatus": "Available in Yard",
-      "status": "On Road",
-      "location": "Sikhar Hub Central Yard",
-      "since": "19 Aug, 08:30 AM",
-      "duration": "1h 12m",
-      "nextAction": "Put on Road",
-      "actionType": "PUT_ON_ROAD",
-      "odometer": "19,850 km",
-      "battery": "100%",
-      "health": "Healthy",
-      "healthStatus": "good",
-      "service": "Next service · 30 Sep 2026",
-      "permit": "Valid · 14 Nov 2026",
-      "insurance": "Valid · 24 Dec 2026",
-      "fitness": "Valid · 18 Feb 2027",
-      "puc": "Valid · 29 Nov 2026",
-      "chassis": "MAT612034NJB03118",
-      "lender": "Signo Financing",
-      "monthlyEmi": "₹21,000",
-      "notes": "Vehicle returned from lease yesterday; sanitized, charged, and inspected."
     },
     {
       "id": "HR55BD6737",
@@ -676,6 +652,38 @@
       "label": "Accident Reported",
       "count": 1,
       "status": "bad"
+    }
+  ],
+  "categories": [
+    {
+      "id": "cat-wagonr-h3-cng",
+      "name": "WAGONR H3 CNG",
+      "type": "CNG"
+    },
+    {
+      "id": "cat-maruti-suzuki-cng",
+      "name": "Maruti Suzuki CNG",
+      "type": "CNG"
+    },
+    {
+      "id": "cat-tata-tigor-ev-xpress-t",
+      "name": "TATA TIGOR EV XPRESS T",
+      "type": "EV"
+    },
+    {
+      "id": "cat-tata-tiago-ev",
+      "name": "TATA TIAGO EV",
+      "type": "EV"
+    },
+    {
+      "id": "cat-qa-wagonr-cng",
+      "name": "QA WagonR CNG",
+      "type": "CNG"
+    },
+    {
+      "id": "cat-tata-nexon-ev-prime",
+      "name": "TATA NEXON EV PRIME",
+      "type": "EV"
     }
   ]
 }
