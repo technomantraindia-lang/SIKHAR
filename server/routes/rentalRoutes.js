@@ -199,8 +199,8 @@ function resolveRevenueSplit(slabs, dailyAmount, fallbackDriverPct = 75, fallbac
 
   if (list.length === 0) {
     return {
-      driverPercent: Number(fallbackDriverPct) || 75,
-      sikharPercent: Number(fallbackSikharPct) || 25,
+      driverPercent: Number(fallbackDriverPct) || 20,
+      sikharPercent: Number(fallbackSikharPct) || 80,
       appliedSlab: null
     };
   }
@@ -2624,7 +2624,7 @@ router.get('/rapido-dashboard', (req, res) => {
         }
       }
 
-      const businessModel = lease ? 'Lease' : 'Rapido Sharing';
+      const businessModel = 'Rapido Sharing';
       const dPct = Number(lease?.driverSharePercent || 20);
       const sPct = Number(lease?.sikharSharePercent || 80);
       const effectiveSlabs = (Array.isArray(lease?.revenueSlabs) && lease.revenueSlabs.length > 0)
@@ -2929,7 +2929,7 @@ router.get('/rapido-dashboard', (req, res) => {
   maintCount = Math.min(remainingCount, maintCount);
   const idleCount = Math.max(0, remainingCount - maintCount);
 
-  const revenueShareRows = currentAgg.rows.filter((r) => r.businessModel === 'Lease' || Boolean(r.leaseId));
+  const revenueShareRows = currentAgg.rows.filter((r) => Boolean(r.leaseId));
   const cancellationRows = currentAgg.rows
     .filter((r) => r.cancelledTrips > 0)
     .sort((a, b) => (b.cancelledTrips - a.cancelledTrips) || (b.cancellationRate - a.cancellationRate));

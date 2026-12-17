@@ -1,6 +1,6 @@
 {
   "summary": {
-    "totalDrivers": 18,
+    "totalDrivers": 19,
     "activeContracts": 57,
     "onDuty": 8,
     "onLeave": 0,
@@ -55,6 +55,127 @@
     }
   ],
   "drivers": [
+    {
+      "id": "drv-25",
+      "name": "test driver",
+      "email": "tester@gmail.com",
+      "phone": "+919359032213",
+      "altPhone": "7411477854",
+      "city": "",
+      "photo": "",
+      "mobileVerified": true,
+      "status": "Ready",
+      "rating": 5,
+      "shift": "",
+      "shiftType": "",
+      "coDriver": null,
+      "location": "",
+      "vehicle": null,
+      "todayGross": "₹0",
+      "todayTrips": 0,
+      "wallet": {
+        "postedBalance": 0,
+        "activeHolds": 0,
+        "spendableBalance": 0,
+        "outstandingDues": 0,
+        "status": "Zero Balance",
+        "autoTopup": false,
+        "lastTopup": "Awaiting First Recharge",
+        "recentTransactions": [
+          {
+            "id": "WTX-8619",
+            "date": "17 Dec 2026, 10:00 AM",
+            "type": "Account Created",
+            "amount": "₹0.00",
+            "method": "System Onboarding",
+            "status": "Ready for Recharge"
+          }
+        ]
+      },
+      "kyc": {
+        "dob": "09/04/2006",
+        "gender": "Male",
+        "fatherName": "raju",
+        "aadhaar": "123456780987",
+        "aadhaarVerified": true,
+        "panCard": "ASDF1234E",
+        "panVerified": true,
+        "drivingLicence": "GJIO612344 56654",
+        "dlExpiry": "2026-12-26",
+        "dlCategory": "",
+        "dlStatus": "Valid",
+        "status": "Verified",
+        "policeVerification": "Pending Review",
+        "emergencyContact": "",
+        "reference": null,
+        "address": "25 Mahadevnagar 2"
+      },
+      "documents": [
+        {
+          "id": "doc-adh-drv-25",
+          "type": "Aadhaar Card",
+          "category": "aadhaar",
+          "title": "UIDAI Aadhaar Biometric Card",
+          "docNumber": "123456780987",
+          "issueDate": "2020-01-01",
+          "expiryDate": "Lifetime / Valid",
+          "verified": true,
+          "uploadedAt": "2026-12-17T04:33:38.620Z",
+          "uploadedBy": "Admin Authority",
+          "fileUrl": "",
+          "fileName": "",
+          "mimeType": "",
+          "fileSize": "",
+          "status": "Verified",
+          "notes": "",
+          "source": "Admin upload"
+        },
+        {
+          "id": "doc-dl-drv-25",
+          "type": "Driving Licence",
+          "category": "dl",
+          "title": "Commercial Motor Vehicle Driving Licence (LMV-TR)",
+          "docNumber": "GJIO612344 56654",
+          "issueDate": "2025-07-08",
+          "expiryDate": "2026-12-26",
+          "verified": true,
+          "uploadedAt": "2026-12-17T04:33:38.620Z",
+          "uploadedBy": "Admin Authority",
+          "fileUrl": "",
+          "fileName": "",
+          "mimeType": "",
+          "fileSize": "",
+          "status": "Verified",
+          "notes": "",
+          "source": "Admin upload"
+        },
+        {
+          "id": "doc-pan-drv-25",
+          "type": "PAN Card",
+          "category": "pan",
+          "title": "Income Tax Permanent Account Number (PAN)",
+          "docNumber": "ASDF1234E",
+          "issueDate": "2020-01-01",
+          "expiryDate": "Lifetime / Valid",
+          "verified": true,
+          "uploadedAt": "2026-12-17T04:33:38.620Z",
+          "uploadedBy": "Admin Authority",
+          "fileUrl": "",
+          "fileName": "",
+          "mimeType": "",
+          "fileSize": "",
+          "status": "Verified",
+          "notes": "",
+          "source": "Admin upload"
+        }
+      ],
+      "deal": null,
+      "attendance": {
+        "presentDays": 1,
+        "leaveDays": 0,
+        "punctuality": "100%"
+      }
+    },
     {
       "id": "drv-24",
       "name": "shiv kumar",
@@ -414,7 +535,7 @@
         "postedBalance": 0,
         "activeHolds": 0,
         "spendableBalance": 0,
-        "outstandingDues": 493.6,
+        "outstandingDues": 729.6,
         "status": "Breached",
         "autoTopup": false,
         "lastTopup": "Awaiting First Recharge",
@@ -428,7 +549,7 @@
             "status": "Ready for Recharge"
           }
         ],
-        "pendingLeaseDues": 493.6,
+        "pendingLeaseDues": 729.6,
         "pendingLeases": [
           {
             "leaseId": "ORD-26-851565",
@@ -453,6 +574,14 @@
             "vehicleRegistration": "HR55AZ5576",
             "pendingAmount": 178.4,
             "date": "2026-12-16"
+          },
+          {
+            "leaseId": "ORD-26-851565",
+            "leaseNumber": "LSE-2026-0014",
+            "invoiceNumber": "INV-26-8449601",
+            "vehicleRegistration": "HR55AZ5576",
+            "pendingAmount": 236,
+            "date": "2026-12-17"
           }
         ]
       },

@@ -348,7 +348,7 @@ function FulfillmentTrendChart({ trend7d }) {
 
 const TABS = [
   { id: 'performance', label: 'Driver & Vehicle Performance' },
-  { id: 'revenueShare', label: 'Lease' },
+  { id: 'revenueShare', label: 'Contracted Rapido Sharing' },
   { id: 'inactive', label: 'Inactive / Not Logged In' },
   { id: 'cancellations', label: 'Cancellations' },
 ];
@@ -1191,7 +1191,6 @@ export default function RapidoDashboardPage({ onNavigate, onBackToDashboard }) {
             >
               <option value="ALL">All Models</option>
               <option value="Rapido Sharing">Rapido Sharing</option>
-              <option value="Lease">Lease</option>
             </select>
 
             <select

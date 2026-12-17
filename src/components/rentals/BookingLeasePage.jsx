@@ -756,8 +756,8 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
         dealType: normalizedDealType,
         billingFrequency: normalizedBillingFrequency,
         rateAmount: normalizedRateAmount,
-        driverSharePercent: Number(driverSharePercent) || 75,
-        sikharSharePercent: Number(sikharSharePercent) || 25,
+        driverSharePercent: Number(driverSharePercent) || 20,
+        sikharSharePercent: Number(sikharSharePercent) || 80,
         revenueSlabs: normalizedDealType.toLowerCase().includes('revenue') && useSlabs ? revenueSlabs : [],
         rapidoDriverId,
         taxPercent: Number(taxPercent) || 0,
@@ -1135,13 +1135,13 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
           </div>
           <div>
             <div style={{ fontSize: '13px', fontWeight: 600, color: '#334155' }}>
-              Revenue Share ({revActiveCount} Active)
+              Rapido Sharing ({revActiveCount} Active)
             </div>
             <div style={{ fontSize: '26px', fontWeight: 700, color: '#0f172a', lineHeight: 1.15, marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
               {summary.revenueShareLeases ?? 0}
             </div>
             <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
-              Slab-Based Revenue Share · Rapido Sync
+              5-Slab Daily Earning Split · Not a Lease
             </div>
           </div>
         </div>
@@ -1175,13 +1175,13 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
           </div>
           <div>
             <div style={{ fontSize: '13px', fontWeight: 600, color: '#334155' }}>
-              Fixed Lease ({fixedActiveCount} Active)
+              Daily Lease ({fixedActiveCount} Active)
             </div>
             <div style={{ fontSize: '26px', fontWeight: 700, color: '#0f172a', lineHeight: 1.15, marginTop: '2px', fontVariantNumeric: 'tabular-nums' }}>
               {summary.fixedLeases ?? 0}
             </div>
             <div style={{ fontSize: '12px', color: '#64748b', marginTop: '3px' }}>
-              Daily Rental · Security Deposit: ₹{Number(summary.totalEscrowDeposits ?? 0).toLocaleString('en-IN')}
+              Fixed Daily Rent (No Revenue Share) · Security Deposit: ₹{Number(summary.totalEscrowDeposits ?? 0).toLocaleString('en-IN')}
             </div>
           </div>
         </div>
@@ -1276,7 +1276,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                   cursor: 'pointer',
                 }}
               >
-                Revenue Share ({revShareCount})
+                Rapido Sharing ({revShareCount})
               </button>
 
               <button
@@ -1296,7 +1296,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                   cursor: 'pointer',
                 }}
               >
-                Fixed Lease ({fixedCount})
+                Daily Lease ({fixedCount})
               </button>
             </div>
 
@@ -1667,7 +1667,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                         <th style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>Lease ID</th>
                         <th style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>Driver / Customer</th>
                         <th style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>Vehicle (Plate)</th>
-                        <th style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>Lease Type</th>
+                        <th style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>Agreement Type</th>
                         <th style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>Plan / Rate</th>
                         <th style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>Security Deposit</th>
                         <th style={{ padding: '12px 12px', whiteSpace: 'nowrap' }}>Status</th>
@@ -1780,7 +1780,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                                 }}
                               >
                                 {isRev ? <Users size={12} /> : <Car size={12} />}
-                                <span>{l.dealType}</span>
+                                <span>{isRev ? 'Rapido Sharing' : 'Daily Lease'}</span>
                               </span>
                             </td>
 
@@ -2629,7 +2629,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
               <div className="assignment-section-box full-width">
                 <div className="section-box-title">
                   <span className="step-number">2</span>
-                  <h3>Select Commercial Model: Fixed Lease vs. Revenue Share</h3>
+                  <h3>Select Commercial Model: Daily Lease vs. Rapido Sharing</h3>
                 </div>
 
                 <div className="assignment-type-toggle-row">
@@ -2644,8 +2644,8 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                     <div className="toggle-btn-left">
                       <Car size={18} />
                       <div className="toggle-btn-text">
-                        <strong>Fixed Rental / Daily Subscription</strong>
-                        <span>Customer pays fixed agreed rental (e.g. ₹1,000/day) on scheduled billing dates.</span>
+                        <strong>Daily Lease (Fixed Rental)</strong>
+                        <span>Driver pays fixed daily lease rental (No Revenue Share).</span>
                       </div>
                     </div>
                     {dealType === 'Fixed Lease' && <span className="selected-checkmark">✓ Selected</span>}
@@ -2662,8 +2662,8 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                     <div className="toggle-btn-left">
                       <TrendingUp size={18} />
                       <div className="toggle-btn-text">
-                        <strong>Revenue Share (Rapido Fleet Integration)</strong>
-                        <span>Gross Rapido revenue ingested into platform; settled via daily collection slabs.</span>
+                        <strong>Rapido Sharing (5-Slab Model)</strong>
+                        <span>Driver&apos;s full-day Rapido earnings split by the 5 daily slabs (Not a Lease).</span>
                       </div>
                     </div>
                     {dealType === 'Revenue Share' && <span className="selected-checkmark">✓ Selected</span>}
