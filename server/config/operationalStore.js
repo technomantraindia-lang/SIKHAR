@@ -23,13 +23,15 @@ const SNAPSHOTS = {
 };
 
 const ROUTE_DOMAINS = {
+  '/api/auth/driver/register': ['drivers'],
+  '/api/auth/driver/login': ['drivers'],
   '/api/auth': ['admin'],
   '/api/dashboard': ['dashboard'],
   '/api/fleet': ['fleet'],
   '/api/drivers': ['drivers', 'fleet', 'invoices', 'leases'],
   '/api/assignments': ['assignments', 'drivers', 'fleet'],
   '/api/rentals': ['leases', 'invoices', 'drivers', 'fleet'],
-  '/api/escalations': ['escalations'],
+  '/api/escalations': ['escalations', 'fleet', 'maintenance', 'drivers', 'leases', 'invoices'],
   '/api/trips': ['trips', 'escalations'],
   '/api/maintenance': ['maintenance'],
   '/api/fuel': ['fuel'],

@@ -18,6 +18,7 @@ import {
   formatShortDate
 } from './driverPortalUtils';
 import './driverPortal.css';
+import { useDriverLang } from './driverI18n';
 
 const LEAVE_REASONS = [
   'Personal / Family',
@@ -37,6 +38,7 @@ const countDaysBetween = (startStr, endStr) => {
 
 export default function DriverLeavesView({ driverUser, onRefresh, refreshing }) {
   const driver = driverUser || {};
+  const { t } = useDriverLang();
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -151,7 +153,7 @@ export default function DriverLeavesView({ driverUser, onRefresh, refreshing }) 
       <div className="dp-subpage-bar">
         <div>
           <div className="dp-eyebrow">Lease Attendance &amp; Leave Exemptions</div>
-          <h2 className="dp-page-title">Leave Requests</h2>
+          <h2 className="dp-page-title">{t('leaves')}</h2>
           <p className="dp-page-desc">
             Request leave days on your Fixed Lease — approved leave dates are exempted from daily lease billing
           </p>

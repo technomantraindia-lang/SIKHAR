@@ -17,6 +17,7 @@ import {
   CheckCircle2,
   X
 } from '../common/Icons';
+import { useDriverLang } from './driverI18n';
 
 export default function DriverSidebar({
   activeRoute,
@@ -31,45 +32,46 @@ export default function DriverSidebar({
   onCloseMobile
 }) {
   const driver = driverUser || {};
+  const { lang, setLang, t } = useDriverLang();
   const vehicle = driver.vehicle || null;
   const initials = driver.name ? driver.name.charAt(0).toUpperCase() : 'D';
 
   const menuSections = [
     {
-      title: 'MAIN COCKPIT',
+      title: t('mainCockpit'),
       items: [
-        { id: 'overview', label: 'Dashboard Overview', icon: Home, badge: null },
-        { id: 'leaves', label: 'Leave Requests', icon: Calendar, badge: null },
-        { id: 'kyc', label: 'Driver Profile', icon: User, badge: driver.id || null }
+        { id: 'overview', label: t('overview'), icon: Home, badge: null },
+        { id: 'leaves', label: t('leaves'), icon: Calendar, badge: null },
+        { id: 'kyc', label: t('kyc'), icon: User, badge: driver.id || null }
       ]
     },
     {
-      title: 'FINANCE & BILLING',
+      title: t('financeBilling'),
       items: [
         {
           id: 'wallet',
-          label: 'Smart Wallet',
+          label: t('wallet'),
           icon: CreditCard,
           badge: `₹${(driver.wallet?.spendableBalance || 0).toLocaleString('en-IN')}`
         },
-        { id: 'invoices', label: 'Rental Invoices', icon: Receipt, badge: null }
+        { id: 'invoices', label: t('invoices'), icon: Receipt, badge: null }
       ]
     },
     {
-      title: 'VEHICLE & FLEET',
+      title: t('vehicleFleet'),
       items: [
         {
           id: 'vehicle',
-          label: 'Assigned Leases',
+          label: t('vehicleShort'),
           icon: Car,
-          badge: vehicle?.registration || 'Leases'
+          badge: vehicle?.registration || t('leasesTab')
         }
       ]
     },
     {
-      title: 'ASSISTANCE',
+      title: t('assistance'),
       items: [
-        { id: 'support', label: '24/7 Hub Help & SOS', icon: AlertTriangle, badge: 'SOS' }
+        { id: 'support', label: t('support'), icon: AlertTriangle, badge: 'SOS' }
       ]
     }
   ];
@@ -393,6 +395,35 @@ export default function DriverSidebar({
           flexDirection: 'column',
           gap: '8px'
         }}>
+          {/* Language Switcher inside Sidebar */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '4px 6px', background: 'rgba(255,255,255,0.04)', borderRadius: '7px' }}>
+            <span style={{ fontSize: '11px', color: '#94a3b8', fontWeight: 650 }}>{t('languageLabel')}</span>
+            <div style={{ display: 'inline-flex', gap: '4px' }}>
+              {[
+                { id: 'en', label: 'EN' },
+                { id: 'hi', label: 'हिंदी' }
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setLang(opt.id)}
+                  style={{
+                    border: 'none',
+                    borderRadius: '5px',
+                    padding: '3px 8px',
+                    fontSize: '11px',
+                    fontWeight: 750,
+                    cursor: 'pointer',
+                    background: lang === opt.id ? '#2563eb' : 'rgba(255,255,255,0.08)',
+                    color: '#ffffff'
+                  }}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* Telemetry live sync button */}
           <button
             type="button"
@@ -414,7 +445,7 @@ export default function DriverSidebar({
             }}
           >
             <RefreshCw size={13} className={refreshing ? 'spinning-icon' : ''} />
-            <span>{refreshing ? 'Syncing Fleet Telemetry...' : 'Sync Live Telemetry'}</span>
+            <span>{refreshing ? t('syncing') : t('syncTelemetry')}</span>
           </button>
 
           {/* Logout button */}
@@ -439,7 +470,7 @@ export default function DriverSidebar({
             }}
           >
             <LogOut size={13} />
-            <span>Sign Out Driver Console</span>
+            <span>{t('signOut')}</span>
           </button>
 
           <div style={{

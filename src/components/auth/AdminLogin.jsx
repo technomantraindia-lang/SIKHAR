@@ -37,6 +37,7 @@ export default function AdminLogin({ onLoginSuccess, onBackToHome }) {
   const [driverAuthMethod, setDriverAuthMethod] = useState('pin');
   const [driverIdentifier, setDriverIdentifier] = useState('');
   const [driverPin, setDriverPin] = useState('');
+  const [showDriverPin, setShowDriverPin] = useState(false);
   const [driverOtp, setDriverOtp] = useState('');
   const [otpSentNotice, setOtpSentNotice] = useState(false);
   const [driverRemember, setDriverRemember] = useState(true);
@@ -44,8 +45,10 @@ export default function AdminLogin({ onLoginSuccess, onBackToHome }) {
   // Driver registration activation state
   const [regEmail, setRegEmail] = useState('');
   const [verifiedDriver, setVerifiedDriver] = useState(null);
+  const [allowPinReset, setAllowPinReset] = useState(false);
   const [newPin, setNewPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
+  const [showRegPin, setShowRegPin] = useState(false);
 
   // Shared state
   const [loading, setLoading] = useState(false);
@@ -113,9 +116,11 @@ export default function AdminLogin({ onLoginSuccess, onBackToHome }) {
       if (err.needsRegistration) {
         setError(err.message);
         setTimeout(() => {
-          setRegEmail(driverIdentifier.includes('@') ? driverIdentifier : '');
+          setRegEmail(driverIdentifier.trim());
+          setVerifiedDriver(null);
+          setAllowPinReset(false);
           setDriverTab('register');
-        }, 1200);
+        }, 1000);
       } else {
         setError(err.message || 'Driver authentication failed. Please verify credentials.');
       }
@@ -136,13 +141,42 @@ export default function AdminLogin({ onLoginSuccess, onBackToHome }) {
     setSuccessMsg('Simulated OTP 123456 generated and auto-filled for quick login.');
   };
 
-  // 3. Driver registration: Step 1 Verify Email Gate
+  // Jump directly to PIN creation/reset when user enters an unknown or forgotten PIN
+  const handleJumpToResetPin = async () => {
+    const targetId = driverIdentifier.trim() || regEmail.trim();
+    clearMessages();
+    if (!targetId) {
+      setDriverTab('register');
+      setVerifiedDriver(null);
+      setAllowPinReset(false);
+      return;
+    }
+    setRegEmail(targetId);
+    setDriverTab('register');
+    setLoading(true);
+    try {
+      const result = await checkDriverEmailApi(targetId);
+      setVerifiedDriver(result.driver);
+      setAllowPinReset(true);
+      setNewPin('');
+      setConfirmPin('');
+      setSuccessMsg(`Verified ${result.driver.name} (${result.driver.id}). Set a new 4 to 6 digit Quick PIN below.`);
+    } catch (err) {
+      setVerifiedDriver(null);
+      setAllowPinReset(false);
+      setError(err.message || 'Driver not found in fleet registry.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // 3. Driver registration: Step 1 Verify Email / Phone Gate
   const handleCheckEmailGate = async (event) => {
     event.preventDefault();
     clearMessages();
 
     if (!regEmail.trim()) {
-      setError('Please enter your driver email address.');
+      setError('Please enter your registered driver email address or mobile number.');
       return;
     }
 
@@ -150,12 +184,21 @@ export default function AdminLogin({ onLoginSuccess, onBackToHome }) {
     try {
       const result = await checkDriverEmailApi(regEmail.trim());
       setVerifiedDriver(result.driver);
-      setSuccessMsg(`Driver record confirmed for ${result.driver.name} (${result.driver.id}). Please create your Quick PIN below.`);
+      setAllowPinReset(false);
+      if (result.alreadyActivated || result.driver?.isRegistered) {
+        const prefillId = result.driver?.email || result.driver?.phone || regEmail.trim();
+        setDriverIdentifier(prefillId);
+        setSuccessMsg(
+          `${result.driver.name}'s driver account is already activated! Please log in using your Quick PIN or Mobile OTP.`
+        );
+      } else {
+        setSuccessMsg(`Driver record confirmed for ${result.driver.name} (${result.driver.id}). Please create your Quick PIN below.`);
+      }
     } catch (err) {
       setVerifiedDriver(null);
       setError(
         err.message ||
-        'This email is not registered in the Sikhar Fleet driver list. Fleet Administrator has not added this email. Please contact fleet management to get enrolled.'
+        'This email or mobile number is not registered in the Sikhar Fleet driver list. Please contact fleet management to get enrolled.'
       );
     } finally {
       setLoading(false);
@@ -167,8 +210,8 @@ export default function AdminLogin({ onLoginSuccess, onBackToHome }) {
     event.preventDefault();
     clearMessages();
 
-    if (!newPin || newPin.length < 4) {
-      setError('Please create a Quick PIN of at least 4 digits.');
+    if (!newPin || newPin.length < 4 || newPin.length > 6) {
+      setError('Please create a numeric Quick PIN between 4 and 6 digits.');
       return;
     }
     if (newPin !== confirmPin) {
@@ -178,13 +221,24 @@ export default function AdminLogin({ onLoginSuccess, onBackToHome }) {
 
     setLoading(true);
     try {
-      const result = await registerDriverApi(regEmail.trim(), newPin, driverRemember);
+      const targetIdentifier = verifiedDriver?.email || verifiedDriver?.phone || regEmail.trim();
+      const result = await registerDriverApi(targetIdentifier, newPin, driverRemember, allowPinReset);
+      setDriverIdentifier(result.user?.email || result.user?.phone || targetIdentifier);
+      setDriverPin('');
+      setNewPin('');
+      setConfirmPin('');
       setSuccessMsg('Driver profile activated! Launching Driver Hub...');
-      setTimeout(() => {
-        onLoginSuccess(result.user);
-      }, 600);
+      onLoginSuccess(result.user);
     } catch (err) {
-      setError(err.message || 'Driver account activation failed.');
+      if (err.alreadyActivated) {
+        const prefillId = verifiedDriver?.email || verifiedDriver?.phone || regEmail.trim();
+        setDriverIdentifier(prefillId);
+        setDriverTab('signin');
+        setDriverAuthMethod('pin');
+        setSuccessMsg('Account is already activated! Please sign in below with your Quick PIN.');
+      } else {
+        setError(err.message || 'Driver account activation failed.');
+      }
     } finally {
       setLoading(false);
     }
@@ -318,7 +372,11 @@ export default function AdminLogin({ onLoginSuccess, onBackToHome }) {
                   <button
                     type="button"
                     className={`driver-subnav-btn ${driverTab === 'register' ? 'active' : ''}`}
-                    onClick={() => { setDriverTab('register'); clearMessages(); }}
+                    onClick={() => {
+                      if (!regEmail && driverIdentifier.trim()) setRegEmail(driverIdentifier.trim());
+                      setDriverTab('register');
+                      clearMessages();
+                    }}
                   >
                     <Sparkles size={14} />
                     <span>Register / Activate Account</span>
@@ -491,7 +549,7 @@ export default function AdminLogin({ onLoginSuccess, onBackToHome }) {
                     <button
                       type="button"
                       className="label-action-link"
-                      onClick={() => { setDriverTab('register'); clearMessages(); }}
+                      onClick={handleJumpToResetPin}
                     >
                       Forgot / Set PIN?
                     </button>
@@ -500,16 +558,25 @@ export default function AdminLogin({ onLoginSuccess, onBackToHome }) {
                     <Key size={16} className="field-icon-svg" />
                     <input
                       id="driver-pin-field"
-                      type="password"
+                      type={showDriverPin ? 'text' : 'password'}
+                      inputMode="numeric"
                       maxLength={6}
                       required
-                      placeholder="Enter 4-digit PIN (e.g. 1234)"
+                      placeholder="Enter 4 to 6 digit PIN (e.g. 1234)"
                       value={driverPin}
                       onChange={(e) => { setDriverPin(e.target.value.replace(/\D/g, '')); clearMessages(); }}
                       className="auth-text-input font-mono"
                       style={{ letterSpacing: driverPin ? '8px' : 'normal', fontSize: driverPin ? '16px' : '13.5px' }}
                       autoComplete="current-password"
                     />
+                    <button
+                      type="button"
+                      className="btn-password-visibility"
+                      onClick={() => setShowDriverPin((v) => !v)}
+                      title={showDriverPin ? 'Hide PIN' : 'Show PIN'}
+                    >
+                      {showDriverPin ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
                   </div>
                 </div>
               ) : (
@@ -549,6 +616,41 @@ export default function AdminLogin({ onLoginSuccess, onBackToHome }) {
                 />
                 <span>Remember this mobile device</span>
               </label>
+
+              {error && driverAuthMethod === 'pin' && (
+                <div style={{
+                  background: 'rgba(239, 68, 68, 0.14)',
+                  border: '1px solid rgba(239, 68, 68, 0.35)',
+                  color: '#fca5a5',
+                  padding: '9px 12px',
+                  borderRadius: '8px',
+                  fontSize: '12px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '10px',
+                  flexWrap: 'wrap'
+                }}>
+                  <span>{error}</span>
+                  <button
+                    type="button"
+                    onClick={handleJumpToResetPin}
+                    style={{
+                      background: 'rgba(56, 189, 248, 0.18)',
+                      border: '1px solid rgba(56, 189, 248, 0.45)',
+                      color: '#7dd3fc',
+                      borderRadius: '6px',
+                      padding: '4px 9px',
+                      fontSize: '11.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    Reset PIN Now →
+                  </button>
+                </div>
+              )}
 
               <button type="submit" className="btn-driver-submit" disabled={loading}>
                 {loading ? (
@@ -612,15 +714,15 @@ export default function AdminLogin({ onLoginSuccess, onBackToHome }) {
                   <span>Admin-Controlled Onboarding Security Gate</span>
                 </div>
                 <div className="driver-gate-info-desc">
-                  Drivers can only register if their email was already enrolled by the Fleet Administrator in the Admin Panel.
+                  Drivers can activate using the email or mobile phone enrolled by the Fleet Administrator in the Admin Panel.
                 </div>
               </div>
 
               {!verifiedDriver ? (
-                /* Step 1: Check Driver Email */
+                /* Step 1: Check Driver Email or Phone */
                 <form onSubmit={handleCheckEmailGate} className="login-auth-form">
                   <div className="form-input-group">
-                    <label htmlFor="reg-email-field">Enter Your Registered Driver Email Address</label>
+                    <label htmlFor="reg-email-field">Enter Your Registered Email or Mobile Phone</label>
                     <div className="input-with-icon">
                       <svg className="field-icon-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                         <rect width="20" height="16" x="2" y="4" rx="2" />
@@ -628,21 +730,56 @@ export default function AdminLogin({ onLoginSuccess, onBackToHome }) {
                       </svg>
                       <input
                         id="reg-email-field"
-                        type="email"
+                        type="text"
                         required
-                        placeholder="e.g. driver@sikharfleet.com or driver@gmail.com"
+                        placeholder="e.g. driver@gmail.com or 9687231215"
                         value={regEmail}
                         onChange={(e) => { setRegEmail(e.target.value); clearMessages(); }}
                         className="auth-text-input"
-                        autoComplete="email"
+                        autoComplete="username"
                       />
                     </div>
                     <span style={{ fontSize: '11px', color: '#64748b', marginTop: '3px' }}>
-                      We verify this email against the official registry created by your Fleet Admin.
+                      We verify this email or mobile number against the roster created by your Fleet Admin.
                     </span>
                   </div>
 
-                  <button type="submit" className="btn-driver-submit" disabled={loading}>
+                  {error && driverAuthMethod === 'pin' && (
+                <div style={{
+                  background: 'rgba(239, 68, 68, 0.14)',
+                  border: '1px solid rgba(239, 68, 68, 0.35)',
+                  color: '#fca5a5',
+                  padding: '9px 12px',
+                  borderRadius: '8px',
+                  fontSize: '12px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '10px',
+                  flexWrap: 'wrap'
+                }}>
+                  <span>{error}</span>
+                  <button
+                    type="button"
+                    onClick={handleJumpToResetPin}
+                    style={{
+                      background: 'rgba(56, 189, 248, 0.18)',
+                      border: '1px solid rgba(56, 189, 248, 0.45)',
+                      color: '#7dd3fc',
+                      borderRadius: '6px',
+                      padding: '4px 9px',
+                      fontSize: '11.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    Reset PIN Now →
+                  </button>
+                </div>
+              )}
+
+              <button type="submit" className="btn-driver-submit" disabled={loading}>
                     {loading ? (
                       <span className="submit-loading-state">
                         <span className="loading-spinner-circle" />
@@ -666,6 +803,60 @@ export default function AdminLogin({ onLoginSuccess, onBackToHome }) {
                     </button>
                   </div>
                 </form>
+              ) : verifiedDriver.isRegistered && !allowPinReset ? (
+                /* Account Already Activated — Direct Driver to Sign In */
+                <div className="login-auth-form">
+                  <div className="driver-found-verified-card">
+                    <div className="driver-found-header">
+                      <CheckCircle2 size={16} color="#34d399" />
+                      <span>Account Already Activated: {verifiedDriver.name}</span>
+                    </div>
+                    <div className="driver-found-details">
+                      Driver ID: <strong style={{ color: '#ffffff' }}>{verifiedDriver.id}</strong> · Phone: <strong style={{ color: '#ffffff' }}>{verifiedDriver.phone}</strong>
+                      {verifiedDriver.vehicle && (
+                        <span> · Vehicle: <strong style={{ color: '#38bdf8' }}>{verifiedDriver.vehicle.registration}</strong></span>
+                      )}
+                    </div>
+                    <div style={{ marginTop: '8px', fontSize: '12px', color: '#bae6fd' }}>
+                      Your driver portal account is already active. Please sign in with your Quick PIN or Mobile OTP to open your dashboard.
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="btn-driver-submit"
+                    onClick={() => {
+                      const prefillId = verifiedDriver.email || verifiedDriver.phone || regEmail.trim();
+                      setDriverIdentifier(prefillId);
+                      setDriverTab('signin');
+                      setDriverAuthMethod('pin');
+                      setVerifiedDriver(null);
+                      clearMessages();
+                    }}
+                  >
+                    <span className="submit-normal-state">
+                      <span>Proceed to Quick Sign In</span>
+                      <ArrowRight size={16} />
+                    </span>
+                  </button>
+
+                  <div style={{ marginTop: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '12px' }}>
+                    <button
+                      type="button"
+                      className="label-action-link"
+                      onClick={() => { setVerifiedDriver(null); clearMessages(); }}
+                    >
+                      ← Use a different account
+                    </button>
+                    <button
+                      type="button"
+                      className="label-action-link"
+                      onClick={() => { setAllowPinReset(true); setNewPin(''); setConfirmPin(''); clearMessages(); }}
+                    >
+                      Forgot PIN? Reset PIN
+                    </button>
+                  </div>
+                </div>
               ) : (
                 /* Step 2: Driver Record Found! Create Quick PIN */
                 <form onSubmit={handleCompleteRegistration} className="login-auth-form">
@@ -683,20 +874,29 @@ export default function AdminLogin({ onLoginSuccess, onBackToHome }) {
                   </div>
 
                   <div className="form-input-group">
-                    <label htmlFor="create-pin-field">Create Your 4-Digit Quick PIN</label>
+                    <label htmlFor="create-pin-field">Create Your 4 to 6 Digit Quick PIN</label>
                     <div className="input-with-icon">
                       <Key size={16} className="field-icon-svg" />
                       <input
                         id="create-pin-field"
-                        type="password"
+                        type={showRegPin ? 'text' : 'password'}
+                        inputMode="numeric"
                         maxLength={6}
                         required
-                        placeholder="e.g. 4321"
+                        placeholder="Enter 4 to 6 digit PIN (e.g. 12345)"
                         value={newPin}
-                        onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
+                        onChange={(e) => { setNewPin(e.target.value.replace(/\D/g, '')); clearMessages(); }}
                         className="auth-text-input font-mono"
                         style={{ letterSpacing: newPin ? '8px' : 'normal', fontSize: newPin ? '16px' : '13.5px' }}
                       />
+                      <button
+                        type="button"
+                        className="btn-password-visibility"
+                        onClick={() => setShowRegPin((v) => !v)}
+                        title={showRegPin ? 'Hide PIN' : 'Show PIN'}
+                      >
+                        {showRegPin ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
                     </div>
                   </div>
 
@@ -706,19 +906,55 @@ export default function AdminLogin({ onLoginSuccess, onBackToHome }) {
                       <Key size={16} className="field-icon-svg" />
                       <input
                         id="confirm-pin-field"
-                        type="password"
+                        type={showRegPin ? 'text' : 'password'}
+                        inputMode="numeric"
                         maxLength={6}
                         required
-                        placeholder="Re-enter 4-digit PIN"
+                        placeholder="Re-enter 4 to 6 digit PIN"
                         value={confirmPin}
-                        onChange={(e) => setConfirmPin(e.target.value.replace(/\D/g, ''))}
+                        onChange={(e) => { setConfirmPin(e.target.value.replace(/\D/g, '')); clearMessages(); }}
                         className="auth-text-input font-mono"
                         style={{ letterSpacing: confirmPin ? '8px' : 'normal', fontSize: confirmPin ? '16px' : '13.5px' }}
                       />
                     </div>
                   </div>
 
-                  <button type="submit" className="btn-driver-submit" disabled={loading}>
+                  {error && driverAuthMethod === 'pin' && (
+                <div style={{
+                  background: 'rgba(239, 68, 68, 0.14)',
+                  border: '1px solid rgba(239, 68, 68, 0.35)',
+                  color: '#fca5a5',
+                  padding: '9px 12px',
+                  borderRadius: '8px',
+                  fontSize: '12px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '10px',
+                  flexWrap: 'wrap'
+                }}>
+                  <span>{error}</span>
+                  <button
+                    type="button"
+                    onClick={handleJumpToResetPin}
+                    style={{
+                      background: 'rgba(56, 189, 248, 0.18)',
+                      border: '1px solid rgba(56, 189, 248, 0.45)',
+                      color: '#7dd3fc',
+                      borderRadius: '6px',
+                      padding: '4px 9px',
+                      fontSize: '11.5px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    Reset PIN Now →
+                  </button>
+                </div>
+              )}
+
+              <button type="submit" className="btn-driver-submit" disabled={loading}>
                     {loading ? (
                       <span className="submit-loading-state">
                         <span className="loading-spinner-circle" />

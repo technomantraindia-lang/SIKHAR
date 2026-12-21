@@ -1,9 +1,9 @@
 {
   "kpis": {
-    "openTickets": 2,
-    "p1Critical": 1,
+    "openTickets": 0,
+    "p1Critical": 0,
     "slaBreached": 0,
-    "resolvedToday": 1,
+    "resolvedToday": 5,
     "avgResolution": "2h 18m"
   },
   "categories": [
@@ -81,6 +81,282 @@
     }
   ],
   "tickets": [
+    {
+      "id": "ESC-1028",
+      "driver": "vaibhav",
+      "driverId": "drv-17",
+      "driverPhone": "9632587414",
+      "vehicle": "HR55AZ5167",
+      "vehicleModel": "WAGONR H3 CNG",
+      "category": "Vehicle Maintenance / Repair",
+      "priority": "P2",
+      "status": "Resolved",
+      "owner": "Mohit",
+      "team": "Fleet Operations",
+      "sla": "Resolved (Closed)",
+      "slaBreached": false,
+      "createdAt": "2026-12-21T04:19:32.105Z",
+      "location": "Gurgaon Hub #1",
+      "problem": "testing",
+      "impact": "Maintenance ticket raised by driver from 24/7 SOS portal.",
+      "source": "Driver App SOS",
+      "maintenanceType": null,
+      "evidence": [],
+      "messages": [
+        {
+          "id": "msg-init-ESC-1028",
+          "sender": "driver",
+          "senderName": "Driver: vaibhav",
+          "type": "text",
+          "text": "[Vehicle: HR55AZ5167] testing",
+          "timestamp": "09:49 AM",
+          "fullTime": "21 Dec, 09:49 AM",
+          "status": "delivered"
+        },
+        {
+          "id": "msg-swap-1797826797910",
+          "sender": "admin",
+          "senderName": "Admin (Mohit)",
+          "type": "text",
+          "text": "Replacement Car Assigned: HR55AZ5167 is under Major maintenance (till 2026-12-24). Please drive replacement vehicle HR55BE5189 (TATA TIGOR EV XPRESS T) for 3 day(s).",
+          "timestamp": "09:49 AM",
+          "fullTime": "21 Dec, 09:49 AM",
+          "status": "delivered"
+        },
+        {
+          "id": "msg-swap-1797826818636",
+          "sender": "admin",
+          "senderName": "Admin (Mohit)",
+          "type": "text",
+          "text": "Replacement Car Assigned: HR55AZ5167 is under Major maintenance (till 2026-12-24). Please drive replacement vehicle HR55BE5189 (TATA TIGOR EV XPRESS T) for 3 day(s).",
+          "timestamp": "09:50 AM",
+          "fullTime": "21 Dec, 09:50 AM",
+          "status": "delivered"
+        },
+        {
+          "id": "msg-swap-1797826964470",
+          "sender": "admin",
+          "senderName": "Admin (Mohit)",
+          "type": "text",
+          "text": "Replacement Car Assigned: HR55AZ5167 is under Major maintenance (till 2026-12-24). Please drive replacement vehicle HR55BE5189 (TATA TIGOR EV XPRESS T) for 3 day(s).",
+          "timestamp": "09:52 AM",
+          "fullTime": "21 Dec, 09:52 AM",
+          "status": "delivered"
+        }
+      ],
+      "journey": [
+        {
+          "step": 1,
+          "title": "Raise and triage",
+          "desc": "Ticket raised from Driver App SOS. Triaged to P2 (Fleet Operations).",
+          "status": "completed",
+          "timestamp": "21 Dec, 09:49 AM",
+          "actor": "vaibhav"
+        },
+        {
+          "step": 2,
+          "title": "Assign and respond",
+          "desc": "Routed to Fleet Operations; assigned to Mohit. SLA timer started.",
+          "status": "completed",
+          "timestamp": "21 Dec, 09:49 AM",
+          "actor": "Mohit"
+        },
+        {
+          "step": 3,
+          "title": "Investigate and act",
+          "desc": "Investigation and operational resolution pending.",
+          "status": "completed",
+          "timestamp": "In Progress",
+          "actor": "Mohit"
+        },
+        {
+          "step": 4,
+          "title": "Resolve, confirm and close",
+          "desc": "Resolution recorded: Issue addressed, operational verify completed.. Driver confirmation: Verified ✓.",
+          "status": "completed",
+          "timestamp": "21 Dec, 10:00 AM",
+          "actor": "Mohit"
+        }
+      ],
+      "linkedRecords": {
+        "vehicle": "HR55AZ5167"
+      },
+      "timeline": [
+        {
+          "time": "21 Dec, 10:00 AM",
+          "user": "Admin",
+          "text": "Ticket marked as Resolved: \"Issue addressed, operational verify completed.\". [HR55AZ5167 reassigned to vaibhav; Swap HR55BE5189 returned (1 day(s) used)] Driver confirmed: Yes."
+        },
+        {
+          "time": "21 Dec, 09:52 AM",
+          "user": "Admin",
+          "text": "Swapped replacement car HR55BE5189 (TATA TIGOR EV XPRESS T) to sujeet for 3 day(s) (2026-12-21 to 2026-12-24) while HR55AZ5167 is in maintenance."
+        },
+        {
+          "time": "21 Dec, 09:50 AM",
+          "user": "Admin",
+          "text": "Swapped replacement car HR55BE5189 (TATA TIGOR EV XPRESS T) to sujeet for 3 day(s) (2026-12-21 to 2026-12-24) while HR55AZ5167 is in maintenance."
+        },
+        {
+          "time": "21 Dec, 09:49 AM",
+          "user": "Admin",
+          "text": "Swapped replacement car HR55BE5189 (TATA TIGOR EV XPRESS T) to sujeet for 3 day(s) (2026-12-21 to 2026-12-24) while HR55AZ5167 is in maintenance."
+        },
+        {
+          "time": "21 Dec, 09:49 AM",
+          "user": "vaibhav (Driver App)",
+          "text": "Ticket ESC-1028 created for vaibhav (HR55AZ5167) under category \"Vehicle Maintenance / Repair\"."
+        }
+      ],
+      "swapAssignment": {
+        "active": false,
+        "vehicleRegistration": "HR55BE5189",
+        "vehicleModel": "TATA TIGOR EV XPRESS T",
+        "vehicleType": "EV",
+        "startDate": "2026-12-21",
+        "endDate": "2026-12-24",
+        "durationDays": 3,
+        "daysUsed": 1,
+        "originalVehicle": "HR55AZ5167",
+        "activeLeaseNumber": null,
+        "leaseContinues": true,
+        "assignedAt": "2026-12-21T04:22:44.469Z",
+        "note": "",
+        "releasedAt": "2026-12-21T04:30:51.291Z"
+      },
+      "resolution": {
+        "note": "Issue addressed, operational verify completed.",
+        "resolvedAt": "21 Dec, 10:00 AM",
+        "driverConfirmed": true,
+        "releasedActions": [
+          "HR55AZ5167 reassigned to vaibhav",
+          "Swap HR55BE5189 returned (1 day(s) used)"
+        ]
+      }
+    },
+    {
+      "id": "ESC-1027",
+      "driver": "parth",
+      "driverId": "drv-16",
+      "driverPhone": "9687412568",
+      "vehicle": "HR55BD6737",
+      "vehicleModel": "TATA TIGOR EV XPRESS T",
+      "category": "Vehicle Maintenance / Repair",
+      "priority": "P1",
+      "status": "Resolved",
+      "owner": "Mohit",
+      "team": "Fleet Operations",
+      "sla": "Resolved (Closed)",
+      "slaBreached": false,
+      "createdAt": "2026-12-18T12:53:25.277Z",
+      "location": "Gurgaon Hub #1",
+      "problem": "there are some issue in the engine",
+      "impact": "Major maintenance ticket raised by driver from 24/7 SOS portal.",
+      "source": "Driver App SOS",
+      "maintenanceType": "Major",
+      "evidence": [],
+      "messages": [
+        {
+          "id": "msg-init-ESC-1027",
+          "sender": "driver",
+          "senderName": "Driver: parth",
+          "type": "text",
+          "text": "[Vehicle: HR55BD6737 · Major Issue] there are some issue in the engine",
+          "timestamp": "06:23 PM",
+          "fullTime": "18 Dec, 06:23 PM",
+          "status": "delivered"
+        },
+        {
+          "id": "msg-swap-1797825920961",
+          "sender": "admin",
+          "senderName": "Admin (Mohit)",
+          "type": "text",
+          "text": "Replacement Car Assigned: HR55BD6737 is under Major maintenance (till 2026-12-24). Please drive replacement vehicle HR55BE5313 (TATA TIGOR EV XPRESS T) for 3 day(s).",
+          "timestamp": "09:35 AM",
+          "fullTime": "21 Dec, 09:35 AM",
+          "status": "delivered"
+        }
+      ],
+      "journey": [
+        {
+          "step": 1,
+          "title": "Raise and triage",
+          "desc": "Ticket raised from Driver App SOS. Triaged to P1 (Fleet Operations).",
+          "status": "completed",
+          "timestamp": "18 Dec, 06:23 PM",
+          "actor": "parth"
+        },
+        {
+          "step": 2,
+          "title": "Assign and respond",
+          "desc": "Routed to Fleet Operations; assigned to Mohit. SLA timer started.",
+          "status": "completed",
+          "timestamp": "18 Dec, 06:23 PM",
+          "actor": "Mohit"
+        },
+        {
+          "step": 3,
+          "title": "Investigate and act",
+          "desc": "Investigation and operational resolution pending.",
+          "status": "completed",
+          "timestamp": "In Progress",
+          "actor": "Mohit"
+        },
+        {
+          "step": 4,
+          "title": "Resolve, confirm and close",
+          "desc": "Resolution recorded: Issue addressed, operational verify completed.. Driver confirmation: Verified ✓.",
+          "status": "completed",
+          "timestamp": "21 Dec, 10:55 AM",
+          "actor": "Mohit"
+        }
+      ],
+      "linkedRecords": {
+        "vehicle": "HR55BD6737"
+      },
+      "timeline": [
+        {
+          "time": "21 Dec, 10:55 AM",
+          "user": "Admin",
+          "text": "Ticket marked as Resolved: \"Issue addressed, operational verify completed.\". [HR55BD6737 reassigned to parth; Swap HR55BE5313 returned (1 day(s) used)] Driver confirmed: Yes."
+        },
+        {
+          "time": "21 Dec, 09:35 AM",
+          "user": "Admin",
+          "text": "Swapped replacement car HR55BE5313 (TATA TIGOR EV XPRESS T) to parth for 3 day(s) (2026-12-21 to 2026-12-24) while HR55BD6737 is in maintenance."
+        },
+        {
+          "time": "18 Dec, 06:23 PM",
+          "user": "parth (Driver App)",
+          "text": "Ticket ESC-1027 created for parth (HR55BD6737) under category \"Vehicle Maintenance / Repair\" [Major Maintenance]."
+        }
+      ],
+      "swapAssignment": {
+        "active": false,
+        "vehicleRegistration": "HR55BE5313",
+        "vehicleModel": "TATA TIGOR EV XPRESS T",
+        "vehicleType": "EV",
+        "startDate": "2026-12-21",
+        "endDate": "2026-12-24",
+        "durationDays": 3,
+        "daysUsed": 1,
+        "originalVehicle": "HR55BD6737",
+        "activeLeaseNumber": null,
+        "leaseContinues": true,
+        "assignedAt": "2026-12-21T04:05:20.959Z",
+        "note": "",
+        "releasedAt": "2026-12-21T05:25:29.419Z"
+      },
+      "resolution": {
+        "note": "Issue addressed, operational verify completed.",
+        "resolvedAt": "21 Dec, 10:55 AM",
+        "driverConfirmed": true,
+        "releasedActions": [
+          "HR55BD6737 reassigned to parth",
+          "Swap HR55BE5313 returned (1 day(s) used)"
+        ]
+      }
+    },
     {
       "id": "ESC-1026",
       "driver": "chetan",
@@ -299,10 +575,10 @@
       "vehicleModel": "TATA TIGOR EV XPRESS T",
       "category": "Wallet / Deduction",
       "priority": "P2",
-      "status": "In Review",
+      "status": "Resolved",
       "owner": "Priya",
       "team": "Finance",
-      "sla": "1h 42m",
+      "sla": "Resolved (Closed)",
       "slaBreached": false,
       "createdAt": "2026-08-19T08:30:00Z",
       "location": "Gurgaon Hub",
@@ -334,16 +610,16 @@
           "step": 3,
           "title": "Investigate and act",
           "desc": "Batch retry conflict verified. Reversal credit note CN-26-08-00501 prepared for ₹1,200.",
-          "status": "in_progress",
+          "status": "completed",
           "timestamp": "19 Aug, 09:05 AM",
           "actor": "Priya"
         },
         {
           "step": 4,
           "title": "Resolve, confirm and close",
-          "desc": "Post wallet credit reversal and obtain driver confirmation on restored balance.",
-          "status": "pending",
-          "timestamp": "Pending",
+          "desc": "Resolution recorded: Issue addressed, operational verify completed.. Driver confirmation: Verified ✓.",
+          "status": "completed",
+          "timestamp": "21 Dec, 10:55 AM",
           "actor": "Priya"
         }
       ],
@@ -353,6 +629,11 @@
         "lease": "ORD-26-08-00142"
       },
       "timeline": [
+        {
+          "time": "21 Dec, 10:55 AM",
+          "user": "Admin",
+          "text": "Ticket marked as Resolved: \"Issue addressed, operational verify completed.\". Driver confirmed: Yes."
+        },
         {
           "time": "19 Aug, 08:30 AM",
           "user": "Support Desk",
@@ -368,7 +649,13 @@
           "user": "Priya",
           "text": "Drafted credit note CN-26-08-00501. Sent for finance manager approval."
         }
-      ]
+      ],
+      "resolution": {
+        "note": "Issue addressed, operational verify completed.",
+        "resolvedAt": "21 Dec, 10:55 AM",
+        "driverConfirmed": true,
+        "releasedActions": []
+      }
     },
     {
       "id": "ESC-1025",
@@ -378,10 +665,10 @@
       "vehicleModel": "TATA TIGOR EV XPRESS T",
       "category": "Driver Safety",
       "priority": "P1",
-      "status": "Open",
+      "status": "Resolved",
       "owner": "Mohit",
       "team": "Fleet Operations",
-      "sla": "45m remaining",
+      "sla": "Resolved (Closed)",
       "slaBreached": false,
       "createdAt": "2026-08-19T08:50:00Z",
       "location": "Sec 44, Gurgaon",
@@ -413,16 +700,16 @@
           "step": 3,
           "title": "Investigate and act",
           "desc": "Field supervisor dispatched to location; legal FIR advisor on conference call with driver.",
-          "status": "in_progress",
+          "status": "completed",
           "timestamp": "19 Aug, 09:05 AM",
           "actor": "Mohit"
         },
         {
           "step": 4,
           "title": "Resolve, confirm and close",
-          "desc": "Obtain police challan / claim report, move vehicle to Sai Motors workshop, complete incident audit.",
-          "status": "pending",
-          "timestamp": "Pending",
+          "desc": "Resolution recorded: Issue addressed, operational verify completed.. Driver confirmation: Verified ✓.",
+          "status": "completed",
+          "timestamp": "21 Dec, 10:55 AM",
           "actor": "Mohit"
         }
       ],
@@ -431,6 +718,11 @@
         "jobCard": "JC-2026-00123"
       },
       "timeline": [
+        {
+          "time": "21 Dec, 10:55 AM",
+          "user": "Admin",
+          "text": "Ticket marked as Resolved: \"Issue addressed, operational verify completed.\". Driver confirmed: Yes."
+        },
         {
           "time": "19 Aug, 08:50 AM",
           "user": "Support Desk",
@@ -441,7 +733,13 @@
           "user": "Mohit",
           "text": "P1 Safety protocol triggered. Field supervisor en-route."
         }
-      ]
+      ],
+      "resolution": {
+        "note": "Issue addressed, operational verify completed.",
+        "resolvedAt": "21 Dec, 10:55 AM",
+        "driverConfirmed": true,
+        "releasedActions": []
+      }
     }
   ]
 }

@@ -186,6 +186,15 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
   // Step 3: Vehicle Inventory Selection
   const [selectedVehicleReg, setSelectedVehicleReg] = useState('');
   const [selectedVehicleObj, setSelectedVehicleObj] = useState(null);
+  const [vehicleSearchQuery, setVehicleSearchQuery] = useState('');
+
+  const inferVehicleFuel = (v) => {
+    if (v?.type && String(v.type).trim()) return String(v.type).trim();
+    const model = String(v?.model || '').toLowerCase();
+    if (model.includes('cng')) return 'CNG';
+    if (/(ev|tigor|tiago|nexon|xpress)/.test(model)) return 'EV';
+    return 'CNG';
+  };
 
   // Step 4: Agreement & Deposit Confirmation
   const [isAgreementSigned, setIsAgreementSigned] = useState(false);
@@ -196,22 +205,6 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
     ? 'Not entered'
     : `₹${Number(securityDeposit).toLocaleString('en-IN')}`;
   const numericInputValue = (value) => Number(String(value ?? '').replace(/[^0-9.]/g, ''));
-
-  const handleToggleDepositConfirmation = () => {
-    if (isDepositConfirmed) {
-      setIsDepositConfirmed(false);
-      return;
-    }
-    if (Number(securityDeposit) <= 0) {
-      alert('Please enter a security deposit amount before confirming payment.');
-      return;
-    }
-    if (!depositReceiptRef.trim()) {
-      alert('Please enter the UTR / bank transaction reference before confirming security deposit payment.');
-      return;
-    }
-    setIsDepositConfirmed(true);
-  };
 
   // Agreement Preview & Document OCR Modals
   const [showAgreementPreviewModal, setShowAgreementPreviewModal] = useState(false);
@@ -293,8 +286,13 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
       if (draft.driverSharePercent !== undefined) setDriverSharePercent(draft.driverSharePercent);
       if (draft.sikharSharePercent !== undefined) setSikharSharePercent(draft.sikharSharePercent);
       if (draft.rapidoDriverId !== undefined) setRapidoDriverId(draft.rapidoDriverId);
-      if (draft.billingStartDate !== undefined) setBillingStartDate(draft.billingStartDate);
-      if (draft.leaseEndDate !== undefined) setLeaseEndDate(draft.leaseEndDate);
+      if (draft.billingStartDate !== undefined) {
+        const todayIso = getLocalTodayIso();
+        setBillingStartDate(draft.billingStartDate && draft.billingStartDate >= todayIso ? draft.billingStartDate : todayIso);
+      }
+      if (draft.leaseEndDate !== undefined && draft.leaseEndDate >= getLocalTodayIso()) {
+        setLeaseEndDate(draft.leaseEndDate);
+      }
       if (hasSearchText && draft.isAgreementSigned !== undefined) setIsAgreementSigned(draft.isAgreementSigned);
       if (hasSearchText && draft.isDepositConfirmed !== undefined) setIsDepositConfirmed(draft.isDepositConfirmed);
       if (hasSearchText && draft.depositReceiptRef !== undefined) setDepositReceiptRef(draft.depositReceiptRef);
@@ -725,6 +723,14 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
     const normalizedBillingFrequency = String(billingFrequency || '').trim() || (normalizedDealType ? 'Daily' : '');
     const normalizedRateAmount = numericInputValue(rateAmount);
     const normalizedSecurityDeposit = numericInputValue(securityDeposit);
+    const isRevShareDeal = normalizedDealType.toLowerCase().includes('revenue');
+    const cleanTaxPct = Math.max(0, Number(taxPercent) || 0);
+    const gstPerDayAmount = isRevShareDeal
+      ? 0
+      : Math.round(normalizedRateAmount * (cleanTaxPct / 100) * 100) / 100;
+    const totalRateWithGst = isRevShareDeal
+      ? 0
+      : Math.round((normalizedRateAmount + gstPerDayAmount) * 100) / 100;
 
     if (!normalizedDealType || !normalizedBillingFrequency || normalizedRateAmount <= 0 || normalizedSecurityDeposit <= 0) {
       alert('Please complete the lease model, billing frequency, rate, and security deposit.');
@@ -755,12 +761,15 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
         referencePhone,
         dealType: normalizedDealType,
         billingFrequency: normalizedBillingFrequency,
-        rateAmount: normalizedRateAmount,
+        baseRateAmount: normalizedRateAmount,
+        gstAmountPerDay: gstPerDayAmount,
+        gstIncludedInRate: !isRevShareDeal,
+        rateAmount: isRevShareDeal ? normalizedRateAmount : totalRateWithGst,
         driverSharePercent: Number(driverSharePercent) || 20,
         sikharSharePercent: Number(sikharSharePercent) || 80,
         revenueSlabs: normalizedDealType.toLowerCase().includes('revenue') && useSlabs ? revenueSlabs : [],
         rapidoDriverId,
-        taxPercent: Number(taxPercent) || 0,
+        taxPercent: cleanTaxPct,
         securityDeposit: normalizedSecurityDeposit,
         depositStatus: isDepositConfirmed ? 'Held in Escrow' : 'Pending',
         depositPaid: isDepositConfirmed ? normalizedSecurityDeposit : 0,
@@ -782,15 +791,16 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
       const res = await createLeaseApi(payload);
       showToast(
         res?.message ||
-          (isDepositConfirmed
+          (res?.data?.status === 'Active' || isDepositConfirmed
             ? 'Lease activated successfully!'
-            : `Lease activated! Security deposit of ₹${Number(securityDeposit).toLocaleString('en-IN')} recorded as Pending Dues.`)
+            : `Lease saved as Pending Activation — ₹${Number(securityDeposit).toLocaleString('en-IN')} security deposit will auto-activate lease once paid in full via FIFO.`)
       );
       setActiveTab('active');
       clearLeaseDraft();
       setWizardStep(1);
       setIsAgreementSigned(false);
       setIsDepositConfirmed(false);
+      setVehicleSearchQuery('');
       loadData();
     } catch (err) {
       console.error('Lease creation error:', err);
@@ -2150,99 +2160,6 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
           {/* STEP 1: Customer Identity & KYC */}
           {wizardStep === 1 && (
             <div className="assignment-form-body">
-              {/* Fast Lane: Pre-paired Active Vehicle Assignments */}
-              {assignments && assignments.length > 0 && (
-                <div style={{
-                  background: 'linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 100%)',
-                  border: '1px solid #bbf7d0',
-                  borderRadius: '12px',
-                  padding: '16px 20px',
-                  marginBottom: '20px',
-                  boxShadow: '0 2px 8px rgba(16, 185, 129, 0.08)'
-                }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span style={{ fontSize: '18px' }}>⚡</span>
-                      <div>
-                        <strong style={{ color: '#065f46', fontSize: '14px', display: 'block' }}>
-                          Fast Lane: Take Pre-Assigned Pair Directly from Vehicle Assignments
-                        </strong>
-                        <span style={{ color: '#047857', fontSize: '12px' }}>
-                          Vehicle &amp; driver are already paired in the Vehicle Assignment terminal. Click to directly load both without manual selection.
-                        </span>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn-text-action"
-                      style={{ color: '#059669', fontSize: '12px', fontWeight: '600' }}
-                      onClick={() => onNavigate && onNavigate('vehicle-assignments')}
-                    >
-                      Open Vehicle Assignment Page →
-                    </button>
-                  </div>
-
-                  <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-                    {assignments.slice(0, 4).map((asg) => {
-                      const isCurrentlyLoaded = selectedDriverId === asg.driverId || customerName === asg.driverName;
-                      return (
-                        <div
-                          key={asg.id}
-                          style={{
-                            background: isCurrentlyLoaded ? '#dcfce7' : '#ffffff',
-                            border: `1.5px solid ${isCurrentlyLoaded ? '#10b981' : '#d1fae5'}`,
-                            borderRadius: '10px',
-                            padding: '10px 14px',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '12px',
-                            cursor: 'pointer',
-                            transition: 'all 0.15s ease',
-                            boxShadow: isCurrentlyLoaded ? '0 0 0 2px rgba(16, 185, 129, 0.3)' : 'none'
-                          }}
-                          onClick={() => {
-                            const dMatch = drivers.find(d => d.id === asg.driverId || d.name?.toLowerCase() === asg.driverName?.toLowerCase());
-                            if (dMatch) {
-                              handleSelectDriver(dMatch, vehicles);
-                            } else {
-                              setCustomerName(asg.driverName || '');
-                              setCustomerPhone(asg.driverPhone || '');
-                              setSelectedDriverId(asg.driverId);
-                              setDriverSearchQuery(asg.driverName || '');
-                              if (asg.assignedVehicle) {
-                                setSelectedVehicleReg(asg.assignedVehicle.registration);
-                                setSelectedVehicleObj(asg.assignedVehicle);
-                                setAssignedVehicleSource(`Directly paired in ${asg.id}`);
-                              }
-                            }
-                            showToast(`⚡ Loaded assignment pair: ${asg.driverName} ↔ ${asg.assignedVehicle?.registration}`);
-                          }}
-                        >
-                          <div>
-                            <div style={{ fontWeight: '700', fontSize: '13px', color: '#0f172a' }}>
-                              👤 {asg.driverName}
-                            </div>
-                            <div style={{ fontSize: '11px', color: '#059669', fontWeight: '600' }}>
-                              🚗 {asg.assignedVehicle?.registration} ({asg.assignedVehicle?.model || 'Car'})
-                            </div>
-                          </div>
-                          <span style={{
-                            fontSize: '11px',
-                            fontWeight: '700',
-                            color: isCurrentlyLoaded ? '#047857' : '#2563eb',
-                            background: isCurrentlyLoaded ? '#bbf7d0' : '#eff6ff',
-                            padding: '3px 8px',
-                            borderRadius: '6px'
-                          }}>
-                            {isCurrentlyLoaded ? '✓ Loaded' : 'Take Lease ➔'}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
               {/* Driver Registry Search & Typeahead Picker */}
               <div className="driver-picker-container">
                 <div className="driver-picker-header">
@@ -2272,9 +2189,9 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                   )}
                 </div>
 
-                {/* Search Input & Live Autocomplete Dropdown */}
-                <div className="driver-search-typeahead-wrapper" style={{ maxWidth: '380px' }}>
-                  <div className="driver-search-input-box">
+                {/* Search Input & Live Registered Driver List */}
+                <div className="driver-search-typeahead-wrapper" style={{ maxWidth: '100%' }}>
+                  <div className="driver-search-input-box" style={{ maxWidth: '420px' }}>
                     <Search size={15} color="#64748b" className="search-box-icon" />
                     <input
                       type="text"
@@ -2283,16 +2200,12 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                       onChange={(e) => {
                         const nextVal = e.target.value;
                         setDriverSearchQuery(nextVal);
-                        setIsDriverDropdownOpen(nextVal.trim().length > 0);
+                        setIsDriverDropdownOpen(true);
                         if (nextVal.trim() === '' && (selectedDriverId || customerName)) {
                           handleClearDriverSelection();
                         }
                       }}
-                      onFocus={() => {
-                        if (driverSearchQuery.trim().length > 0) {
-                          setIsDriverDropdownOpen(true);
-                        }
-                      }}
+                      onFocus={() => setIsDriverDropdownOpen(true)}
                       placeholder="Type driver name or mobile number..."
                     />
                     {driverSearchQuery && (
@@ -2306,25 +2219,42 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                     )}
                   </div>
 
-                  {/* Autocomplete Suggestions Dropdown (shown only when typing) */}
-                  {isDriverDropdownOpen && driverSearchQuery.trim().length > 0 && (
-                    <div className="driver-typeahead-dropdown">
+                  {/* Registered Driver List (always visible until a driver is selected, or when searching/focused) */}
+                  {(!selectedDriverId || isDriverDropdownOpen) && (
+                    <div
+                      className="driver-typeahead-dropdown"
+                      style={{
+                        position: !selectedDriverId ? 'relative' : 'absolute',
+                        top: !selectedDriverId ? '12px' : undefined,
+                        boxShadow: !selectedDriverId ? '0 2px 10px rgba(15, 23, 42, 0.05)' : undefined
+                      }}
+                    >
                       <div className="dropdown-header-label">
-                        <span>Matching Drivers ({filteredDrivers.length})</span>
-                        <button
-                          type="button"
-                          className="dropdown-close-btn"
-                          onClick={() => setIsDriverDropdownOpen(false)}
-                        >
-                          Close ✕
-                        </button>
+                        <span>
+                          {driverSearchQuery.trim()
+                            ? `Matching Drivers (${filteredDrivers.length})`
+                            : `Registered Drivers (${filteredDrivers.length})`}
+                        </span>
+                        {selectedDriverId && (
+                          <button
+                            type="button"
+                            className="dropdown-close-btn"
+                            onClick={() => setIsDriverDropdownOpen(false)}
+                          >
+                            Close ✕
+                          </button>
+                        )}
                       </div>
                       {filteredDrivers.length === 0 ? (
                         <div className="dropdown-empty-state">
-                          <span>No registered drivers found matching &ldquo;{driverSearchQuery}&rdquo;.</span>
+                          <span>
+                            {driverSearchQuery.trim()
+                              ? `No registered drivers found matching "${driverSearchQuery}".`
+                              : 'No registered drivers found.'}
+                          </span>
                         </div>
                       ) : (
-                        <div className="dropdown-items-scroll">
+                        <div className="dropdown-items-scroll" style={{ maxHeight: '320px' }}>
                           {filteredDrivers.map((d) => {
                             const isSelected = selectedDriverId === d.id || selectedDriverId === d.name;
                             const hasAssignedCar = d.vehicle && d.vehicle.registration && d.vehicle.registration !== 'Unassigned';
@@ -2705,13 +2635,59 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                     </div>
 
                     <div className="form-field-group">
-                      <label className="input-label">Tax / GST (Commercial Transport)</label>
-                      <input
-                        type="text"
-                        className="styled-input-text"
-                        value={`GST ${taxPercent}% (Standard 5% Passenger Transport)`}
-                        readOnly
-                      />
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
+                        <label className="input-label" style={{ marginBottom: 0 }}>Tax / GST (Commercial Transport)</label>
+                        <div style={{ display: 'flex', gap: '4px' }}>
+                          {[0, 5, 12, 18].map((pct) => {
+                            const active = Number(taxPercent) === pct;
+                            return (
+                              <button
+                                key={pct}
+                                type="button"
+                                onClick={() => setTaxPercent(pct)}
+                                style={{
+                                  padding: '2px 8px',
+                                  fontSize: '11px',
+                                  fontWeight: 700,
+                                  borderRadius: '6px',
+                                  border: active ? '1px solid #2563eb' : '1px solid #cbd5e1',
+                                  background: active ? '#eff6ff' : '#ffffff',
+                                  color: active ? '#1d4ed8' : '#475569',
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                {pct}%
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <div className="currency-input-wrap" style={{ flex: 1 }}>
+                          <input
+                            type="number"
+                            className="styled-input-text"
+                            min="0"
+                            max="28"
+                            step="0.5"
+                            value={taxPercent}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              if (raw === '') {
+                                setTaxPercent(0);
+                                return;
+                              }
+                              const num = Math.max(0, Math.min(28, Number(raw) || 0));
+                              setTaxPercent(num);
+                            }}
+                            style={{ paddingRight: '34px' }}
+                          />
+                          <span className="currency-sym" style={{ left: 'auto', right: '12px' }}>%</span>
+                        </div>
+                        <span style={{ fontSize: '11.5px', color: '#64748b', whiteSpace: 'nowrap' }}>
+                          {Number(taxPercent) === 0 ? 'Tax Exempt' : Number(taxPercent) === 5 ? 'Standard Commercial' : 'Custom GST'}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
@@ -2741,24 +2717,44 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                       </div>
                     </div>
 
-                    <div className="summary-deal-preview-box">
-                      <div className="summary-row">
-                        <span>Daily Rental:</span>
-                        <strong>₹{Number(rateAmount).toLocaleString('en-IN')} / day</strong>
-                      </div>
-                      <div className="summary-row">
-                        <span>GST 5%:</span>
-                        <strong>₹{(Math.round((rateAmount * 0.05) * 100) / 100).toLocaleString('en-IN')}</strong>
-                      </div>
-                      <div className="summary-row">
-                        <span>Lease Period:</span>
-                        <strong>
-                          {leaseEndDate && calculateLeaseDays(billingStartDate, leaseEndDate) > 0
-                            ? `${calculateLeaseDays(billingStartDate, leaseEndDate)} Days (Auto-ends after ${formatLeaseDate(leaseEndDate)})`
-                            : 'Select Lease End Date'}
-                        </strong>
-                      </div>
-                    </div>
+                    {(() => {
+                      const baseDaily = Number(rateAmount) || 0;
+                      const gstPct = Math.max(0, Number(taxPercent) || 0);
+                      const gstPerDay = Math.round(baseDaily * (gstPct / 100) * 100) / 100;
+                      const totalPerDay = Math.round((baseDaily + gstPerDay) * 100) / 100;
+                      const leaseDays = calculateLeaseDays(billingStartDate, leaseEndDate);
+                      const totalContractAmt = leaseDays > 0 ? Math.round(totalPerDay * leaseDays * 100) / 100 : totalPerDay;
+                      return (
+                        <div className="summary-deal-preview-box">
+                          <div className="summary-row">
+                            <span>Daily Rental (Base Price):</span>
+                            <strong>₹{baseDaily.toLocaleString('en-IN')} / day</strong>
+                          </div>
+                          <div className="summary-row">
+                            <span>GST {gstPct}% Added:</span>
+                            <strong>+ ₹{gstPerDay.toLocaleString('en-IN')} / day</strong>
+                          </div>
+                          <div className="summary-row" style={{ borderTop: '1px dashed #cbd5e1', paddingTop: '6px', marginTop: '4px' }}>
+                            <span style={{ fontWeight: 750, color: '#0f172a' }}>Total Per Day (Incl. GST):</span>
+                            <strong style={{ color: '#1d4ed8', fontSize: '14px' }}>₹{totalPerDay.toLocaleString('en-IN')} / day</strong>
+                          </div>
+                          <div className="summary-row">
+                            <span>Lease Period:</span>
+                            <strong>
+                              {leaseEndDate && leaseDays > 0
+                                ? `${leaseDays} Days (Auto-ends after ${formatLeaseDate(leaseEndDate)})`
+                                : 'Select Lease End Date'}
+                            </strong>
+                          </div>
+                          {leaseEndDate && leaseDays > 0 && (
+                            <div className="summary-row" style={{ borderTop: '1px solid #cbd5e1', paddingTop: '7px', marginTop: '4px' }}>
+                              <span style={{ fontWeight: 800, color: '#0f172a' }}>Total Lease Amount ({leaseDays} Days, Incl. GST):</span>
+                              <strong style={{ color: '#047857', fontSize: '15px' }}>₹{totalContractAmt.toLocaleString('en-IN')}</strong>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               ) : (
@@ -3101,6 +3097,87 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                   </div>
                 )}
 
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '12px',
+                    flexWrap: 'wrap',
+                    marginTop: '4px',
+                    marginBottom: '12px'
+                  }}
+                >
+                  <div
+                    style={{
+                      position: 'relative',
+                      flex: '1 1 320px',
+                      maxWidth: '460px',
+                      display: 'flex',
+                      alignItems: 'center'
+                    }}
+                  >
+                    <Search
+                      size={15}
+                      style={{
+                        position: 'absolute',
+                        left: '12px',
+                        color: '#64748b',
+                        pointerEvents: 'none'
+                      }}
+                    />
+                    <input
+                      type="text"
+                      value={vehicleSearchQuery}
+                      onChange={(e) => setVehicleSearchQuery(e.target.value)}
+                      placeholder="Search car by plate (HR55...), model (WagonR, Tigor), EV/CNG, or hub..."
+                      style={{
+                        width: '100%',
+                        padding: '9px 64px 9px 36px',
+                        borderRadius: '8px',
+                        border: '1px solid #cbd5e1',
+                        fontSize: '13px',
+                        background: '#ffffff',
+                        color: '#0f172a',
+                        outline: 'none'
+                      }}
+                    />
+                    {vehicleSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setVehicleSearchQuery('')}
+                        style={{
+                          position: 'absolute',
+                          right: '8px',
+                          padding: '3px 8px',
+                          borderRadius: '6px',
+                          border: '1px solid #e2e8f0',
+                          background: '#f8fafc',
+                          color: '#475569',
+                          fontSize: '11px',
+                          fontWeight: 600,
+                          cursor: 'pointer'
+                        }}
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  <span style={{ fontSize: '12px', color: '#64748b', fontWeight: 600 }}>
+                    {(() => {
+                      const q = vehicleSearchQuery.trim().toLowerCase();
+                      const matchCount = q
+                        ? vehicles.filter((v) =>
+                            `${v.registration || ''} ${v.model || ''} ${inferVehicleFuel(v)} ${v.hub || ''} ${v.location || ''} ${v.status || ''}`
+                              .toLowerCase()
+                              .includes(q)
+                          ).length
+                        : vehicles.length;
+                      return `Showing ${matchCount} of ${vehicles.length} cars`;
+                    })()}
+                  </span>
+                </div>
+
                 <div className="table-wrapper" style={{ marginTop: '8px', marginBottom: 0 }}>
                   <table className="enterprise-table clean-leases-table">
                     <thead>
@@ -3114,37 +3191,58 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {[...vehicles]
-                        .sort((a, b) => {
-                          const aReady = a.status === 'Ready to Deploy' ? 0 : 1;
-                          const bReady = b.status === 'Ready to Deploy' ? 0 : 1;
-                          return aReady - bReady;
-                        })
-                        .map((v) => {
-                        const isSelected = selectedVehicleReg === v.registration;
-                        const vehConflict = findActiveOverlapConflict({ checkVehicle: v.registration });
-                        return (
-                          <tr
-                            key={v.id || v.registration}
-                            className="interactive-table-row"
-                            onClick={() => !vehConflict && handleSelectVehicle(v)}
-                            style={{
-                              cursor: vehConflict ? 'not-allowed' : 'pointer',
-                              opacity: vehConflict ? 0.65 : 1,
-                              background: isSelected ? '#eff6ff' : undefined
-                            }}
-                          >
-                            <td>
-                              <span className="veh-reg-badge primary">{v.registration}</span>
-                            </td>
-                            <td>
-                              <strong style={{ color: '#0f172a' }}>{v.model}</strong>
-                            </td>
-                            <td>
-                              <span className={`fuel-type-pill ${v.type ? v.type.toLowerCase() : 'cng'}`}>
-                                {v.type || 'CNG'}
-                              </span>
-                            </td>
+                      {(() => {
+                        const q = vehicleSearchQuery.trim().toLowerCase();
+                        const filteredVehicles = [...vehicles]
+                          .filter((v) => {
+                            if (!q) return true;
+                            const haystack = `${v.registration || ''} ${v.model || ''} ${inferVehicleFuel(v)} ${v.hub || ''} ${v.location || ''} ${v.status || ''}`.toLowerCase();
+                            return haystack.includes(q);
+                          })
+                          .sort((a, b) => {
+                            const aReady = a.status === 'Ready to Deploy' ? 0 : 1;
+                            const bReady = b.status === 'Ready to Deploy' ? 0 : 1;
+                            return aReady - bReady;
+                          });
+
+                        if (filteredVehicles.length === 0) {
+                          return (
+                            <tr>
+                              <td colSpan="6" style={{ textAlign: 'center', padding: '24px', color: '#64748b' }}>
+                                {vehicles.length === 0
+                                  ? 'No vehicles found in fleet inventory.'
+                                  : `No vehicles match "${vehicleSearchQuery}".`}
+                              </td>
+                            </tr>
+                          );
+                        }
+
+                        return filteredVehicles.map((v) => {
+                          const isSelected = selectedVehicleReg === v.registration;
+                          const vehConflict = findActiveOverlapConflict({ checkVehicle: v.registration });
+                          const fuelLabel = inferVehicleFuel(v);
+                          return (
+                            <tr
+                              key={v.id || v.registration}
+                              className="interactive-table-row"
+                              onClick={() => !vehConflict && handleSelectVehicle(v)}
+                              style={{
+                                cursor: vehConflict ? 'not-allowed' : 'pointer',
+                                opacity: vehConflict ? 0.65 : 1,
+                                background: isSelected ? '#eff6ff' : undefined
+                              }}
+                            >
+                              <td>
+                                <span className="veh-reg-badge primary">{v.registration}</span>
+                              </td>
+                              <td>
+                                <strong style={{ color: '#0f172a' }}>{v.model}</strong>
+                              </td>
+                              <td>
+                                <span className={`fuel-type-pill ${fuelLabel.toLowerCase()}`}>
+                                  {fuelLabel}
+                                </span>
+                              </td>
                             <td style={{ color: '#475569' }}>
                               {v.hub || v.location || 'Central Yard'}
                             </td>
@@ -3175,14 +3273,8 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                             </td>
                           </tr>
                         );
-                      })}
-                      {vehicles.length === 0 && (
-                        <tr>
-                          <td colSpan="6" style={{ textAlign: 'center', padding: '24px', color: '#64748b' }}>
-                            No vehicles found in fleet inventory.
-                          </td>
-                        </tr>
-                      )}
+                        });
+                      })()}
                     </tbody>
                   </table>
                 </div>
@@ -3242,7 +3334,20 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                       </p>
                       <ul className="agreement-bullet-list">
                         <li><strong>Vehicle Asset:</strong> {selectedVehicleObj?.model || 'Maruti WagonR'} [{selectedVehicleReg}]</li>
-                        <li><strong>Commercial Deal:</strong> {dealType} ({dealType === 'Fixed Lease' ? `₹${rateAmount}/day` : '75% Driver / 25% Sikhar'})</li>
+                        <li>
+                          <strong>Commercial Deal:</strong>{' '}
+                          {dealType} (
+                          {dealType === 'Fixed Lease'
+                            ? (() => {
+                                const b = Number(rateAmount) || 0;
+                                const gPct = Math.max(0, Number(taxPercent) || 0);
+                                const gAmt = Math.round(b * (gPct / 100) * 100) / 100;
+                                const tDay = Math.round((b + gAmt) * 100) / 100;
+                                return `₹${b.toLocaleString('en-IN')} + ${gPct}% GST (₹${gAmt.toLocaleString('en-IN')}) = ₹${tDay.toLocaleString('en-IN')}/day`;
+                              })()
+                            : '75% Driver / 25% Sikhar'}
+                          )
+                        </li>
                         <li><strong>Lease Period:</strong> {formatLeaseDate(billingStartDate)} → {formatLeaseDate(leaseEndDate)} ({calculateLeaseDays(billingStartDate, leaseEndDate) || 1} Days)</li>
                         <li><strong>Security Deposit:</strong> {depositDisplay} (Refundable upon clean handover)</li>
                       </ul>
@@ -3296,39 +3401,77 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                   </div>
 
                   <div className="form-field-group">
-                    <label className="input-label">UTR / Bank Transaction Reference</label>
-                    <input
-                      type="text"
-                      className="styled-input-text font-mono"
-                      value={depositReceiptRef}
-                      onChange={(e) => setDepositReceiptRef(e.target.value)}
-                    />
-                  </div>
-
-                  <div className="digital-agreement-preview-box" style={{ background: '#f8fafc' }}>
-                    <div className="agreement-signing-row">
-                      <div>
-                        <strong>Security Deposit Status:</strong>
-                        <span className={`status-pill ${isDepositConfirmed ? 'good' : 'warn'}`} style={{ marginLeft: '6px' }}>
-                          {isDepositConfirmed ? '✓ Security Deposit Paid' : '⏳ Pending Security Deposit'}
-                        </span>
-                      </div>
+                    <label className="input-label">Already Paid or Not?</label>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginTop: '4px' }}>
                       <button
                         type="button"
-                        className={`btn ${isDepositConfirmed ? 'secondary' : 'primary'} small`}
-                        onClick={handleToggleDepositConfirmation}
+                        onClick={() => {
+                          if (Number(securityDeposit) <= 0) {
+                            alert('Please enter a security deposit amount first.');
+                            return;
+                          }
+                          setIsDepositConfirmed(true);
+                        }}
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: '8px',
+                          border: isDepositConfirmed ? '2px solid #16a34a' : '1px solid #cbd5e1',
+                          background: isDepositConfirmed ? '#f0fdf4' : '#ffffff',
+                          color: isDepositConfirmed ? '#15803d' : '#334155',
+                          fontWeight: 700,
+                          fontSize: '13px',
+                          cursor: 'pointer',
+                          textAlign: 'left'
+                        }}
                       >
-                        {isDepositConfirmed ? 'Revoke Receipt' : 'Confirm Security Deposit'}
+                        <div>✓ Already Paid</div>
+                        <div style={{ fontSize: '11px', fontWeight: 500, color: isDepositConfirmed ? '#166534' : '#64748b', marginTop: '2px' }}>
+                          Deposit received · Activate now
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setIsDepositConfirmed(false)}
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: '8px',
+                          border: !isDepositConfirmed ? '2px solid #d97706' : '1px solid #cbd5e1',
+                          background: !isDepositConfirmed ? '#fffbeb' : '#ffffff',
+                          color: !isDepositConfirmed ? '#b45309' : '#334155',
+                          fontWeight: 700,
+                          fontSize: '13px',
+                          cursor: 'pointer',
+                          textAlign: 'left'
+                        }}
+                      >
+                        <div>⏳ Not Paid Yet</div>
+                        <div style={{ fontSize: '11px', fontWeight: 500, color: !isDepositConfirmed ? '#92400e' : '#64748b', marginTop: '2px' }}>
+                          Auto-activate after full FIFO payment
+                        </div>
                       </button>
                     </div>
                   </div>
+
+                  {isDepositConfirmed && (
+                    <div className="form-field-group">
+                      <label className="input-label">UTR / Bank Transaction Reference</label>
+                      <input
+                        type="text"
+                        className="styled-input-text font-mono"
+                        placeholder="Enter UTR / receipt reference (optional)"
+                        value={depositReceiptRef}
+                        onChange={(e) => setDepositReceiptRef(e.target.value)}
+                      />
+                    </div>
+                  )}
 
                   <div className="callout-notice-info" style={{ background: isDepositConfirmed ? '#f0fdf4' : '#fffbeb', borderColor: isDepositConfirmed ? '#bbf7d0' : '#fde68a' }}>
                     <Shield size={16} color={isDepositConfirmed ? "#047857" : "#b45309"} />
                     <span style={{ color: isDepositConfirmed ? "#166534" : "#92400e" }}>
                       {isDepositConfirmed
-                        ? '✓ Security deposit confirmed. Funds will be recorded as received upon activation.'
-                        : 'ℹ Optional Deposit Gate: If security deposit is not confirmed now, you can still proceed with activation — the ' + depositDisplay + ' deposit will be tracked as Pending Security Deposit against the driver.'}
+                        ? `✓ Already Paid (${depositDisplay}). Lease will activate immediately upon completion.`
+                        : `⏳ Not Paid Yet (${depositDisplay}). Lease will start as Pending Activation and will activate automatically as soon as the remaining deposit amount is paid in full via Wallet / FIFO.`}
                     </span>
                   </div>
                 </div>
@@ -3389,7 +3532,7 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                       {depositDisplay}
                     </strong>
                     <span className="tile-sub" style={{ color: isDepositConfirmed ? '#059669' : '#b45309' }}>
-                      {isDepositConfirmed ? '✓ Security Deposit Paid' : '⏳ Pending Security Deposit'}
+                      {isDepositConfirmed ? '✓ Already Paid' : '⏳ Not Paid Yet (Auto-Activate via FIFO)'}
                     </span>
                   </div>
                 </div>
@@ -3401,11 +3544,11 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                   <div className="check-line good">✓ Formal lease agreement digitally executed</div>
                   {isDepositConfirmed ? (
                     <div className="check-line good">
-                      ✓ Security deposit of {depositDisplay} received
+                      ✓ Security deposit of {depositDisplay} already paid — lease activates immediately
                     </div>
                   ) : (
                     <div className="check-line warn" style={{ color: '#b45309', background: '#fffbeb', padding: '7px 12px', borderRadius: '6px' }}>
-                      ⏳ Security deposit of {depositDisplay} pending — will be tracked as Pending Security Deposit
+                      ⏳ Security deposit of {depositDisplay} not paid yet — lease stays Pending Activation and activates automatically after remaining amount is paid via FIFO
                     </div>
                   )}
                 </div>
@@ -3428,12 +3571,12 @@ export default function BookingLeasePage({ onNavigate, onBackToDashboard }) {
                   {isSubmitting ? (
                     <>
                       <RefreshCw size={15} className="spin-icon" />
-                      <span>Activating Lease &amp; Deploying Car...</span>
+                      <span>{isDepositConfirmed ? 'Activating Lease & Deploying Car...' : 'Saving Pending Lease...'}</span>
                     </>
                   ) : (
                     <>
                       <CheckCircle2 size={15} />
-                      <span>Complete Handover &amp; Activate Lease</span>
+                      <span>{isDepositConfirmed ? 'Complete Handover & Activate Lease' : 'Save Pending Lease (Auto-Activate via FIFO)'}</span>
                     </>
                   )}
                 </button>

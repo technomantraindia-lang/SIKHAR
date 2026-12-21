@@ -5,20 +5,16 @@ import {
   Plus,
   Clock,
   CheckCircle2,
-  Users,
   Car,
   MapPin,
   FileText,
   Phone,
-  X,
   ArrowLeft,
-  ChevronRight,
   ChevronDown,
   Shield,
   Wrench,
   Wallet,
   Receipt,
-  Activity,
   Check,
   Truck,
   Scan
@@ -27,12 +23,13 @@ import DocumentOcrScannerModal from '../common/DocumentOcrScannerModal';
 import {
   fetchEscalationsApi,
   createEscalationApi,
-  addEscalationNoteApi,
   resolveEscalationApi,
   updateEscalationApi,
-  fetchFleetTowerApi
+  fetchFleetTowerApi,
+  fetchAvailableSwapVehiclesApi,
+  sendEscalationToMaintenanceApi,
+  swapEscalationVehicleApi
 } from '../../services/api';
-import EscalationChatSection from './EscalationChatSection';
 import AdminOptionSelect from '../common/AdminOptionSelect';
 
 export default function EscalationMasterPage({ onNavigate, onBackToDashboard }) {
@@ -53,19 +50,31 @@ export default function EscalationMasterPage({ onNavigate, onBackToDashboard }) 
   const [statusFilter, setStatusFilter] = useState('all');
   const [priorityFilter, setPriorityFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
+  const [slaBreachedFilter, setSlaBreachedFilter] = useState(false);
 
   // Modals & Drawers
   const [selectedTicket, setSelectedTicket] = useState(null);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-  const [newNoteText, setNewNoteText] = useState('');
-  const [isSubmittingNote, setIsSubmittingNote] = useState(false);
   const [toastMessage, setToastMessage] = useState(null);
   const [showOcrModal, setShowOcrModal] = useState(false);
+
+  // Maintenance & Swap Controls inside Detail Page
+  const [availableSwapVehicles, setAvailableSwapVehicles] = useState([]);
+  const [maintSeverity, setMaintSeverity] = useState('Minor');
+  const [maintEstimatedDays, setMaintEstimatedDays] = useState(1);
+  const [maintWorkshop, setMaintWorkshop] = useState('Sikhar Central Hub Workshop');
+  const [maintSubmitting, setMaintSubmitting] = useState(false);
+  const [swapSearchQuery, setSwapSearchQuery] = useState('');
+  const [swapSelectedPlate, setSwapSelectedPlate] = useState('');
+  const [swapDurationDays, setSwapDurationDays] = useState(3);
+  const [swapSubmitting, setSwapSubmitting] = useState(false);
 
   // Resolution Dialog state inside Detail
   const [isResolving, setIsResolving] = useState(false);
   const [resolutionNote, setResolutionNote] = useState('');
   const [driverConfirmed, setDriverConfirmed] = useState(true);
+  const [releaseMaintenanceCheck, setReleaseMaintenanceCheck] = useState(true);
+  const [releaseSwapCheck, setReleaseSwapCheck] = useState(true);
 
   // Fleet Registry for Auto-filling Vehicle Models & Drivers
   const [fleetVehicles, setFleetVehicles] = useState([]);
@@ -157,17 +166,19 @@ export default function EscalationMasterPage({ onNavigate, onBackToDashboard }) 
     try {
       setLoading(true);
       setError(null);
-      const [res, fleetRes] = await Promise.all([
+      const [res, fleetRes, swapVehRes] = await Promise.all([
         fetchEscalationsApi({
           status: statusFilter,
           priority: priorityFilter,
           category: categoryFilter,
-          search: searchQuery
+          search: searchQuery,
+          slaBreached: slaBreachedFilter
         }),
         fetchFleetTowerApi('all').catch(err => {
           console.warn('Fleet Tower fetch skipped:', err);
           return null;
-        })
+        }),
+        fetchAvailableSwapVehiclesApi().catch(() => [])
       ]);
 
       if (res && res.success) {
@@ -178,25 +189,44 @@ export default function EscalationMasterPage({ onNavigate, onBackToDashboard }) 
       if (fleetRes && fleetRes.vehicles) {
         setFleetVehicles(fleetRes.vehicles);
       }
+      if (Array.isArray(swapVehRes)) {
+        setAvailableSwapVehicles(swapVehRes);
+      }
     } catch (err) {
       console.error('Failed to load escalations:', err);
       setError('Unable to load escalations. Please verify server connectivity.');
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, priorityFilter, categoryFilter, searchQuery]);
+  }, [statusFilter, priorityFilter, categoryFilter, searchQuery, slaBreachedFilter]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
-  // Keep selected ticket fresh if list updates
+  // Keep selected ticket fresh if list updates & initialize maintenance/swap controls
   useEffect(() => {
     if (selectedTicket) {
       const updated = tickets.find(t => t.id === selectedTicket.id);
       if (updated) setSelectedTicket(updated);
     }
   }, [tickets, selectedTicket]);
+
+  const selectedTicketId = selectedTicket?.id || '';
+  useEffect(() => {
+    if (!selectedTicket) return;
+    const sev = selectedTicket.maintenanceState?.severity || selectedTicket.maintenanceType || 'Minor';
+    setMaintSeverity(sev);
+    setMaintEstimatedDays(selectedTicket.maintenanceState?.estimatedDays || (sev === 'Major' ? 3 : 1));
+    setMaintWorkshop(selectedTicket.maintenanceState?.workshop || 'Sikhar Central Hub Workshop');
+    setSwapSearchQuery('');
+    setSwapSelectedPlate(selectedTicket.swapAssignment?.vehicleRegistration || '');
+    setSwapDurationDays(selectedTicket.swapAssignment?.durationDays || selectedTicket.maintenanceState?.estimatedDays || 3);
+    setReleaseMaintenanceCheck(true);
+    setReleaseSwapCheck(true);
+    // Refresh free swap list when opening a ticket
+    fetchAvailableSwapVehiclesApi().then(list => setAvailableSwapVehicles(list)).catch(() => {});
+  }, [selectedTicketId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleOpenCreateModal = (cat = 'Vehicle Breakdown') => {
     // If fleet vehicles available, pre-populate with first vehicle or keep ready for plate input
@@ -263,39 +293,70 @@ export default function EscalationMasterPage({ onNavigate, onBackToDashboard }) 
     }
   };
 
-  const handleAddNote = async () => {
-    if (!selectedTicket || !newNoteText.trim()) return;
-    try {
-      setIsSubmittingNote(true);
-      const res = await addEscalationNoteApi(selectedTicket.id, newNoteText, 'Admin');
-      if (res && res.success) {
-        setNewNoteText('');
-        showToast('✓ Investigation note recorded.');
-        await loadData();
-      }
-    } catch (err) {
-      showToast(`Error: ${err.message}`);
-    } finally {
-      setIsSubmittingNote(false);
-    }
-  };
-
   const handleResolveTicket = async () => {
     if (!selectedTicket) return;
     try {
       const res = await resolveEscalationApi(
         selectedTicket.id,
         resolutionNote || 'Issue addressed, operational verify completed.',
-        driverConfirmed
+        driverConfirmed,
+        {
+          releaseMaintenanceVehicle: releaseMaintenanceCheck,
+          releaseSwapVehicle: releaseSwapCheck
+        }
       );
       if (res && res.success) {
-        showToast(`✓ Ticket ${selectedTicket.id} marked as Resolved.`);
+        showToast(`✓ ${res.message || `Ticket ${selectedTicket.id} marked as Resolved.`}`);
         setIsResolving(false);
         setResolutionNote('');
         await loadData();
       }
     } catch (err) {
       showToast(`Error: ${err.message}`);
+    }
+  };
+
+  const handleSendToMaintenance = async () => {
+    if (!selectedTicket) return;
+    try {
+      setMaintSubmitting(true);
+      const res = await sendEscalationToMaintenanceApi(selectedTicket.id, {
+        severity: maintSeverity,
+        estimatedDays: Number(maintEstimatedDays) || 1,
+        workshop: maintWorkshop || 'Sikhar Central Hub Workshop'
+      });
+      if (res && res.success) {
+        showToast(`✓ ${res.message}`);
+        await loadData();
+        if (res.ticket) setSelectedTicket(res.ticket);
+      }
+    } catch (err) {
+      showToast(`Error: ${err.message}`);
+    } finally {
+      setMaintSubmitting(false);
+    }
+  };
+
+  const handleAssignSwapVehicle = async () => {
+    if (!selectedTicket || !swapSelectedPlate) {
+      showToast('⚠️ Please pick a free replacement car first.');
+      return;
+    }
+    try {
+      setSwapSubmitting(true);
+      const res = await swapEscalationVehicleApi(selectedTicket.id, {
+        swapRegistration: swapSelectedPlate,
+        durationDays: Number(swapDurationDays) || 1
+      });
+      if (res && res.success) {
+        showToast(`✓ ${res.message}`);
+        await loadData();
+        if (res.ticket) setSelectedTicket(res.ticket);
+      }
+    } catch (err) {
+      showToast(`Error: ${err.message}`);
+    } finally {
+      setSwapSubmitting(false);
     }
   };
 
@@ -580,6 +641,497 @@ export default function EscalationMasterPage({ onNavigate, onBackToDashboard }) 
     );
   };
 
+  if (selectedTicket) {
+    const isResolved = selectedTicket.status === 'Resolved' || selectedTicket.status === 'Closed';
+    return (
+      <div className="escalation-master-stage">
+        {toastMessage && (
+          <div className="sikhar-toast-notification">
+            <span>{toastMessage}</span>
+            <button onClick={() => setToastMessage(null)}>×</button>
+          </div>
+        )}
+
+        {/* Top Back & Action Bar */}
+        <div style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '12px',
+          marginBottom: '18px',
+          background: '#ffffff',
+          border: '1px solid #e2e8f0',
+          borderRadius: '12px',
+          padding: '14px 18px'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => { setSelectedTicket(null); setIsResolving(false); }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', borderRadius: '8px' }}
+            >
+              <ArrowLeft size={14} />
+              <span>Back to Escalations</span>
+            </button>
+            <h1 style={{ margin: 0, fontSize: '19px', fontWeight: 850, color: '#0f172a' }}>
+              {selectedTicket.id} · {selectedTicket.category}
+            </h1>
+            {renderStatusBadge(selectedTicket.status)}
+            {selectedTicket.maintenanceState?.active && (
+              <span style={{
+                fontSize: '11.5px',
+                fontWeight: 800,
+                background: '#fef3c7',
+                color: '#b45309',
+                border: '1px solid #fcd34d',
+                padding: '3px 10px',
+                borderRadius: '999px'
+              }}>
+                In {selectedTicket.maintenanceState.severity} Maintenance
+              </span>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            {selectedTicket.status === 'Open' && (
+              <button type="button" className="btn small" onClick={() => handleStatusChange('In Review')}>
+                Mark In Review
+              </button>
+            )}
+            {!isResolved && !isResolving && (
+              <button type="button" className="btn primary small" onClick={() => setIsResolving(true)}>
+                Resolve Ticket ✓
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Simple Summary Strip */}
+        <div style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+          gap: '12px',
+          marginBottom: '16px'
+        }}>
+          <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '14px 16px' }}>
+            <div style={{ fontSize: '11px', fontWeight: 750, color: '#64748b', textTransform: 'uppercase' }}>Driver</div>
+            <div style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a', marginTop: '4px' }}>{selectedTicket.driver}</div>
+            <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>{selectedTicket.driverPhone || '—'}</div>
+          </div>
+
+          <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '14px 16px' }}>
+            <div style={{ fontSize: '11px', fontWeight: 750, color: '#64748b', textTransform: 'uppercase' }}>Vehicle</div>
+            <div style={{ fontSize: '15px', fontWeight: 850, color: '#0f172a', marginTop: '4px' }}>{selectedTicket.vehicle || '—'}</div>
+            <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>{selectedTicket.vehicleModel || 'Fleet Vehicle'}</div>
+          </div>
+
+          <div style={{ background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '14px 16px' }}>
+            <div style={{ fontSize: '11px', fontWeight: 750, color: '#64748b', textTransform: 'uppercase' }}>Reported On</div>
+            <div style={{ fontSize: '15px', fontWeight: 800, color: '#0f172a', marginTop: '4px' }}>
+              {new Date(selectedTicket.createdAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+            </div>
+            <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>{selectedTicket.source || 'Driver App SOS'}</div>
+          </div>
+        </div>
+
+        {/* Reported Problem Card */}
+        <div style={{
+          background: '#ffffff',
+          border: '1px solid #e2e8f0',
+          borderRadius: '12px',
+          padding: '16px 18px',
+          marginBottom: '16px'
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+            <span style={{ fontSize: '11.5px', fontWeight: 800, color: '#64748b', textTransform: 'uppercase' }}>
+              Driver Issue / Problem Description
+            </span>
+            {selectedTicket.location && (
+              <span style={{ fontSize: '12px', color: '#64748b' }}>📍 {selectedTicket.location}</span>
+            )}
+          </div>
+          <div style={{ fontSize: '14px', fontWeight: 600, color: '#0f172a', lineHeight: 1.55 }}>
+            {selectedTicket.problem}
+          </div>
+        </div>
+
+        {/* Maintenance & Replacement Car Controls */}
+        <div style={{
+          background: '#ffffff',
+          border: '1px solid #e2e8f0',
+          borderRadius: '12px',
+          padding: '18px 20px',
+          marginBottom: '16px'
+        }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '14px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Wrench size={17} color="#0f172a" />
+              <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 850, color: '#0f172a' }}>
+                Maintenance &amp; Replacement Car
+              </h2>
+            </div>
+            <span style={{ fontSize: '12px', color: '#64748b' }}>
+              Vehicle remains in Maintenance until this ticket is resolved
+            </span>
+          </div>
+
+          {selectedTicket.maintenanceState?.active && (
+            <div style={{
+              background: '#fffbeb',
+              border: '1px solid #fcd34d',
+              borderRadius: '10px',
+              padding: '11px 14px',
+              marginBottom: '12px',
+              fontSize: '13px',
+              color: '#92400e',
+              display: 'flex',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '8px'
+            }}>
+              <div>
+                <strong>{selectedTicket.vehicle}</strong> is in <strong>{selectedTicket.maintenanceState.severity} Maintenance</strong> at{' '}
+                <strong>{selectedTicket.maintenanceState.workshop}</strong> ({selectedTicket.maintenanceState.estimatedDays} day(s) · expected return{' '}
+                <strong>{selectedTicket.maintenanceState.expectedReturnDate}</strong>)
+              </div>
+              <span style={{ fontWeight: 800 }}>Job: {selectedTicket.maintenanceState.jobCardId}</span>
+            </div>
+          )}
+
+          {selectedTicket.swapAssignment?.active && (
+            <div style={{
+              background: '#ecfdf5',
+              border: '1px solid #6ee7b7',
+              borderRadius: '10px',
+              padding: '11px 14px',
+              marginBottom: '12px',
+              fontSize: '13px',
+              color: '#065f46',
+              display: 'flex',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '8px'
+            }}>
+              <div>
+                Replacement car assigned: <strong>{selectedTicket.swapAssignment.vehicleRegistration}</strong> ({selectedTicket.swapAssignment.vehicleModel})
+                <div style={{ fontSize: '11.5px', color: '#047857', marginTop: '2px' }}>
+                  Active lease &amp; daily invoices continue continuously{selectedTicket.swapAssignment.activeLeaseNumber ? ` (${selectedTicket.swapAssignment.activeLeaseNumber})` : ''}.
+                </div>
+              </div>
+              <div style={{ fontWeight: 800 }}>
+                Driver using free car: Day {selectedTicket.swapAssignment.daysUsed || 1} of {selectedTicket.swapAssignment.durationDays} ({selectedTicket.swapAssignment.startDate} to {selectedTicket.swapAssignment.endDate})
+              </div>
+            </div>
+          )}
+
+          {!isResolved && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '16px' }}>
+              {/* Left: Admin selects Minor or Major & sends to Maintenance */}
+              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '14px' }}>
+                <div style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', marginBottom: '10px' }}>
+                  1. Select Maintenance Type ({selectedTicket.vehicle || 'Vehicle'})
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '12px' }}>
+                  {[
+                    { key: 'Minor', label: 'Minor Maintenance', sub: 'Quick repair / same day' },
+                    { key: 'Major', label: 'Major Maintenance', sub: '2–3+ days · needs swap' }
+                  ].map((opt) => {
+                    const active = maintSeverity === opt.key;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        onClick={() => {
+                          setMaintSeverity(opt.key);
+                          setMaintEstimatedDays(opt.key === 'Major' ? 3 : 1);
+                          if (opt.key === 'Major') setSwapDurationDays(3);
+                        }}
+                        style={{
+                          textAlign: 'left',
+                          padding: '9px 10px',
+                          borderRadius: '8px',
+                          cursor: 'pointer',
+                          border: active ? (opt.key === 'Major' ? '1.5px solid #dc2626' : '1.5px solid #1d4ed8') : '1px solid #cbd5e1',
+                          background: active ? (opt.key === 'Major' ? '#fef2f2' : '#eff6ff') : '#ffffff'
+                        }}
+                      >
+                        <div style={{ fontSize: '12.5px', fontWeight: 800, color: active ? (opt.key === 'Major' ? '#b91c1c' : '#1d4ed8') : '#0f172a' }}>
+                          {opt.label}
+                        </div>
+                        <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>{opt.sub}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '100px 1fr', gap: '8px', marginBottom: '12px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>Est. Days</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="60"
+                      value={maintEstimatedDays}
+                      onChange={(e) => setMaintEstimatedDays(e.target.value)}
+                      style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box', background: '#ffffff' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>Workshop</label>
+                    <input
+                      type="text"
+                      value={maintWorkshop}
+                      onChange={(e) => setMaintWorkshop(e.target.value)}
+                      style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box', background: '#ffffff' }}
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  className="btn small"
+                  disabled={maintSubmitting}
+                  onClick={handleSendToMaintenance}
+                  style={{
+                    width: '100%',
+                    justifyContent: 'center',
+                    background: '#d97706',
+                    color: '#ffffff',
+                    borderColor: '#b45309',
+                    padding: '9px 12px',
+                    fontSize: '12.5px',
+                    fontWeight: 750
+                  }}
+                >
+                  {maintSubmitting ? 'Updating...' : (selectedTicket.maintenanceState?.active ? 'Update Maintenance Details' : 'Send Vehicle to Maintenance')}
+                </button>
+              </div>
+
+              {/* Right: Swap Free Car */}
+              <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '14px' }}>
+                <div style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a', marginBottom: '4px' }}>
+                  2. Swap Free Unassigned Car ({availableSwapVehicles.length} free)
+                </div>
+                <div style={{ fontSize: '11.5px', color: '#64748b', marginBottom: '12px' }}>
+                  Only unassigned free cars are shown. Driver&apos;s lease &amp; daily invoices continue continuously.
+                </div>
+
+                <div style={{ marginBottom: '12px' }}>
+                  <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>
+                    Search &amp; Select Free Vehicle
+                  </label>
+                  <div style={{ position: 'relative', marginBottom: '8px' }}>
+                    <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+                    <input
+                      type="text"
+                      placeholder="Search vehicle no. or model (e.g. 7335, DL52, WagonR)..."
+                      value={swapSearchQuery}
+                      onChange={(e) => setSwapSearchQuery(e.target.value)}
+                      style={{
+                        width: '100%',
+                        padding: '8px 28px 8px 30px',
+                        borderRadius: '8px',
+                        border: '1px solid #cbd5e1',
+                        fontSize: '12.5px',
+                        background: '#ffffff',
+                        boxSizing: 'border-box'
+                      }}
+                    />
+                    {swapSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSwapSearchQuery('')}
+                        style={{
+                          position: 'absolute',
+                          right: '8px',
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          border: 'none',
+                          background: 'transparent',
+                          color: '#64748b',
+                          cursor: 'pointer',
+                          fontSize: '13px',
+                          padding: 0
+                        }}
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+
+                  {(() => {
+                    const q = swapSearchQuery.trim().toLowerCase();
+                    const baseList =
+                      selectedTicket.swapAssignment?.active &&
+                      !availableSwapVehicles.some((v) => v.registration === selectedTicket.swapAssignment.vehicleRegistration)
+                        ? [
+                            {
+                              id: 'current-swap',
+                              registration: selectedTicket.swapAssignment.vehicleRegistration,
+                              model: selectedTicket.swapAssignment.vehicleModel,
+                              type: selectedTicket.swapAssignment.vehicleType || 'EV',
+                              isCurrentSwap: true
+                            },
+                            ...availableSwapVehicles
+                          ]
+                        : availableSwapVehicles;
+                    const filteredList = q
+                      ? baseList.filter(
+                          (v) =>
+                            String(v.registration || '').toLowerCase().includes(q) ||
+                            String(v.model || '').toLowerCase().includes(q) ||
+                            String(v.type || '').toLowerCase().includes(q)
+                        )
+                      : baseList;
+
+                    return (
+                      <div style={{
+                        maxHeight: '165px',
+                        overflowY: 'auto',
+                        border: '1px solid #cbd5e1',
+                        borderRadius: '8px',
+                        background: '#ffffff'
+                      }}>
+                        {filteredList.length === 0 ? (
+                          <div style={{ padding: '12px', textAlign: 'center', fontSize: '12px', color: '#64748b' }}>
+                            No free unassigned vehicle matches &ldquo;{swapSearchQuery}&rdquo;
+                          </div>
+                        ) : (
+                          filteredList.map((v) => {
+                            const selected = swapSelectedPlate === v.registration;
+                            return (
+                              <button
+                                key={v.id || v.registration}
+                                type="button"
+                                onClick={() => setSwapSelectedPlate(v.registration)}
+                                style={{
+                                  width: '100%',
+                                  textAlign: 'left',
+                                  padding: '8px 10px',
+                                  border: 'none',
+                                  borderBottom: '1px solid #f1f5f9',
+                                  background: selected ? '#ecfdf5' : '#ffffff',
+                                  cursor: 'pointer',
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  gap: '8px'
+                                }}
+                              >
+                                <div>
+                                  <span style={{ fontWeight: 800, fontSize: '12.5px', color: selected ? '#065f46' : '#0f172a' }}>
+                                    {v.registration}
+                                  </span>
+                                  <span style={{ fontSize: '11.5px', color: '#64748b', marginLeft: '6px' }}>
+                                    {v.model} ({v.type})
+                                  </span>
+                                </div>
+                                {selected ? (
+                                  <span style={{ fontSize: '11px', fontWeight: 800, color: '#059669' }}>✓ Selected</span>
+                                ) : v.isCurrentSwap ? (
+                                  <span style={{ fontSize: '10.5px', fontWeight: 700, color: '#0369a1' }}>Active Swap</span>
+                                ) : null}
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '100px 1fr', gap: '8px', alignItems: 'end' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: '#475569', marginBottom: '4px' }}>Swap Days</label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="60"
+                      value={swapDurationDays}
+                      onChange={(e) => setSwapDurationDays(e.target.value)}
+                      style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box', background: '#ffffff' }}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="btn small"
+                    disabled={swapSubmitting || !swapSelectedPlate}
+                    onClick={handleAssignSwapVehicle}
+                    style={{
+                      justifyContent: 'center',
+                      background: '#059669',
+                      color: '#ffffff',
+                      borderColor: '#047857',
+                      padding: '9px 12px',
+                      fontSize: '12.5px',
+                      fontWeight: 750,
+                      opacity: (!swapSelectedPlate || swapSubmitting) ? 0.6 : 1
+                    }}
+                  >
+                    {swapSubmitting ? 'Swapping...' : (selectedTicket.swapAssignment?.active ? 'Update Swap Car' : 'Assign Swap Car →')}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Inline Resolve Section */}
+        {isResolving && !isResolved && (
+          <div style={{
+            background: '#f0fdf4',
+            border: '1px solid #86efac',
+            borderRadius: '12px',
+            padding: '16px 18px',
+            marginBottom: '16px'
+          }}>
+            <h3 style={{ margin: '0 0 10px', color: '#166534', fontSize: '14px', fontWeight: 800 }}>
+              Resolve Ticket &amp; Release Vehicle
+            </h3>
+            <textarea
+              style={{ width: '100%', minHeight: '64px', padding: '10px', borderRadius: '8px', border: '1px solid #bbf7d0', font: 'inherit', fontSize: '13px', boxSizing: 'border-box', background: '#ffffff' }}
+              placeholder="Write resolution note (e.g. Repair completed, vehicle returned to driver)..."
+              value={resolutionNote}
+              onChange={(e) => setResolutionNote(e.target.value)}
+            />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', margin: '10px 0' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', cursor: 'pointer', fontWeight: 600 }}>
+                <input type="checkbox" checked={driverConfirmed} onChange={(e) => setDriverConfirmed(e.target.checked)} />
+                Driver confirmed resolution
+              </label>
+              {(selectedTicket.maintenanceState?.active || selectedTicket.swapAssignment?.active) && (
+                <div style={{ fontSize: '12px', fontWeight: 700, color: '#065f46', background: '#dcfce7', padding: '8px 10px', borderRadius: '8px' }}>
+                  ✓ Resolving will automatically assign previous vehicle <strong>{selectedTicket.vehicle}</strong> back to <strong>{selectedTicket.driver}</strong>
+                  {selectedTicket.swapAssignment?.active ? ` and return swap vehicle ${selectedTicket.swapAssignment.vehicleRegistration} to the Free Pool` : ''}.
+                </div>
+              )}
+              {selectedTicket.maintenanceState?.active && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', cursor: 'pointer', fontWeight: 700, color: '#92400e' }}>
+                  <input type="checkbox" checked={releaseMaintenanceCheck} onChange={(e) => setReleaseMaintenanceCheck(e.target.checked)} />
+                  Auto-assign {selectedTicket.vehicle} back to {selectedTicket.driver} &amp; clear Workshop lock
+                </label>
+              )}
+              {selectedTicket.swapAssignment?.active && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', cursor: 'pointer', fontWeight: 700, color: '#065f46' }}>
+                  <input type="checkbox" checked={releaseSwapCheck} onChange={(e) => setReleaseSwapCheck(e.target.checked)} />
+                  Return swap vehicle {selectedTicket.swapAssignment.vehicleRegistration} back to Free Pool ({selectedTicket.swapAssignment.daysUsed || 1} day(s) used)
+                </label>
+              )}
+            </div>
+            <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+              <button type="button" className="btn small" onClick={() => setIsResolving(false)}>Cancel</button>
+              <button type="button" className="btn small green" onClick={handleResolveTicket}>Confirm &amp; Close Ticket</button>
+            </div>
+          </div>
+        )}
+
+        {/* Inline Resolve Section end */}
+      </div>
+    );
+  }
+
   return (
     <div className="escalation-master-stage">
       {/* Toast Notification */}
@@ -652,8 +1204,8 @@ export default function EscalationMasterPage({ onNavigate, onBackToDashboard }) 
         </div>
 
         <div
-          className="esc-kpi-card"
-          onClick={() => { setStatusFilter('all'); setSearchQuery('breached'); }}
+          className={`esc-kpi-card ${slaBreachedFilter ? 'active-filter' : ''}`}
+          onClick={() => { setStatusFilter('all'); setSlaBreachedFilter(prev => !prev); }}
         >
           <div className="esc-kpi-top">
             <span className="esc-kpi-label">SLA BREACHED</span>
@@ -721,7 +1273,9 @@ export default function EscalationMasterPage({ onNavigate, onBackToDashboard }) 
                 onChange={(e) => setCategoryFilter(e.target.value)}
               >
                 <option value="all">All Categories</option>
+                <option value="Vehicle Maintenance / Repair">Vehicle Maintenance / Repair</option>
                 <option value="Vehicle Breakdown">Vehicle Breakdown</option>
+                <option value="Vehicle Mechanical / Battery">Vehicle Mechanical / Battery</option>
                 <option value="Wallet / Deduction">Wallet / Deduction</option>
                 <option value="Payment / Earnings">Payment / Earnings</option>
                 <option value="Driver Safety">Driver Safety</option>
@@ -734,7 +1288,7 @@ export default function EscalationMasterPage({ onNavigate, onBackToDashboard }) 
               <ChevronDown size={13} className="esc-select-arrow" />
             </div>
 
-            {(searchQuery || statusFilter !== 'all' || priorityFilter !== 'all' || categoryFilter !== 'all') && (
+            {(searchQuery || statusFilter !== 'all' || priorityFilter !== 'all' || categoryFilter !== 'all' || slaBreachedFilter) && (
               <button
                 className="btn small"
                 onClick={() => {
@@ -742,6 +1296,7 @@ export default function EscalationMasterPage({ onNavigate, onBackToDashboard }) 
                   setStatusFilter('all');
                   setPriorityFilter('all');
                   setCategoryFilter('all');
+                  setSlaBreachedFilter(false);
                 }}
                 style={{
                   fontSize: '11px',
@@ -851,6 +1406,36 @@ export default function EscalationMasterPage({ onNavigate, onBackToDashboard }) 
                       <div className="model-text" title={ticket.vehicleModel || 'TATA TIGOR EV'}>
                         {ticket.vehicleModel || 'TATA TIGOR EV'}
                       </div>
+                      {ticket.maintenanceState?.active && (
+                        <div style={{
+                          marginTop: '4px',
+                          display: 'inline-block',
+                          fontSize: '10px',
+                          fontWeight: 800,
+                          background: '#fef3c7',
+                          color: '#b45309',
+                          border: '1px solid #fcd34d',
+                          padding: '1px 6px',
+                          borderRadius: '4px'
+                        }}>
+                          🔧 In {ticket.maintenanceState.severity} Maint. ({ticket.maintenanceState.estimatedDays}d)
+                        </div>
+                      )}
+                      {ticket.swapAssignment?.active && (
+                        <div style={{
+                          marginTop: '3px',
+                          display: 'inline-block',
+                          fontSize: '10px',
+                          fontWeight: 800,
+                          background: '#dcfce7',
+                          color: '#15803d',
+                          border: '1px solid #86efac',
+                          padding: '1px 6px',
+                          borderRadius: '4px'
+                        }}>
+                          🚗 Swap: {ticket.swapAssignment.vehicleRegistration} · Day {ticket.swapAssignment.daysUsed || 1}/{ticket.swapAssignment.durationDays}
+                        </div>
+                      )}
                     </td>
 
                     {/* Category Cell */}
@@ -869,6 +1454,16 @@ export default function EscalationMasterPage({ onNavigate, onBackToDashboard }) 
                       >
                         {ticket.category}
                       </span>
+                      {ticket.maintenanceType && (
+                        <div style={{
+                          marginTop: '4px',
+                          fontSize: '10px',
+                          fontWeight: 800,
+                          color: ticket.maintenanceType === 'Major' ? '#b91c1c' : '#1d4ed8'
+                        }}>
+                          {ticket.maintenanceType} Issue
+                        </div>
+                      )}
                     </td>
 
                     {/* Priority Cell */}
@@ -962,387 +1557,7 @@ export default function EscalationMasterPage({ onNavigate, onBackToDashboard }) 
       </div>
 
       {/* ========================================================
-          6. DETAILED TICKET VIEW MODAL
-          ======================================================== */}
-      {selectedTicket && (
-        <div className="modalback" onClick={() => setSelectedTicket(null)}>
-          <div
-            className="modal"
-            style={{ width: 'min(900px, 94vw)', borderRadius: '14px' }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button className="close" onClick={() => setSelectedTicket(null)}>×</button>
-
-            {/* Ticket Header */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
-              <span style={{ color: '#ef3340', display: 'flex' }}><AlertTriangle size={20} /></span>
-              <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 850 }}>
-                {selectedTicket.id} · {selectedTicket.category}
-              </h2>
-              {renderPriorityBadge(selectedTicket.priority)}
-              {renderStatusBadge(selectedTicket.status)}
-            </div>
-
-            <div className="statusbar" style={{ marginTop: '10px', marginBottom: '16px' }}>
-              <span className={`dot ${selectedTicket.status === 'Resolved' ? 'good' : ''}`}></span>
-              <b>{selectedTicket.priority} Resolution Track · SLA: {selectedTicket.sla}</b>
-              <span className="tagline">
-                Owner: {selectedTicket.owner} ({selectedTicket.team}) · Reported: {new Date(selectedTicket.createdAt).toLocaleDateString('en-GB')}
-              </span>
-            </div>
-
-            {/* Problem & Impact Details Box (Crucial User Requirement) */}
-            <div
-              style={{
-                background: '#fff8f8',
-                border: '1.5px solid #fed7d7',
-                borderRadius: '10px',
-                padding: '14px 16px',
-                marginBottom: '16px'
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-                <span style={{ color: '#e53e3e', fontWeight: 800, fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                  PROBLEM STATEMENT &amp; OPERATIONAL ISSUE DETAILS
-                </span>
-                {selectedTicket.location && (
-                  <span style={{ marginLeft: 'auto', fontSize: '11px', color: '#718096', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    <MapPin size={12} /> {selectedTicket.location}
-                  </span>
-                )}
-              </div>
-              <div style={{ fontSize: '13px', fontWeight: 600, color: '#1a202c', lineHeight: 1.5 }}>
-                {selectedTicket.problem}
-              </div>
-              {selectedTicket.impact && (
-                <div style={{ marginTop: '8px', fontSize: '12px', color: '#c53030' }}>
-                  <strong>Operational Impact:</strong> {selectedTicket.impact}
-                </div>
-              )}
-            </div>
-
-            {/* Split Details: Escalation Journey (Left) vs Associated Records (Right) */}
-            <div className="grid2" style={{ gap: '14px', marginTop: 0 }}>
-              {/* Left Column: 4-Stage Escalation Journey */}
-              <div className="panel" style={{ padding: '14px', borderRadius: '10px' }}>
-                <h3 style={{ fontSize: '12px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', margin: '0 0 12px' }}>
-                  ESCALATION JOURNEY (BLUEPRINT STEPS)
-                </h3>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  {(selectedTicket.journey || [
-                    { step: 1, title: 'Raise and triage', desc: 'Driver or staff records category, description, priority, evidence and location.', status: 'completed' },
-                    { step: 2, title: 'Assign and respond', desc: 'Route to operations, maintenance, finance or support; start response clocks.', status: 'completed' },
-                    { step: 3, title: 'Investigate and act', desc: 'Add notes; link vehicle, lease, invoice, job card or charging session.', status: 'in_progress' },
-                    { step: 4, title: 'Resolve, confirm and close', desc: 'Record outcome and required driver confirmation; retain audit history.', status: 'pending' }
-                  ]).map((j) => (
-                    <div
-                      key={j.step}
-                      style={{
-                        padding: '10px 12px',
-                        borderRadius: '8px',
-                        border: '1px solid #e2e8f0',
-                        background: j.status === 'completed' ? '#f0fdf4' : j.status === 'in_progress' ? '#eff6ff' : '#f8fafc'
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <span style={{ fontWeight: 750, fontSize: '11px', color: '#0f172a' }}>
-                          Step {j.step} · {j.title}
-                        </span>
-                        <span
-                          className={`pill ${
-                            j.status === 'completed'
-                              ? 'green'
-                              : j.status === 'in_progress'
-                              ? 'blue'
-                              : 'orange'
-                          }`}
-                        >
-                          {j.status === 'completed' ? '✓ Completed' : j.status === 'in_progress' ? 'In Progress' : 'Pending'}
-                        </span>
-                      </div>
-                      <div style={{ fontSize: '10.5px', color: '#64748b', marginTop: '4px', lineHeight: 1.35 }}>
-                        {j.desc}
-                      </div>
-                      {j.timestamp && j.timestamp !== 'Pending' && (
-                        <div style={{ fontSize: '9.5px', color: '#94a3b8', marginTop: '4px' }}>
-                          Recorded: {j.timestamp} {j.actor ? `by ${j.actor}` : ''}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* Right Column: Ticket Info & Linked Records */}
-              <div className="panel" style={{ padding: '14px', borderRadius: '10px' }}>
-                <h3 style={{ fontSize: '12px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', margin: '0 0 10px' }}>
-                  ASSOCIATED RECORDS &amp; ACTORS
-                </h3>
-
-                <div className="row">
-                  <span style={{ color: '#64748b' }}>Driver</span>
-                  <div style={{ textAlign: 'right' }}>
-                    <b>{selectedTicket.driver}</b>
-                    <div style={{ fontSize: '10px', color: '#64748b' }}>{selectedTicket.driverPhone}</div>
-                  </div>
-                </div>
-
-                <div className="row">
-                  <span style={{ color: '#64748b' }}>Vehicle</span>
-                  <div style={{ textAlign: 'right' }}>
-                    <b>{selectedTicket.vehicle}</b>
-                    <div style={{ fontSize: '10px', color: '#64748b' }}>{selectedTicket.vehicleModel}</div>
-                  </div>
-                </div>
-
-                <div className="row">
-                  <span style={{ color: '#64748b' }}>Assigned Owner</span>
-                  <b>{selectedTicket.owner} ({selectedTicket.team})</b>
-                </div>
-
-                <div className="row">
-                  <span style={{ color: '#64748b' }}>Ticket Source</span>
-                  <span>{selectedTicket.source || 'Driver App'}</span>
-                </div>
-
-                {/* Linked Records & Platform Connections */}
-                <div className="esc-cross-links-box">
-                  <div style={{ fontSize: '10.5px', color: '#475569', textTransform: 'uppercase', fontWeight: 800, letterSpacing: '0.05em', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                    <Activity size={13} style={{ color: '#1769ff' }} />
-                    <span>CROSS-MODULE ACTIONS &amp; PLATFORM SHORTCUTS</span>
-                  </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
-                    {(selectedTicket.category === 'Vehicle Breakdown' || selectedTicket.category === 'Maintenance') && (
-                      <button
-                        type="button"
-                        className="esc-cross-btn primary"
-                        onClick={() => onNavigate && onNavigate('maintenance')}
-                        title="Open Maintenance & Job Cards"
-                      >
-                        <Wrench size={13} />
-                        <span>Open Maintenance Job Cards →</span>
-                      </button>
-                    )}
-                    {(selectedTicket.category === 'Wallet / Deduction' || selectedTicket.category === 'Payment / Earnings') && (
-                      <button
-                        type="button"
-                        className="esc-cross-btn primary"
-                        onClick={() => onNavigate && onNavigate('wallet')}
-                        title="Open Driver Wallet Health"
-                      >
-                        <Wallet size={13} />
-                        <span>Inspect Driver Wallet Health →</span>
-                      </button>
-                    )}
-                    {selectedTicket.category === 'Vehicle Assignment' && (
-                      <button
-                        type="button"
-                        className="esc-cross-btn primary"
-                        onClick={() => onNavigate && onNavigate('vehicle-assignments')}
-                        title="Open Vehicle Assignments"
-                      >
-                        <Car size={13} />
-                        <span>Manage Vehicle Assignment →</span>
-                      </button>
-                    )}
-                    {selectedTicket.category === 'Driver Safety' && (
-                      <button
-                        type="button"
-                        className="esc-cross-btn primary"
-                        onClick={() => onNavigate && onNavigate('drivers')}
-                        title="Open Driver Control Tower"
-                      >
-                        <Shield size={13} />
-                        <span>Open Driver Safety Profile →</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="esc-cross-btn"
-                      onClick={() => onNavigate && onNavigate('fleet')}
-                      title="Open Fleet Control Tower"
-                    >
-                      <Truck size={13} />
-                      <span>Fleet Control Tower</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="esc-cross-btn"
-                      onClick={() => onNavigate && onNavigate('vehicles')}
-                      title="Open Vehicle Master"
-                    >
-                      <Car size={13} />
-                      <span>Vehicle Master ({selectedTicket.vehicle})</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="esc-cross-btn"
-                      onClick={() => onNavigate && onNavigate('drivers')}
-                      title="Open Driver Profile"
-                    >
-                      <Users size={13} />
-                      <span>Driver Profile ({selectedTicket.driver})</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="esc-cross-btn"
-                      onClick={() => onNavigate && onNavigate('invoices')}
-                      title="View Rental Invoices"
-                    >
-                      <Receipt size={13} />
-                      <span>Rental Invoices</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="esc-cross-btn"
-                      onClick={() => onNavigate && onNavigate('bookings')}
-                      title="View Bookings & Leases"
-                    >
-                      <FileText size={13} />
-                      <span>Bookings &amp; Leases</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Real-Time Driver & Admin Chat System with Voice Notes */}
-            <EscalationChatSection
-              ticket={selectedTicket}
-              onTicketUpdated={(updatedTicket) => {
-                setSelectedTicket(updatedTicket);
-                loadData();
-              }}
-            />
-
-            {/* Audit Trail & Investigation Timeline */}
-            <div className="panel" style={{ marginTop: '14px', padding: '14px', borderRadius: '10px' }}>
-              <h3 style={{ fontSize: '12px', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em', margin: '0 0 10px' }}>
-                AUDIT TRAIL &amp; INVESTIGATION NOTES
-              </h3>
-
-              <div style={{ display: 'flex', gap: '8px', marginBottom: '14px' }}>
-                <input
-                  type="text"
-                  className="search"
-                  placeholder="Type an investigation update or action note..."
-                  value={newNoteText}
-                  onChange={(e) => setNewNoteText(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && handleAddNote()}
-                  style={{ flex: 1, borderRadius: '8px' }}
-                />
-                <button
-                  className="btn primary small"
-                  onClick={handleAddNote}
-                  disabled={isSubmittingNote || !newNoteText.trim()}
-                  style={{ borderRadius: '8px' }}
-                >
-                  {isSubmittingNote ? 'Saving...' : 'Add Note'}
-                </button>
-              </div>
-
-              <div style={{ maxHeight: '180px', overflowY: 'auto' }}>
-                {(selectedTicket.timeline || []).map((entry, idx) => (
-                  <div
-                    key={idx}
-                    style={{
-                      padding: '8px 10px',
-                      borderBottom: '1px solid #f1f5f9',
-                      fontSize: '11px',
-                      display: 'flex',
-                      gap: '12px',
-                      alignItems: 'flex-start'
-                    }}
-                  >
-                    <span style={{ color: '#94a3b8', minWidth: '110px', flexShrink: 0, fontSize: '10px' }}>
-                      {entry.time}
-                    </span>
-                    <div>
-                      <strong style={{ color: '#0f172a' }}>{entry.user}: </strong>
-                      <span style={{ color: '#334155' }}>{entry.text}</span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Resolution Form (if resolving) */}
-            {isResolving && (
-              <div
-                style={{
-                  background: '#f0fdf4',
-                  border: '1.5px solid #bbf7d0',
-                  borderRadius: '10px',
-                  padding: '14px',
-                  marginTop: '14px'
-                }}
-              >
-                <h4 style={{ margin: '0 0 8px', color: '#166534', fontSize: '13px', fontWeight: 800 }}>
-                  Record Final Resolution &amp; Confirmation
-                </h4>
-                <div className="field">
-                  <label>Resolution Outcome &amp; Actions Taken *</label>
-                  <textarea
-                    style={{ width: '100%', minHeight: '60px', padding: '8px', borderRadius: '6px', border: '1px solid #bbf7d0', font: 'inherit', fontSize: '12px' }}
-                    placeholder="Describe how the problem was resolved (e.g. Tow truck delivered vehicle to workshop, replacement arranged, credit applied)..."
-                    value={resolutionNote}
-                    onChange={(e) => setResolutionNote(e.target.value)}
-                  />
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', margin: '8px 0' }}>
-                  <input
-                    type="checkbox"
-                    id="driverConfirmCheck"
-                    checked={driverConfirmed}
-                    onChange={(e) => setDriverConfirmed(e.target.checked)}
-                  />
-                  <label htmlFor="driverConfirmCheck" style={{ fontSize: '11px', cursor: 'pointer', fontWeight: 600 }}>
-                    Driver confirmation received and verified
-                  </label>
-                </div>
-                <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end', marginTop: '10px' }}>
-                  <button className="btn small" onClick={() => setIsResolving(false)}>
-                    Cancel
-                  </button>
-                  <button className="btn small green" onClick={handleResolveTicket}>
-                    Confirm &amp; Close Ticket
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Modal Actions Footer */}
-            <div className="modal-foot" style={{ marginTop: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div style={{ display: 'flex', gap: '8px' }}>
-                {selectedTicket.status !== 'In Review' && selectedTicket.status !== 'Resolved' && (
-                  <button className="btn small" onClick={() => handleStatusChange('In Review')}>
-                    Mark In Review
-                  </button>
-                )}
-                {selectedTicket.status !== 'Waiting for Driver' && selectedTicket.status !== 'Resolved' && (
-                  <button className="btn small" onClick={() => handleStatusChange('Waiting for Driver')}>
-                    Wait for Driver
-                  </button>
-                )}
-              </div>
-
-              <div style={{ display: 'flex', gap: '8px' }}>
-                <button className="btn" onClick={() => setSelectedTicket(null)}>
-                  Close Window
-                </button>
-                {selectedTicket.status !== 'Resolved' && selectedTicket.status !== 'Closed' && !isResolving && (
-                  <button className="btn primary" onClick={() => setIsResolving(true)}>
-                    Resolve Ticket →
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ========================================================
-          7. CREATE ESCALATION MODAL
+          6. CREATE ESCALATION MODAL
           ======================================================== */}
       {isCreateModalOpen && (
         <div className="modalback" onClick={() => setIsCreateModalOpen(false)}>

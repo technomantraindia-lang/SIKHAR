@@ -14,10 +14,10 @@ import {
   Shield,
   CreditCard,
   Car,
-  AlertTriangle,
   Receipt
 } from '../common/Icons';
 import { fetchDriverProfileApi } from '../../services/api';
+import { DriverLangProvider, useDriverLang } from './driverI18n';
 
 const DRIVER_ROUTES = new Set([
   'overview',
@@ -45,6 +45,15 @@ function getInitialDriverRoute(driver) {
 }
 
 export default function DriverPortalShell({ user, onLogout }) {
+  return (
+    <DriverLangProvider>
+      <DriverPortalShellInner user={user} onLogout={onLogout} />
+    </DriverLangProvider>
+  );
+}
+
+function DriverPortalShellInner({ user, onLogout }) {
+  const { t } = useDriverLang();
   const [driverUser, setDriverUser] = useState(user);
   const [activeRoute, setActiveRoute] = useState(() => getInitialDriverRoute(user));
   const [dutyStatus, setDutyStatus] = useState(user?.status || 'On Duty');
@@ -53,9 +62,9 @@ export default function DriverPortalShell({ user, onLogout }) {
   const driverRouteStorageKey = getDriverRouteStorageKey(driverUser);
 
   // Sync profile from backend
-  const refreshProfile = async () => {
+  const refreshProfile = async ({ silent = false } = {}) => {
     try {
-      setRefreshing(true);
+      if (!silent) setRefreshing(true);
       const updated = await fetchDriverProfileApi();
       if (updated) {
         setDriverUser(updated);
@@ -64,12 +73,26 @@ export default function DriverPortalShell({ user, onLogout }) {
     } catch (err) {
       console.warn('Driver profile refresh warning:', err);
     } finally {
-      setRefreshing(false);
+      if (!silent) setRefreshing(false);
     }
   };
 
   useEffect(() => {
     refreshProfile();
+  }, [activeRoute]);
+
+  useEffect(() => {
+    const handleFocusSync = () => {
+      if (document.visibilityState === 'visible') {
+        refreshProfile({ silent: true });
+      }
+    };
+    window.addEventListener('focus', handleFocusSync);
+    document.addEventListener('visibilitychange', handleFocusSync);
+    return () => {
+      window.removeEventListener('focus', handleFocusSync);
+      document.removeEventListener('visibilitychange', handleFocusSync);
+    };
   }, []);
 
   // Keep the driver portal section stable across browser refreshes. This is
@@ -93,11 +116,6 @@ export default function DriverPortalShell({ user, onLogout }) {
     const nextStatus = dutyStatus === 'On Duty' ? 'Off Duty' : 'On Duty';
     setDutyStatus(nextStatus);
     setDriverUser((prev) => ({ ...prev, status: nextStatus }));
-  };
-
-  const handleUpdateDuty = (status) => {
-    setDutyStatus(status);
-    setDriverUser((prev) => ({ ...prev, status }));
   };
 
   return (
@@ -223,11 +241,11 @@ export default function DriverPortalShell({ user, onLogout }) {
         {/* 3. Mobile Quick Bottom Navigation (Appears on touch/mobile screens) */}
         <nav className="driver-mobile-bottom-nav">
           {[
-            { id: 'overview', label: 'Home', icon: Home },
-            { id: 'kyc', label: 'Profile', icon: Shield },
-            { id: 'wallet', label: 'Wallet', icon: CreditCard },
-            { id: 'vehicle', label: 'Leases', icon: Car },
-            { id: 'invoices', label: 'Invoices', icon: Receipt }
+            { id: 'overview', label: t('home'), icon: Home },
+            { id: 'kyc', label: t('profile'), icon: Shield },
+            { id: 'wallet', label: t('wallet'), icon: CreditCard },
+            { id: 'vehicle', label: t('leasesTab'), icon: Car },
+            { id: 'invoices', label: t('invoicesTab'), icon: Receipt }
           ].map((item) => {
             const Icon = item.icon;
             const isActive = activeRoute === item.id;

@@ -223,7 +223,7 @@ export default function App() {
             />
           ) : (activeRoute === 'vehicles' || activeRoute === 'vehicle-assignments') ? (
             <VehicleManager
-              subRoute={activeRoute === 'vehicle-assignments' ? 'assignment' : 'master'}
+              subRoute="master"
               onNavigate={(target) => navigateTo(target)}
               onBackToDashboard={() => navigateTo('dashboard')}
             />

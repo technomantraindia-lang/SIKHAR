@@ -25,6 +25,7 @@ import {
   dedupeDriverTransactions
 } from './driverPortalUtils';
 import './driverPortal.css';
+import { useDriverLang } from './driverI18n';
 
 export default function DriverDashboardOverview({
   driverUser,
@@ -35,6 +36,7 @@ export default function DriverDashboardOverview({
   refreshing
 }) {
   const driver = driverUser || {};
+  const { t } = useDriverLang();
   const todayVehicle = driver.todayVehicle;
   const isTodaySwapped = Boolean(todayVehicle && todayVehicle.registration);
   const vehicle = isTodaySwapped ? todayVehicle : (driver.vehicle || {});
@@ -158,7 +160,7 @@ export default function DriverDashboardOverview({
             )}
           </div>
           <h2 className="dp-hero-title">
-            Welcome back, {driver.name || 'Driver'}
+            {t('welcomeBack')}, {driver.name || 'Driver'}
           </h2>
           <p className="dp-hero-sub">
             {activeLease
@@ -176,7 +178,7 @@ export default function DriverDashboardOverview({
             className={`dp-btn-duty ${isOnDuty ? 'is-on' : 'is-off'}`}
           >
             <span className="dp-duty-dot" />
-            <span>{dutyStatus || 'On Duty'}</span>
+            <span>{dutyStatus === 'On Duty' ? t('onDuty') : t('offDuty')}</span>
           </button>
 
           <button
@@ -185,7 +187,7 @@ export default function DriverDashboardOverview({
             className="dp-btn-glass"
           >
             <Receipt size={14} />
-            <span>Rental Invoices{pendingInvoicesCount > 0 ? ` (${pendingInvoicesCount} Due)` : ''}</span>
+            <span>{t('invoices')}{pendingInvoicesCount > 0 ? ` (${pendingInvoicesCount})` : ''}</span>
           </button>
 
           <button
@@ -201,6 +203,82 @@ export default function DriverDashboardOverview({
         </div>
       </div>
 
+      {/* Maintenance & Replacement Vehicle Banner */}
+      {(isTodaySwapped || (driver.activeMaintenanceTickets && driver.activeMaintenanceTickets.length > 0)) && (() => {
+        const maintTicket = (driver.activeMaintenanceTickets || []).find((t) => t.maintenanceState?.active || t.swapAssignment?.active) || (driver.activeMaintenanceTickets || [])[0];
+        const origPlate = todayVehicle?.originalVehicle?.registration || maintTicket?.vehicle || driver.vehicle?.registration || 'Assigned Vehicle';
+        const expectedDate = todayVehicle?.expectedReturnDate || maintTicket?.maintenanceState?.expectedReturnDate || todayVehicle?.endDate || '';
+        const daysUsed = todayVehicle?.daysUsed || maintTicket?.swapAssignment?.daysUsed || 1;
+        const durationDays = todayVehicle?.durationDays || maintTicket?.swapAssignment?.durationDays;
+        const swapPlate = isTodaySwapped ? todayVehicle.registration : maintTicket?.swapAssignment?.vehicleRegistration;
+        const swapModel = isTodaySwapped ? todayVehicle.model : maintTicket?.swapAssignment?.vehicleModel;
+        return (
+          <div style={{
+            background: 'linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%)',
+            border: '1px solid #f59e0b',
+            borderRadius: '14px',
+            padding: '14px 18px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '14px',
+            flexWrap: 'wrap'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+              <div style={{
+                width: '36px',
+                height: '36px',
+                borderRadius: '10px',
+                background: '#f59e0b',
+                color: '#ffffff',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0
+              }}>
+                <AlertTriangle size={18} />
+              </div>
+              <div>
+                <div style={{ fontSize: '13.5px', fontWeight: 850, color: '#92400e' }}>
+                  {maintTicket?.maintenanceState?.active
+                    ? `Vehicle ${origPlate} is in ${maintTicket.maintenanceState.severity || ''} Maintenance${expectedDate ? ` till ${formatShortDate(expectedDate)}` : ''}`
+                    : `Temporary Replacement Car Active: ${swapPlate}`}
+                </div>
+                <div style={{ fontSize: '12.5px', color: '#78350f', marginTop: '3px', lineHeight: 1.45 }}>
+                  {swapPlate ? (
+                    <>
+                      You have been assigned replacement vehicle <strong>{swapPlate}</strong>
+                      {swapModel ? ` (${swapModel})` : ''}
+                      {durationDays ? ` · Day ${daysUsed} of ${durationDays} day(s)` : ''}.
+                    </>
+                  ) : (
+                    <>
+                      Workshop: <strong>{maintTicket?.maintenanceState?.workshop || 'Hub Workshop'}</strong> · Est. {maintTicket?.maintenanceState?.estimatedDays || 1} day(s).
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate && onNavigate('support')}
+              style={{
+                padding: '8px 13px',
+                borderRadius: '8px',
+                border: '1px solid #d97706',
+                background: '#ffffff',
+                color: '#92400e',
+                fontSize: '12px',
+                fontWeight: 800,
+                cursor: 'pointer'
+              }}
+            >
+              {t('viewMaintenanceSos')}
+            </button>
+          </div>
+        );
+      })()}
+
       {/* 2. 4 Uniform Executive KPI Cards */}
       <div className="dp-kpi-grid">
         {/* KPI 1: Wallet Balance (Positive or Negative) */}
@@ -209,7 +287,7 @@ export default function DriverDashboardOverview({
           onClick={() => onNavigate && onNavigate('wallet')}
         >
           <div className="dp-kpi-top">
-            <span className="dp-kpi-label">Wallet Balance</span>
+            <span className="dp-kpi-label">{t('walletBalance')}</span>
             <div className="dp-kpi-icon" style={{ background: isNegativeBalance ? '#fee2e2' : '#eff6ff', color: isNegativeBalance ? '#dc2626' : '#1d4ed8' }}>
               <CreditCard size={16} />
             </div>
@@ -238,7 +316,7 @@ export default function DriverDashboardOverview({
           onClick={() => onNavigate && onNavigate(pendingInvoicesCount > 0 ? 'invoices' : 'wallet')}
         >
           <div className="dp-kpi-top">
-            <span className="dp-kpi-label">Pending to Admin</span>
+            <span className="dp-kpi-label">{t('pendingToAdmin')}</span>
             <div className="dp-kpi-icon" style={{ background: totalPendingToAdmin > 0 ? '#fee2e2' : '#dcfce7', color: totalPendingToAdmin > 0 ? '#dc2626' : '#15803d' }}>
               <AlertTriangle size={16} />
             </div>
@@ -248,7 +326,7 @@ export default function DriverDashboardOverview({
           </div>
           <div className="dp-kpi-foot">
             <span className={`dp-pill ${totalPendingToAdmin > 0 ? 'dp-pill-red' : 'dp-pill-green'}`}>
-              {totalPendingToAdmin > 0 ? 'Payment Due' : 'All Cleared'}
+              {totalPendingToAdmin > 0 ? t('paymentDue') : t('allCleared')}
             </span>
             <ChevronRight size={14} style={{ color: '#94a3b8' }} />
           </div>
@@ -260,7 +338,7 @@ export default function DriverDashboardOverview({
           onClick={() => onNavigate && onNavigate('invoices')}
         >
           <div className="dp-kpi-top">
-            <span className="dp-kpi-label">Today&apos;s Invoices</span>
+            <span className="dp-kpi-label">{t('todaysInvoices')}</span>
             <div className="dp-kpi-icon" style={{ background: '#e0f2fe', color: '#0284c7' }}>
               <Receipt size={16} />
             </div>
@@ -537,7 +615,7 @@ export default function DriverDashboardOverview({
                 </span>
               </div>
               <div className="dp-kv-row">
-                <span className="dp-kv-label">Escrow Protected</span>
+                <span className="dp-kv-label">Security Deposit</span>
                 <span className="dp-kv-value" style={{ color: '#15803d' }}>
                   {escrowAmount > 0 ? formatInr(escrowAmount) : '—'}
                 </span>

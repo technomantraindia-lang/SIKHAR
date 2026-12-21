@@ -72,6 +72,13 @@ function formatInr(amount, decimals = 2) {
   })}`;
 }
 
+function isSecurityDepositInvoice(inv) {
+  return (
+    String(inv?.source || '').toLowerCase() === 'escrow-deposit' ||
+    /security deposit/i.test(String(inv?.notes || ''))
+  );
+}
+
 function getBalanceDue(inv) {
   if (inv.status === 'Paid' || inv.status === 'Waived') return 0;
   if (inv.balanceDue !== undefined && inv.balanceDue !== null) {
@@ -96,6 +103,7 @@ export default function InvoicesPage({ onNavigate }) {
   const [refreshTick, setRefreshTick] = useState(0);
 
   // Filters & Navigation
+  const [invoiceSection, setInvoiceSection] = useState('rental'); // 'rental' | 'deposit'
   const [statusTab, setStatusTab] = useState('all'); // 'all' | 'pending' | 'paid' | 'overdue'
   const [searchQuery, setSearchQuery] = useState('');
   const [datePreset, setDatePreset] = useState('all'); // 'all' | 'today' | '7d' | 'mtd' | 'custom'
@@ -186,20 +194,33 @@ export default function InvoicesPage({ onNavigate }) {
     return `${formatTableDate(customStart)} – ${formatTableDate(customEnd)}`;
   }, [datePreset, todayIso, customStart, customEnd]);
 
-  // Invoices after date, search, charge-type, and payment-method filters (used for accurate tab counts + KPIs)
+  const sectionCounts = useMemo(() => {
+    let rental = 0;
+    let deposit = 0;
+    for (const inv of allInvoices) {
+      if (isSecurityDepositInvoice(inv)) deposit += 1;
+      else rental += 1;
+    }
+    return { rental, deposit };
+  }, [allInvoices]);
+
+  // Invoices after top section, date, search, charge-type, and payment-method filters (used for accurate tab counts + KPIs)
   const baseFilteredInvoices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return allInvoices.filter((inv) => {
+      const isDeposit = isSecurityDepositInvoice(inv);
+      if (invoiceSection === 'deposit' && !isDeposit) return false;
+      if (invoiceSection === 'rental' && isDeposit) return false;
+
       if (activeDateRange) {
         const dIso = toIsoDateOnly(inv.invoiceDate || inv.startDate);
         if (!dIso || dIso < activeDateRange.start || dIso > activeDateRange.end) return false;
       }
-      if (chargeTypeFilter !== 'all') {
+      if (invoiceSection === 'rental' && chargeTypeFilter !== 'all') {
         const isRapido = inv.source === 'rapido-sharing';
         const isFixed = !isRapido && (String(inv.notes || '').toLowerCase().includes('fixed') || String(inv.notes || '').toLowerCase().includes('daily rental') || Boolean(inv.leaseId));
         if (chargeTypeFilter === 'rapido' && !isRapido) return false;
         if (chargeTypeFilter === 'fixed' && !isFixed) return false;
-        if (chargeTypeFilter === 'other' && (isRapido || isFixed)) return false;
       }
       if (paymentMethodFilter !== 'all') {
         const pm = String(inv.paymentMethod || '').toLowerCase();
@@ -224,7 +245,7 @@ export default function InvoicesPage({ onNavigate }) {
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [allInvoices, activeDateRange, chargeTypeFilter, paymentMethodFilter, searchQuery]);
+  }, [allInvoices, invoiceSection, activeDateRange, chargeTypeFilter, paymentMethodFilter, searchQuery]);
 
   // KPIs & Tab Counts (computed over baseFilteredInvoices so cards match current date/search scope dynamically)
   const stats = useMemo(() => {
@@ -598,6 +619,73 @@ export default function InvoicesPage({ onNavigate }) {
         </div>
       </div>
 
+      {/* Compact Section Switcher: Lease & Rapido Invoices vs Security Deposits */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            background: '#e2e8f0',
+            padding: '4px',
+            borderRadius: '11px',
+            gap: '4px',
+          }}
+        >
+          {[
+            { id: 'rental', label: 'Lease & Rapido Invoices', count: sectionCounts.rental },
+            { id: 'deposit', label: 'Security Deposits', count: sectionCounts.deposit },
+          ].map((sec) => {
+            const active = invoiceSection === sec.id;
+            return (
+              <button
+                key={sec.id}
+                type="button"
+                onClick={() => {
+                  setInvoiceSection(sec.id);
+                  setChargeTypeFilter('all');
+                  setStatusTab('all');
+                  setSelectedIds(new Set());
+                  setCurrentPage(1);
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '7px',
+                  padding: '7px 14px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  background: active ? '#ffffff' : 'transparent',
+                  color: active ? '#0f172a' : '#475569',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  boxShadow: active ? '0 1px 4px rgba(15, 23, 42, 0.08)' : 'none',
+                }}
+              >
+                <span>{sec.label}</span>
+                <span
+                  style={{
+                    fontSize: '11px',
+                    padding: '1px 7px',
+                    borderRadius: '999px',
+                    background: active ? '#dbeafe' : '#cbd5e1',
+                    color: active ? '#1d4ed8' : '#334155',
+                    fontWeight: 750,
+                  }}
+                >
+                  {sec.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <span style={{ fontSize: '12px', color: '#64748b' }}>
+          {invoiceSection === 'rental'
+            ? 'Showing only Daily Lease & Rapido Sharing invoices'
+            : 'Showing only Security Deposit records'}
+        </span>
+      </div>
+
       {/* 2. 5 Colored Summary KPI Cards */}
       <div
         style={{
@@ -639,7 +727,7 @@ export default function InvoicesPage({ onNavigate }) {
               {formatInr(stats.totalBilled)}
             </div>
             <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
-              {stats.totalCount} rental invoices
+              {stats.totalCount} {invoiceSection === 'deposit' ? 'security deposits' : 'rental invoices'}
             </div>
           </div>
         </div>
@@ -1059,29 +1147,30 @@ export default function InvoicesPage({ onNavigate }) {
               flexWrap: 'wrap',
             }}
           >
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', fontWeight: 600, color: '#334155' }}>
-              Invoice Type:
-              <select
-                value={chargeTypeFilter}
-                onChange={(e) => {
-                  setChargeTypeFilter(e.target.value);
-                  setCurrentPage(1);
-                }}
-                style={{
-                  padding: '5px 10px',
-                  borderRadius: '7px',
-                  border: '1px solid #cbd5e1',
-                  background: '#ffffff',
-                  fontSize: '12.5px',
-                  color: '#0f172a',
-                }}
-              >
-                <option value="all">All Types</option>
-                <option value="rapido">Rapido Revenue Share</option>
-                <option value="fixed">Fixed Lease / Daily Rental</option>
-                <option value="other">Other / Escrow</option>
-              </select>
-            </label>
+            {invoiceSection === 'rental' && (
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', fontWeight: 600, color: '#334155' }}>
+                Invoice Type:
+                <select
+                  value={chargeTypeFilter}
+                  onChange={(e) => {
+                    setChargeTypeFilter(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  style={{
+                    padding: '5px 10px',
+                    borderRadius: '7px',
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    fontSize: '12.5px',
+                    color: '#0f172a',
+                  }}
+                >
+                  <option value="all">All Rental Types</option>
+                  <option value="rapido">Rapido Revenue Share</option>
+                  <option value="fixed">Fixed Lease / Daily Rental</option>
+                </select>
+              </label>
+            )}
 
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', fontWeight: 600, color: '#334155' }}>
               Payment Mode:
@@ -1416,7 +1505,12 @@ export default function InvoicesPage({ onNavigate }) {
                       {/* Balance (INR) */}
                       <td style={{ padding: '11px 12px', textAlign: 'right', fontWeight: 700, color: bal > 0 ? '#0f172a' : '#64748b', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
                         <div>{formatInr(bal)}</div>
-                        {bal > 0 && inv.source === 'rapido-sharing' && (
+                        {isPartial && Number(inv.amountPaid || 0) > 0 && (
+                          <div style={{ fontSize: '11px', color: '#b45309', fontWeight: 600 }}>
+                            Paid {formatInr(inv.amountPaid)} · {formatInr(bal)} due
+                          </div>
+                        )}
+                        {bal > 0 && !isPartial && inv.source === 'rapido-sharing' && (
                           <div style={{ fontSize: '11px', color: '#7c3aed', fontWeight: 600 }}>
                             Payable to Sikhar
                           </div>

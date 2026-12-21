@@ -470,12 +470,37 @@ export default function InvoiceDetailPage({
                           996601
                         </td>
                         <td style={{ textAlign: 'right' }}>
-                          <strong style={{ fontSize: '15px', color: '#0f172a', display: 'block' }}>
-                            ₹{invoice.totalAmount?.toLocaleString('en-IN')}
-                          </strong>
-                          <span style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>
-                            {invoice.source === 'rapido-sharing' || invoice.rapidoMeta ? 'As per Slab · No Extra GST' : 'GST Added'}
-                          </span>
+                          {(() => {
+                            const isRap = invoice.source === 'rapido-sharing' || Boolean(invoice.rapidoMeta);
+                            const tot = Number(invoice.totalAmount || 0);
+                            const gPct = Number(invoice.gstPercent ?? 0);
+                            const gAmt = isRap
+                              ? 0
+                              : invoice.gstAmount !== undefined && invoice.gstAmount !== null
+                                ? Number(invoice.gstAmount)
+                                : (gPct > 0 ? Math.round((tot - tot / (1 + gPct / 100)) * 100) / 100 : 0);
+                            const bAmt = isRap
+                              ? tot
+                              : invoice.baseAmount !== undefined && invoice.baseAmount !== null
+                                ? Number(invoice.baseAmount)
+                                : Math.round((tot - gAmt) * 100) / 100;
+                            return (
+                              <>
+                                <strong style={{ fontSize: '15px', color: '#0f172a', display: 'block' }}>
+                                  ₹{tot.toLocaleString('en-IN')}
+                                </strong>
+                                {isRap ? (
+                                  <span style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>
+                                    As per Slab · No Extra GST
+                                  </span>
+                                ) : (
+                                  <span style={{ fontSize: '11px', fontWeight: 600, color: '#475569', display: 'block', marginTop: '2px' }}>
+                                    Base ₹{bAmt.toLocaleString('en-IN')} + GST ({gPct}%) ₹{gAmt.toLocaleString('en-IN')}
+                                  </span>
+                                )}
+                              </>
+                            );
+                          })()}
                         </td>
                       </tr>
                     </tbody>
@@ -518,31 +543,87 @@ export default function InvoiceDetailPage({
                   </div>
 
                   <div className="si-inv-totals-card">
-                    <div className="si-inv-total-line">
-                      <div>
-                        <span style={{ fontWeight: 700, color: '#0f172a' }}>Total Payable to Sikhar</span>
-                        <div style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>
-                          {invoice.source === 'rapido-sharing' || invoice.rapidoMeta ? 'As per Slab · No Extra GST' : 'GST Added'}
-                        </div>
-                      </div>
-                      <strong style={{ fontSize: '15px', color: '#0f172a' }}>
-                        ₹{invoice.totalAmount?.toLocaleString('en-IN')}
-                      </strong>
-                    </div>
+                    {(() => {
+                      const isRap = invoice.source === 'rapido-sharing' || Boolean(invoice.rapidoMeta);
+                      const totalAmt = Number(invoice.totalAmount || 0);
+                      const gstPct = Number(invoice.gstPercent ?? 0);
+                      const gstAmt = isRap
+                        ? 0
+                        : invoice.gstAmount !== undefined && invoice.gstAmount !== null
+                          ? Number(invoice.gstAmount)
+                          : (gstPct > 0 ? Math.round((totalAmt - totalAmt / (1 + gstPct / 100)) * 100) / 100 : 0);
+                      const baseAmt = isRap
+                        ? totalAmt
+                        : invoice.baseAmount !== undefined && invoice.baseAmount !== null
+                          ? Number(invoice.baseAmount)
+                          : Math.round((totalAmt - gstAmt) * 100) / 100;
+                      const paidAmt = Number(invoice.amountPaid || 0);
+                      const remainingDue = isWaived
+                        ? 0
+                        : Math.max(0, Number(invoice.balanceDue !== undefined ? invoice.balanceDue : totalAmt - paidAmt));
+                      return (
+                        <>
+                          {!isRap && (
+                            <>
+                              <div className="si-inv-total-line">
+                                <span>Rental Price (Base)</span>
+                                <strong>₹{baseAmt.toLocaleString('en-IN')}</strong>
+                              </div>
+                              <div className="si-inv-total-line">
+                                <span>GST ({gstPct}% Added)</span>
+                                <strong>+ ₹{gstAmt.toLocaleString('en-IN')}</strong>
+                              </div>
+                            </>
+                          )}
+                          <div className="si-inv-total-line">
+                            <div>
+                              <span style={{ fontWeight: 750, color: '#0f172a' }}>Total Payable to Sikhar</span>
+                              <div style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>
+                                {isRap ? 'As per Slab · No Extra GST' : 'Total (Incl. GST Added)'}
+                              </div>
+                            </div>
+                            <strong style={{ fontSize: '15px', color: '#0f172a' }}>
+                              ₹{totalAmt.toLocaleString('en-IN')}
+                            </strong>
+                          </div>
 
-                    <div className="si-inv-total-line">
-                      <span>Amount Paid</span>
-                      <strong style={{ color: '#047857' }}>
-                        ₹{invoice.amountPaid?.toLocaleString('en-IN')}
-                      </strong>
-                    </div>
+                          <div className="si-inv-total-line">
+                            <span>Amount Paid</span>
+                            <strong style={{ color: '#047857' }}>
+                              ₹{paidAmt.toLocaleString('en-IN')}
+                            </strong>
+                          </div>
 
-                    <div className="si-inv-total-line is-grand">
-                      <span>Balance Payable to Sikhar</span>
-                      <strong style={{ color: invoice.balanceDue > 0 ? '#ea580c' : '#047857', fontSize: '16px' }}>
-                        ₹{invoice.balanceDue?.toLocaleString('en-IN')}
-                      </strong>
-                    </div>
+                          <div className="si-inv-total-line is-grand">
+                            {isPaid ? (
+                              <>
+                                <div>
+                                  <span style={{ color: '#047857' }}>Total Paid &amp; Settled</span>
+                                  <div style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>
+                                    Balance Due: ₹0
+                                  </div>
+                                </div>
+                                <strong style={{ color: '#047857', fontSize: '16px' }}>
+                                  ₹{(paidAmt || totalAmt).toLocaleString('en-IN')}
+                                </strong>
+                              </>
+                            ) : isWaived ? (
+                              <>
+                                <span style={{ color: '#6d28d9' }}>Waived (Credit Note)</span>
+                                <strong style={{ color: '#6d28d9', fontSize: '16px' }}>₹0</strong>
+                              </>
+                            ) : (
+                              <>
+                                <span>Balance Payable to Sikhar</span>
+                                <strong style={{ color: '#ea580c', fontSize: '16px' }}>
+                                  ₹{remainingDue.toLocaleString('en-IN')}
+                                </strong>
+                              </>
+                            )}
+                          </div>
+                        </>
+                      );
+                    })()}
                   </div>
                 </div>
 

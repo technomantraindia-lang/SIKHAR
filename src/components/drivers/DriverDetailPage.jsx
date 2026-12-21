@@ -17,7 +17,6 @@ import {
 } from '../common/Icons';
 import {
   fetchDriverByIdApi,
-  updateDriverStatusApi,
   topupDriverWalletApi,
   deleteDriverApi,
   fetchDriverDocumentsApi,
@@ -67,14 +66,17 @@ function isPdfDoc(doc) {
   );
 }
 
-function getStatusDisplay(status) {
-  if (status === 'On Duty') return { label: 'Not Available', pillClass: 'status-badge-leave' };
-  if (status === 'Ready' || status === 'Standby' || status === 'Unassigned') {
-    return { label: 'Available', pillClass: 'status-badge-duty' };
+function getStatusDisplay(status, driver = null) {
+  const hasAssignedVehicle = Boolean(
+    (driver?.vehicle?.registration && driver.vehicle.registration !== 'Unassigned') ||
+    (driver?.todayVehicle?.registration && driver.todayVehicle.registration !== 'Unassigned')
+  );
+  if (status === 'On Leave') return { label: 'On Leave', pillClass: 'status-badge-leave', dotColor: '#f59e0b' };
+  if (status === 'Suspended') return { label: 'Suspended', pillClass: 'status-badge-suspended', dotColor: '#dc2626' };
+  if (hasAssignedVehicle || status === 'On Duty') {
+    return { label: 'On Road', pillClass: 'status-badge-duty', dotColor: '#16a34a' };
   }
-  if (status === 'On Leave') return { label: 'On Leave', pillClass: 'status-badge-leave' };
-  if (status === 'Suspended') return { label: 'Suspended', pillClass: 'status-badge-suspended' };
-  return { label: status || 'Available', pillClass: 'status-badge-ready' };
+  return { label: 'Not Assigned', pillClass: 'status-badge-ready', dotColor: '#64748b' };
 }
 
 function formatPhoneClean(raw) {
@@ -211,18 +213,6 @@ export default function DriverDetailPage({ driverId, initialTab = 'overview', on
     }
   };
 
-  const handleStatusSwitch = async (newStatus) => {
-    if (!driver) return;
-    try {
-      await updateDriverStatusApi(driver.id, newStatus);
-      setDriver((prev) => ({ ...prev, status: newStatus }));
-      showToast(`Driver status updated to "${getStatusDisplay(newStatus).label}"`);
-      if (onStatusUpdated) onStatusUpdated();
-    } catch (err) {
-      alert(err.message || 'Failed to update status');
-    }
-  };
-
   const handleTopup = async (e) => {
     e.preventDefault();
     if (!driver || !topupAmount) return;
@@ -289,7 +279,7 @@ export default function DriverDetailPage({ driverId, initialTab = 'overview', on
     .slice(0, 2)
     .toUpperCase();
 
-  const statusDisplay = getStatusDisplay(driver.status);
+  const statusDisplay = getStatusDisplay(driver.status, driver);
   const uploadedFilesList = (documents || []).filter(hasRealFile);
 
   const personalInfoRows = [
@@ -395,7 +385,7 @@ export default function DriverDetailPage({ driverId, initialTab = 'overview', on
                 height: '14px',
                 borderRadius: '50%',
                 border: '2.5px solid #ffffff',
-                background: driver.status === 'Ready' ? '#16a34a' : driver.status === 'Suspended' ? '#dc2626' : '#f59e0b'
+                background: statusDisplay.dotColor
               }}
             />
           </div>
@@ -460,37 +450,6 @@ export default function DriverDetailPage({ driverId, initialTab = 'overview', on
           </div>
         </div>
 
-        {/* Quick Status Switch */}
-        <div className="hero-quick-status-control">
-          <span className="quick-status-lbl">STATUS UPDATE:</span>
-          <div className="status-toggle-pill-group">
-            <button
-              className={`status-btn-pill on-duty ${driver.status === 'On Duty' ? 'active' : ''}`}
-              onClick={() => handleStatusSwitch('On Duty')}
-            >
-              Not Available
-            </button>
-            <button
-              className={`status-btn-pill ${driver.status === 'Ready' ? 'active' : ''}`}
-              style={driver.status === 'Ready' ? { background: '#16a34a', color: '#ffffff', borderColor: '#16a34a' } : {}}
-              onClick={() => handleStatusSwitch('Ready')}
-            >
-              Available
-            </button>
-            <button
-              className={`status-btn-pill leave ${driver.status === 'On Leave' ? 'active' : ''}`}
-              onClick={() => handleStatusSwitch('On Leave')}
-            >
-              Leave
-            </button>
-            <button
-              className={`status-btn-pill block ${driver.status === 'Suspended' ? 'active' : ''}`}
-              onClick={() => handleStatusSwitch('Suspended')}
-            >
-              Block
-            </button>
-          </div>
-        </div>
       </div>
 
       {/* Clean 3-Tab Header */}
@@ -825,7 +784,7 @@ export default function DriverDetailPage({ driverId, initialTab = 'overview', on
                     </div>
 
                     <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '10px', padding: '12px' }}>
-                      <div style={{ fontSize: '11px', fontWeight: 700, color: '#1d4ed8', textTransform: 'uppercase' }}>Escrow Deposit &amp; Status</div>
+                      <div style={{ fontSize: '11px', fontWeight: 700, color: '#1d4ed8', textTransform: 'uppercase' }}>Security Deposit &amp; Status</div>
                       {activeLease ? (
                         <>
                           <div style={{ fontSize: '16px', fontWeight: 800, color: '#1e3a8a', marginTop: '4px' }}>
@@ -834,7 +793,7 @@ export default function DriverDetailPage({ driverId, initialTab = 'overview', on
                           <div style={{ fontSize: '12px', color: activeLease.depositStatus === 'Pending' ? '#b45309' : '#15803d', fontWeight: 700, marginTop: '2px' }}>
                             {activeLease.depositStatus === 'Pending'
                               ? `Pending Deposit: ₹${Number(activeLease.depositPending ?? activeLease.securityDeposit ?? 0).toLocaleString('en-IN')}`
-                              : `✓ ${activeLease.depositStatus || 'Held in Escrow'}`}
+                              : `✓ ${String(activeLease.depositStatus || 'Security Deposit Held').replace(/Held in Escrow/i, 'Security Deposit Held')}`}
                           </div>
                         </>
                       ) : (

@@ -5,9 +5,9 @@ export function getInvoiceChargeInfo(inv = {}) {
 
   if (src === 'escrow-deposit' || /escrow|security deposit/i.test(notes)) {
     return {
-      shortLabel: 'Escrow Deposit (DP)',
-      title: 'Security Deposit (Escrow / DP) Payment',
-      detail: `Cut for Security Deposit (DP / Escrow) · ${inv.leaseNumber || inv.leaseId || 'Lease Agreement'}`,
+      shortLabel: 'Security Deposit',
+      title: 'Security Deposit Payment',
+      detail: `Cut for Security Deposit · ${inv.leaseNumber || inv.leaseId || 'Lease Agreement'}`,
       bg: '#eff6ff',
       color: '#1d4ed8'
     };

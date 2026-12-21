@@ -31,16 +31,7 @@ const MENU_SECTIONS = [
       { id: 'rapido-dashboard', label: 'Rapido Dashboard', icon: Zap, hasSubmenu: false },
       { id: 'fleet', label: 'Fleet Control Tower', icon: Truck, hasSubmenu: false },
       { id: 'drivers', label: 'Drivers', icon: Users, hasSubmenu: false },
-      {
-        id: 'vehicles',
-        label: 'Vehicles',
-        icon: Car,
-        hasSubmenu: true,
-        subItems: [
-          { id: 'vehicles', label: 'All Vehicles', icon: Car },
-          { id: 'vehicle-assignments', label: 'Vehicle Assignment', icon: ArrowLeftRight }
-        ]
-      },
+      { id: 'vehicles', label: 'Vehicles', icon: Car, hasSubmenu: false },
       { id: 'bookings', label: 'Bookings / Leases', icon: FileText, hasSubmenu: false },
       { id: 'driver-leaves', label: 'Driver Leaves', icon: Calendar, hasSubmenu: false },
       { id: 'invoices', label: 'Rental Invoices', icon: Receipt, hasSubmenu: false },
@@ -76,22 +67,16 @@ const MENU_SECTIONS = [
 ];
 
 export default function Sidebar({ activeRoute, onSelectRoute, onLogout }) {
-  // Only expand when admin clicks on Vehicles
-  const [expandedMenus, setExpandedMenus] = useState(() => ({
-    vehicles: activeRoute === 'vehicles' || activeRoute === 'vehicle-assignments'
-  }));
+  // Track expanded menus cleanly
+  const [expandedMenus, setExpandedMenus] = useState({});
 
   const handleItemClick = (item) => {
     if (item.subItems) {
-      // Toggle expansion when admin clicks on Vehicles
       setExpandedMenus(prev => ({
         ...prev,
         [item.id]: !prev[item.id]
       }));
-      // Navigate to current active or default to the clicked route
-      if (activeRoute !== 'vehicles' && activeRoute !== 'vehicle-assignments') {
-        onSelectRoute('vehicles');
-      }
+      onSelectRoute(item.id);
     } else {
       onSelectRoute(item.id);
     }

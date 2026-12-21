@@ -4,6 +4,11 @@ export const cleanText = (value = '') =>
     .replaceAll('âˆ’', '−')
     .replaceAll('Â·', '·')
     .replaceAll('â€¢', '•')
+    .replace(/Escrow Security Deposit/gi, 'Security Deposit')
+    .replace(/Escrow Deposit/gi, 'Security Deposit')
+    .replace(/Held in Escrow/gi, 'Security Deposit Held')
+    .replace(/Secured in Escrow/gi, 'Security Deposit Held')
+    .replace(/\bEscrow\b/gi, 'Security Deposit')
     .trim();
 
 export const formatInr = (value, { decimals = 0, showPlus = false } = {}) => {

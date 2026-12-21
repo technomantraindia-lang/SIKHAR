@@ -47,6 +47,14 @@ function formatTripLocation(loc) {
   return String(loc);
 }
 
+function formatTripVehicle(veh) {
+  if (!veh) return '';
+  if (typeof veh === 'object') {
+    return String(veh.registration || veh.plate || veh.vehicleNumber || '').trim();
+  }
+  return String(veh).trim();
+}
+
 function getTripCategory(status) {
   const s = String(status || '').toLowerCase().trim();
   if (!s) return 'live';
@@ -72,7 +80,7 @@ function matchesTripSearch(trip, query) {
     (trip.rapidoOrderId && trip.rapidoOrderId.toLowerCase().includes(q)) ||
     (trip.driver && trip.driver.toLowerCase().includes(q)) ||
     (trip.driverPhone && String(trip.driverPhone).toLowerCase().includes(q)) ||
-    (trip.vehicle && trip.vehicle.toLowerCase().includes(q)) ||
+    formatTripVehicle(trip.vehicle).toLowerCase().includes(q) ||
     formatTripLocation(trip.pickupLocation).toLowerCase().includes(q) ||
     formatTripLocation(trip.dropLocation).toLowerCase().includes(q)
   );
@@ -150,7 +158,11 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
       setError(null);
       const res = await fetchTripsApi({});
       if (res && res.trips) {
-        setAllTrips(res.trips);
+        const sanitized = res.trips.map((t) => ({
+          ...t,
+          vehicle: formatTripVehicle(t.vehicle) || 'Rapido Fleet'
+        }));
+        setAllTrips(sanitized);
         if (res.kpis) setKpis(res.kpis);
       }
     } catch (err) {
@@ -175,12 +187,12 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
   };
 
   // Distinct vehicle plates for dropdown (Always from allTrips so dropdown never shrinks)
-  const availableVehicles = Array.from(new Set(allTrips.map(t => t.vehicle))).filter(Boolean).sort();
+  const availableVehicles = Array.from(new Set(allTrips.map(t => formatTripVehicle(t.vehicle)))).filter(Boolean).sort();
 
   const matchesActiveFilters = (trip, statusKey = statusFilter) => {
     if (statusKey !== 'all' && getTripCategory(trip.status) !== statusKey) return false;
     if (sourceFilter !== 'all' && getTripSource(trip).toLowerCase() !== sourceFilter.toLowerCase()) return false;
-    if (vehicleFilter !== 'all' && (trip.vehicle || '').toUpperCase() !== vehicleFilter.toUpperCase()) return false;
+    if (vehicleFilter !== 'all' && formatTripVehicle(trip.vehicle).toUpperCase() !== vehicleFilter.toUpperCase()) return false;
     if (!matchesTripSearch(trip, searchQuery)) return false;
     return true;
   };
@@ -700,7 +712,7 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginBottom: '3px' }}>
                             <div className="cvc-plate-pill" style={{ display: 'inline-flex' }}>
                               <span className="cvc-plate-ind" style={{ fontSize: '8px', padding: '1px 3px' }}>IND</span>
-                              <span className="cvc-plate-num" style={{ fontSize: '11px' }}>{trip.vehicle}</span>
+                              <span className="cvc-plate-num" style={{ fontSize: '11px' }}>{formatTripVehicle(trip.vehicle) || 'Rapido Fleet'}</span>
                             </div>
                           </div>
                           <div style={{ fontWeight: 700, color: '#0f172a', fontSize: '12.5px' }}>{trip.driver}</div>
@@ -840,7 +852,7 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '4px' }}>
               <div className="cvc-plate-pill">
                 <span className="cvc-plate-ind">IND</span>
-                <span className="cvc-plate-num">{selectedTrip.vehicle || 'Rapido Fleet'}</span>
+                <span className="cvc-plate-num">{formatTripVehicle(selectedTrip.vehicle) || 'Rapido Fleet'}</span>
               </div>
               <h2 style={{ margin: 0, fontSize: '19px', fontWeight: 850 }}>
                 {selectedTrip.id} · {getTripSource(selectedTrip)}
@@ -857,7 +869,7 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
             <div className="grid3" style={{ marginTop: '0', marginBottom: '14px' }}>
               <div className="summary">
                 <div className="metric-label">VEHICLE ASSET</div>
-                <div className="metric" style={{ fontSize: '17px' }}>{selectedTrip.vehicle}</div>
+                <div className="metric" style={{ fontSize: '17px' }}>{formatTripVehicle(selectedTrip.vehicle) || 'Rapido Fleet'}</div>
                 <div className="muted">{selectedTrip.vehicleModel}</div>
               </div>
 
@@ -1302,7 +1314,7 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
               <div className="summary" style={{ marginBottom: '14px' }}>
                 <div className="row">
                   <span>Vehicle &amp; Driver</span>
-                  <b>{escalateTripTarget.vehicle} · {escalateTripTarget.driver}</b>
+                  <b>{formatTripVehicle(escalateTripTarget.vehicle) || 'Rapido Fleet'} · {escalateTripTarget.driver}</b>
                 </div>
                 <div className="row">
                   <span>Gross Fare</span>

@@ -1,27 +1,111 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Phone,
-  AlertTriangle,
-  MapPin,
   CheckCircle2,
-  FileText,
-  Clock,
-  Shield
+  Car,
+  RefreshCw
 } from '../common/Icons';
+import { createEscalationApi, fetchEscalationsApi } from '../../services/api';
+import { useDriverLang } from './driverI18n';
 
 export default function DriverSupportView({ driverUser }) {
   const driver = driverUser || {};
-  const [ticketSubject, setTicketSubject] = useState('');
-  const [ticketMsg, setTicketMsg] = useState('');
-  const [ticketSubmitted, setTicketSubmitted] = useState(false);
+  const { t } = useDriverLang();
+  const defaultVehicle =
+    driver.todayVehicle?.originalVehicle?.registration ||
+    driver.vehicle?.registration ||
+    driver.activeLease?.vehicleRegistration ||
+    '';
 
-  const handleSubmitTicket = (e) => {
+  const [vehicleNumber, setVehicleNumber] = useState(defaultVehicle);
+  const [ticketSubject, setTicketSubject] = useState('Vehicle Maintenance / Repair');
+  const [ticketMsg, setTicketMsg] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const [createdTicketId, setCreatedTicketId] = useState('');
+
+  const [tickets, setTickets] = useState([]);
+  const [loadingTickets, setLoadingTickets] = useState(true);
+
+  useEffect(() => {
+    if (!vehicleNumber && defaultVehicle) {
+      setVehicleNumber(defaultVehicle);
+    }
+  }, [defaultVehicle, vehicleNumber]);
+
+  const loadDriverTickets = useCallback(async () => {
+    if (!driver.id && !driver.phone && !driver.name) {
+      setLoadingTickets(false);
+      return;
+    }
+    try {
+      setLoadingTickets(true);
+      const res = await fetchEscalationsApi({
+        driverId: driver.id || '',
+        driver: driver.name || '',
+        phone: driver.phone || ''
+      });
+      setTickets(res?.tickets || []);
+    } catch (err) {
+      console.warn('Could not load driver support tickets:', err);
+    } finally {
+      setLoadingTickets(false);
+    }
+  }, [driver.id, driver.phone, driver.name]);
+
+  useEffect(() => {
+    loadDriverTickets();
+  }, [loadDriverTickets]);
+
+  const isMaintenanceCategory =
+    ticketSubject.toLowerCase().includes('maintenance') ||
+    ticketSubject.toLowerCase().includes('breakdown') ||
+    ticketSubject.toLowerCase().includes('mechanical');
+
+  const handleSubmitTicket = async (e) => {
     e.preventDefault();
-    setTicketSubmitted(true);
-    setTicketSubject('');
-    setTicketMsg('');
-    setTimeout(() => setTicketSubmitted(false), 5000);
+    if (!ticketMsg.trim() || !ticketSubject) return;
+    setSubmitError('');
+    setSubmitting(true);
+    try {
+      const cleanPlate = String(vehicleNumber || '').trim().toUpperCase();
+      const res = await createEscalationApi({
+        driver: driver.name || 'Driver',
+        driverId: driver.id || '',
+        driverPhone: driver.phone || '',
+        vehicle: cleanPlate || 'Not assigned',
+        vehicleModel:
+          driver.todayVehicle?.originalVehicle?.model ||
+          driver.vehicle?.model ||
+          driver.activeLease?.vehicleModel ||
+          'Fleet Vehicle',
+        category: ticketSubject,
+        priority: ticketSubject.toLowerCase().includes('breakdown') ? 'P1' : 'P2',
+        problem: ticketMsg.trim(),
+        impact: isMaintenanceCategory
+          ? 'Maintenance ticket raised by driver from 24/7 SOS portal.'
+          : 'Operations support requested from Driver Console.',
+        location: driver.hub || 'Gurgaon Hub #1',
+        team: isMaintenanceCategory ? 'Fleet Operations' : 'Driver Support',
+        source: 'Driver App SOS'
+      });
+      setCreatedTicketId(res?.ticket?.id || 'Submitted');
+      setTicketMsg('');
+      await loadDriverTickets();
+      setTimeout(() => setCreatedTicketId(''), 7000);
+    } catch (err) {
+      setSubmitError(err.message || 'Unable to submit ticket. Please call Hub Hotline.');
+    } finally {
+      setSubmitting(false);
+    }
   };
+
+  const activeMaintTickets = tickets.filter(
+    (t) =>
+      t.status !== 'Resolved' &&
+      t.status !== 'Closed' &&
+      (t.maintenanceState?.active || t.swapAssignment?.active)
+  );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
@@ -58,7 +142,7 @@ export default function DriverSupportView({ driverUser }) {
           </div>
 
           <h1 style={{ fontSize: '24px', fontWeight: 900, margin: '0 0 6px', color: '#ffffff' }}>
-            Hub Helpdesk & Emergency Operations Center
+            {t('hubHelpCenter')}
           </h1>
           <p style={{ margin: 0, fontSize: '13px', color: '#fecaca', maxWidth: '600px' }}>
             For on-road vehicle breakdown, accident claim, battery charging help, or personal emergency, contact our dispatch marshals right now.
@@ -87,6 +171,72 @@ export default function DriverSupportView({ driverUser }) {
           </a>
         </div>
       </div>
+
+      {/* Active Vehicle Maintenance & Swap Banner */}
+      {activeMaintTickets.map((mt) => (
+        <div
+          key={mt.id}
+          style={{
+            background: '#fffbeb',
+            border: '1px solid #f59e0b',
+            borderRadius: '14px',
+            padding: '16px 20px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '14px',
+            flexWrap: 'wrap'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '12px' }}>
+            <div style={{
+              width: '38px',
+              height: '38px',
+              borderRadius: '10px',
+              background: '#fef3c7',
+              color: '#d97706',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexShrink: 0
+            }}>
+              <Car size={20} />
+            </div>
+            <div>
+              <div style={{ fontSize: '14px', fontWeight: 850, color: '#92400e' }}>
+                {mt.maintenanceState?.active
+                  ? `Vehicle ${mt.vehicle} is Under ${mt.maintenanceState.severity || ''} Maintenance (Till ${mt.maintenanceState.expectedReturnDate || 'Completion'})`
+                  : `Escalation ${mt.id} — Replacement Car Active`}
+              </div>
+              <div style={{ fontSize: '12.5px', color: '#78350f', marginTop: '3px', lineHeight: 1.5 }}>
+                {mt.maintenanceState?.active && (
+                  <span>
+                    Workshop: <strong>{mt.maintenanceState.workshop}</strong> · Est. {mt.maintenanceState.estimatedDays} day(s)
+                    {mt.swapAssignment?.active ? ' · ' : ''}
+                  </span>
+                )}
+                {mt.swapAssignment?.active && (
+                  <span>
+                    You are driving swap vehicle <strong>{mt.swapAssignment.vehicleRegistration}</strong> ({mt.swapAssignment.vehicleModel}) —{' '}
+                    <strong>Day {mt.swapAssignment.daysUsed || 1} of {mt.swapAssignment.durationDays}</strong>
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+          <span style={{
+            fontSize: '11px',
+            fontWeight: 800,
+            background: '#fef3c7',
+            color: '#92400e',
+            border: '1px solid #fcd34d',
+            padding: '4px 10px',
+            borderRadius: '999px'
+          }}>
+            {mt.id} · {mt.status}
+          </span>
+        </div>
+      ))}
 
       {/* Directory Cards */}
       <div className="driver-two-col-grid" style={{
@@ -164,13 +314,13 @@ export default function DriverSupportView({ driverUser }) {
           boxShadow: '0 1px 3px rgba(0,0,0,0.04)'
         }}>
           <h3 style={{ margin: '0 0 6px', fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
-            Submit an Operations Assistance Ticket
+            {t('raiseTicketTitle')}
           </h3>
           <p style={{ fontSize: '12px', color: '#64748b', margin: '0 0 16px' }}>
-            Direct message to your operating yard fleet managers for fast resolution.
+            Sent directly to Admin Escalation Master. Fleet Admin will assign workshop maintenance &amp; replacement car if needed.
           </p>
 
-          {ticketSubmitted && (
+          {createdTicketId && (
             <div style={{
               background: '#dcfce7',
               border: '1px solid #86efac',
@@ -185,14 +335,52 @@ export default function DriverSupportView({ driverUser }) {
               gap: '8px'
             }}>
               <CheckCircle2 size={16} />
-              <span>Ticket logged with ID #TCK-{Math.floor(1000 + Math.random() * 9000)}. Hub manager will call you within 15 minutes.</span>
+              <span>Ticket {createdTicketId} sent to Admin Escalation Master! Hub manager will review & respond shortly.</span>
+            </div>
+          )}
+
+          {submitError && (
+            <div style={{
+              background: '#fef2f2',
+              border: '1px solid #fca5a5',
+              borderRadius: '8px',
+              padding: '10px 12px',
+              color: '#b91c1c',
+              fontSize: '12.5px',
+              fontWeight: 650,
+              marginBottom: '14px'
+            }}>
+              {submitError}
             </div>
           )}
 
           <form onSubmit={handleSubmitTicket}>
             <div style={{ marginBottom: '12px' }}>
               <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '5px' }}>
-                Issue Category *
+                {t('vehicleNumberLabel')}
+              </label>
+              <input
+                type="text"
+                value={vehicleNumber}
+                onChange={(e) => setVehicleNumber(e.target.value.toUpperCase())}
+                placeholder="e.g. DL52GD6233 or HR55AZ8764"
+                style={{
+                  width: '100%',
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  border: '1px solid #cbd5e1',
+                  fontSize: '13px',
+                  fontWeight: 700,
+                  textTransform: 'uppercase',
+                  boxSizing: 'border-box'
+                }}
+                required
+              />
+            </div>
+
+            <div style={{ marginBottom: '12px' }}>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '5px' }}>
+                {t('issueCategoryLabel')}
               </label>
               <select
                 value={ticketSubject}
@@ -208,8 +396,9 @@ export default function DriverSupportView({ driverUser }) {
                 }}
                 required
               >
-                <option value="">Select ticket category...</option>
-                <option value="Vehicle Mechanical / Battery">Vehicle Mechanical or Battery Charging Issue</option>
+                <option value="Vehicle Maintenance / Repair">Vehicle Maintenance / Repair Needed</option>
+                <option value="Vehicle Breakdown">On-Road Vehicle Breakdown / Towing</option>
+                <option value="Vehicle Mechanical / Battery">Vehicle Mechanical or EV Battery / CNG Issue</option>
                 <option value="Wallet Deduction Query">Wallet Rental Auto-Debit / Recharge Query</option>
                 <option value="Shift or Attendance">Shift Timing or Attendance Adjustment</option>
                 <option value="Document Renewal">Document / Licence Renewal Alert</option>
@@ -219,13 +408,13 @@ export default function DriverSupportView({ driverUser }) {
 
             <div style={{ marginBottom: '16px' }}>
               <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '5px' }}>
-                Detailed Message / Location Description *
+                {t('problemDescLabel')}
               </label>
               <textarea
                 value={ticketMsg}
                 onChange={(e) => setTicketMsg(e.target.value)}
                 rows={4}
-                placeholder="Explain the issue, vehicle current location, or assistance required..."
+                placeholder="Describe vehicle repair / maintenance issue, warning lights, noise, or location..."
                 style={{
                   width: '100%',
                   padding: '10px 12px',
@@ -241,6 +430,7 @@ export default function DriverSupportView({ driverUser }) {
 
             <button
               type="submit"
+              disabled={submitting}
               style={{
                 width: '100%',
                 padding: '11px',
@@ -250,13 +440,162 @@ export default function DriverSupportView({ driverUser }) {
                 borderRadius: '8px',
                 fontSize: '13px',
                 fontWeight: 750,
-                cursor: 'pointer'
+                cursor: submitting ? 'not-allowed' : 'pointer',
+                opacity: submitting ? 0.7 : 1
               }}
             >
-              Submit Ticket to Operations Desk
+              {submitting ? t('sendingTicketBtn') : t('submitTicketBtn')}
             </button>
           </form>
         </div>
+      </div>
+
+      {/* Live Driver Escalation History */}
+      <div style={{
+        background: '#ffffff',
+        borderRadius: '14px',
+        padding: '20px 22px',
+        border: '1px solid #e2e8f0',
+        boxShadow: '0 2px 6px rgba(15, 23, 42, 0.04)'
+      }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px', gap: '10px', flexWrap: 'wrap' }}>
+          <div>
+            <h3 style={{ margin: '0 0 4px', fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>
+              {t('yourTicketsTitle')} ({tickets.length})
+            </h3>
+            <p style={{ margin: 0, fontSize: '12px', color: '#64748b' }}>
+              Track workshop repair progress, expected return date, and temporary replacement vehicles.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={loadDriverTickets}
+            disabled={loadingTickets}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '7px 12px',
+              borderRadius: '8px',
+              border: '1px solid #cbd5e1',
+              background: '#f8fafc',
+              fontSize: '12px',
+              fontWeight: 700,
+              color: '#334155',
+              cursor: 'pointer'
+            }}
+          >
+            <RefreshCw size={13} className={loadingTickets ? 'spinning-icon' : ''} />
+            <span>{loadingTickets ? 'Refreshing...' : 'Refresh Status'}</span>
+          </button>
+        </div>
+
+        {loadingTickets && tickets.length === 0 ? (
+          <div style={{ padding: '24px', textAlign: 'center', color: '#64748b', fontSize: '13px' }}>
+            Loading your support & maintenance tickets...
+          </div>
+        ) : tickets.length === 0 ? (
+          <div style={{ padding: '24px', textAlign: 'center', color: '#64748b', fontSize: '13px', background: '#f8fafc', borderRadius: '10px' }}>
+            No maintenance or assistance tickets raised yet.
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            {tickets.map((t) => {
+              const resolved = t.status === 'Resolved' || t.status === 'Closed';
+              const inMaint = Boolean(t.maintenanceState?.active);
+              const hasSwap = Boolean(t.swapAssignment?.active);
+              return (
+                <div
+                  key={t.id}
+                  style={{
+                    border: inMaint ? '1px solid #fcd34d' : '1px solid #e2e8f0',
+                    background: inMaint ? '#fffdf5' : '#ffffff',
+                    borderRadius: '10px',
+                    padding: '13px 15px'
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '10px', flexWrap: 'wrap' }}>
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <span style={{ fontWeight: 800, fontSize: '13px', color: '#0f172a' }}>{t.id}</span>
+                        <span style={{
+                          fontSize: '11px',
+                          fontWeight: 750,
+                          padding: '2px 8px',
+                          borderRadius: '999px',
+                          background: '#f1f5f9',
+                          color: '#334155'
+                        }}>
+                          {t.vehicle}
+                        </span>
+                        {t.maintenanceType && (
+                          <span style={{
+                            fontSize: '11px',
+                            fontWeight: 800,
+                            padding: '2px 8px',
+                            borderRadius: '999px',
+                            background: t.maintenanceType === 'Major' ? '#fee2e2' : '#dbeafe',
+                            color: t.maintenanceType === 'Major' ? '#b91c1c' : '#1d4ed8'
+                          }}>
+                            {t.maintenanceType} Maintenance
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: '13px', fontWeight: 700, color: '#1e293b', marginTop: '5px' }}>
+                        {t.category}
+                      </div>
+                      <div style={{ fontSize: '12.5px', color: '#475569', marginTop: '3px' }}>
+                        {t.problem}
+                      </div>
+                    </div>
+
+                    <span style={{
+                      fontSize: '11.5px',
+                      fontWeight: 800,
+                      padding: '4px 10px',
+                      borderRadius: '999px',
+                      background: resolved ? '#dcfce7' : inMaint ? '#fef3c7' : '#e0f2fe',
+                      color: resolved ? '#15803d' : inMaint ? '#b45309' : '#0369a1'
+                    }}>
+                      {inMaint ? 'In Maintenance' : t.status}
+                    </span>
+                  </div>
+
+                  {(inMaint || hasSwap || resolved) && (
+                    <div style={{
+                      marginTop: '10px',
+                      paddingTop: '9px',
+                      borderTop: '1px dashed #e2e8f0',
+                      fontSize: '12px',
+                      color: '#334155',
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: '12px'
+                    }}>
+                      {inMaint && (
+                        <span>
+                          🔧 <strong>{t.maintenanceState.workshop}</strong> · Est. {t.maintenanceState.estimatedDays} day(s) (Expected till{' '}
+                          <strong>{t.maintenanceState.expectedReturnDate}</strong>)
+                        </span>
+                      )}
+                      {hasSwap && (
+                        <span style={{ color: '#047857', fontWeight: 700 }}>
+                          🚗 Replacement Car: <strong>{t.swapAssignment.vehicleRegistration}</strong> (Day {t.swapAssignment.daysUsed || 1} of{' '}
+                          {t.swapAssignment.durationDays})
+                        </span>
+                      )}
+                      {resolved && t.resolution?.note && (
+                        <span style={{ color: '#15803d' }}>
+                          ✓ {t.resolution.note}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );

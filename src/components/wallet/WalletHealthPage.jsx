@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Wallet,
   CheckCircle2,
@@ -69,6 +69,24 @@ export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
 
   // Driver ledger transaction category filter
   const [txnFilter, setTxnFilter] = useState('all');
+  const [showWalletActionsMenu, setShowWalletActionsMenu] = useState(false);
+  const walletActionsRef = useRef(null);
+
+  useEffect(() => {
+    const handleOutside = (e) => {
+      if (walletActionsRef.current && !walletActionsRef.current.contains(e.target)) {
+        setShowWalletActionsMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  const cleanDepositLabel = (text) =>
+    String(text || '')
+      .replace(/Escrow Security Deposit/gi, 'Security Deposit')
+      .replace(/Escrow Deposit/gi, 'Security Deposit')
+      .replace(/\bEscrow\b/gi, 'Security Deposit');
 
   const showToast = (msg) => {
     setToastMessage(msg);
@@ -103,17 +121,17 @@ export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
     loadData();
   }, [statusFilter, searchQuery]);
 
-  // Handle paying remaining escrow directly from wallet
+  // Handle paying remaining security deposit directly from wallet
   const [payingEscrowId, setPayingEscrowId] = useState(null);
   const handlePayEscrowFromWallet = async (leaseId) => {
     try {
       setPayingEscrowId(leaseId);
       const res = await payEscrowFromWalletApi(leaseId);
-      setToastMessage(res?.message || 'Escrow deposit settled from wallet.');
+      setToastMessage(cleanDepositLabel(res?.message || 'Security deposit settled from wallet.'));
       setTimeout(() => setToastMessage(null), 3500);
       await loadData();
     } catch (err) {
-      alert(err.message || 'Unable to pay remaining escrow from wallet.');
+      alert(cleanDepositLabel(err.message || 'Unable to pay remaining security deposit from wallet.'));
     } finally {
       setPayingEscrowId(null);
     }
@@ -252,29 +270,50 @@ export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
     return true;
   });
 
-  // Calculate totals for selected driver ledger
-  const driverTxns = selectedDriver?.wallet?.recentTransactions || [];
+  // Calculate totals and chronological running wallet balances for selected driver ledger
+  const rawDriverTxns = selectedDriver?.wallet?.recentTransactions || [];
+  const formatBalLabel = (val) => {
+    const rounded = Math.round((Number(val) || 0) * 100) / 100;
+    const sign = rounded > 0 ? '+ ' : rounded < 0 ? '- ' : '';
+    return `${sign}₹${Math.abs(rounded).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  };
+  let rollingBal = Number(selectedDriver?.wallet?.spendableBalance ?? 0);
+  const driverTxns = rawDriverTxns.map((tx) => {
+    const amtStr = String(tx.amount || '').trim();
+    const absVal = parseFloat(amtStr.replace(/[^0-9.]/g, '')) || 0;
+    const tLower = String(tx.type || '').toLowerCase();
+    const cLower = String(tx.category || '').toLowerCase();
+    const isCredit = amtStr.startsWith('+') || cLower === 'credit' || tLower.includes('top') || tLower.includes('credit') || tLower.includes('refund');
+    const isDebit = amtStr.startsWith('-') || cLower === 'debit' || tLower.includes('debit') || tLower.includes('rent') || tLower.includes('clearance') || tLower.includes('deduct') || tLower.includes('payout');
+    const computedBalanceAfter = tx.balanceAfter || formatBalLabel(rollingBal);
+    const delta = isCredit && !amtStr.startsWith('-') ? absVal : (isDebit ? -absVal : 0);
+    rollingBal = Math.round((rollingBal - delta) * 100) / 100;
+    return { ...tx, computedBalanceAfter };
+  });
+
   const filteredTxns = driverTxns.filter(tx => {
+    const amtStr = String(tx.amount || '');
+    const tLower = tx.type?.toLowerCase() || '';
     if (txnFilter === 'all') return true;
-    if (txnFilter === 'credit') return tx.type?.toLowerCase().includes('top') || tx.type?.toLowerCase().includes('credit') || String(tx.amount || '').startsWith('+');
-    if (txnFilter === 'debit') return tx.type?.toLowerCase().includes('debit') || tx.type?.toLowerCase().includes('rent') || tx.type?.toLowerCase().includes('clearance') || String(tx.amount || '').startsWith('-');
-    if (txnFilter === 'hold') return tx.type?.toLowerCase().includes('hold');
-    if (txnFilter === 'adjustment') return tx.type?.toLowerCase().includes('waiv') || tx.type?.toLowerCase().includes('adjust');
+    if (txnFilter === 'credit') return tLower.includes('top') || tLower.includes('credit') || tLower.includes('refund') || amtStr.startsWith('+');
+    if (txnFilter === 'debit') return tLower.includes('debit') || tLower.includes('rent') || tLower.includes('clearance') || tLower.includes('payout') || amtStr.startsWith('-');
+    if (txnFilter === 'hold') return tLower.includes('hold');
+    if (txnFilter === 'adjustment') return tLower.includes('waiv') || tLower.includes('adjust');
     return true;
   });
 
   let totalAdded = 0;
   let totalDeductions = 0;
   driverTxns.forEach(tx => {
-    const num = parseFloat(String(tx.amount || '').replace(/[^0-9.]/g, '')) || 0;
-    if (String(tx.amount || '').startsWith('+') || tx.type?.toLowerCase().includes('top') || tx.type?.toLowerCase().includes('credit')) {
+    const amtStr = String(tx.amount || '');
+    const tLower = tx.type?.toLowerCase() || '';
+    const num = parseFloat(amtStr.replace(/[^0-9.]/g, '')) || 0;
+    if (amtStr.startsWith('+') || tLower.includes('top') || tLower.includes('credit') || tLower.includes('refund')) {
       totalAdded += num;
-    } else if (String(tx.amount || '').startsWith('-') || tx.type?.toLowerCase().includes('debit') || tx.type?.toLowerCase().includes('rent') || tx.type?.toLowerCase().includes('clearance')) {
+    } else if (amtStr.startsWith('-') || tLower.includes('debit') || tLower.includes('rent') || tLower.includes('clearance') || tLower.includes('payout')) {
       totalDeductions += num;
     }
   });
-  if (totalAdded === 0 && selectedDriver) totalAdded = (selectedDriver.wallet?.spendableBalance || 1200) + 23400;
-  if (totalDeductions === 0 && selectedDriver) totalDeductions = 23400;
 
   return (
     <div className="terminal-content wallet-health-stage">
@@ -618,7 +657,7 @@ export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
                               )}
                               {Number(w.pendingDepositDues || 0) > 0 && (
                                 <span style={{ fontSize: '10px', color: '#64748b', fontWeight: 600 }}>
-                                  Escrow Due: ₹{Number(w.pendingDepositDues).toLocaleString('en-IN')}
+                                  Security Deposit Due: ₹{Number(w.pendingDepositDues).toLocaleString('en-IN')}
                                 </span>
                               )}
                             </div>
@@ -716,202 +755,316 @@ export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
                 Driver Wallet
               </h1>
               <div className="executive-subline">
-                Drivers › {selectedDriver.name} ({selectedDriver.vehicle?.registration || 'Unassigned'}) › 3-Pocket Smart Wallet Ledger
+                {selectedDriver.name} ({selectedDriver.phone || '—'}) · {selectedDriver.vehicle?.registration || 'Unassigned'}
               </div>
             </div>
 
-            <div className="command-actions-row">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
               <button
+                type="button"
                 className="btn secondary"
-                onClick={() => setActiveView('overview')}
+                onClick={() => {
+                  setShowWalletActionsMenu(false);
+                  setActiveView('overview');
+                }}
               >
                 ← Back to Wallet Health
               </button>
+
+              <div ref={walletActionsRef} style={{ position: 'relative' }}>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  onClick={() => setShowWalletActionsMenu((prev) => !prev)}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: 600 }}
+                >
+                  <span>Actions</span>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+                    <polyline points="6 9 12 15 18 9" />
+                  </svg>
+                </button>
+
+                {showWalletActionsMenu && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 'calc(100% + 6px)',
+                      right: 0,
+                      minWidth: '190px',
+                      background: '#ffffff',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: '10px',
+                      boxShadow: '0 10px 28px rgba(15, 23, 42, 0.12)',
+                      padding: '6px',
+                      zIndex: 40,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '2px'
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowWalletActionsMenu(false);
+                        handleOpenDeductModal(selectedDriver);
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        width: '100%',
+                        textAlign: 'left',
+                        padding: '8px 10px',
+                        borderRadius: '7px',
+                        border: 'none',
+                        background: 'transparent',
+                        color: '#b91c1c',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <span>− Deduct Money</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowWalletActionsMenu(false);
+                        const ledgerRows = filteredTxns.length > 0
+                          ? filteredTxns
+                          : [{ date: new Date().toISOString().slice(0, 10), type: 'Wallet Balance Snapshot', amount: selectedDriver.wallet?.spendableBalance || 0, method: 'Current Balance', status: selectedDriver.wallet?.status || 'Healthy' }];
+                        exportToExcelSheet({
+                          fileName: `Sikhar_Wallet_${String(selectedDriver.name || selectedDriver.id).replace(/\s+/g, '_')}_${new Date().toISOString().slice(0, 10)}.xls`,
+                          sheetName: 'Driver Wallet Ledger',
+                          columns: [
+                            { label: 'Driver Name', value: () => selectedDriver.name || '' },
+                            { label: 'Phone', value: () => selectedDriver.phone || '' },
+                            { label: 'Vehicle Plate', value: () => selectedDriver.vehicle?.registration || '—' },
+                            { label: 'Current Balance (INR)', type: 'number', value: () => Number(selectedDriver.wallet?.spendableBalance ?? 0) },
+                            { key: 'date', label: 'Transaction Date' },
+                            { label: 'Entry / Type', value: (r) => cleanDepositLabel(r.type) },
+                            { key: 'amount', label: 'Amount' },
+                            { label: 'Channel / Notes', value: (r) => cleanDepositLabel(r.method) },
+                            { label: 'Wallet Balance After', value: (r) => r.computedBalanceAfter || r.balanceAfter || '' },
+                            { key: 'status', label: 'Status' },
+                          ],
+                          rows: ledgerRows,
+                        });
+                        showToast(`Exported ${selectedDriver.name}'s wallet ledger sheet.`);
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        width: '100%',
+                        textAlign: 'left',
+                        padding: '8px 10px',
+                        borderRadius: '7px',
+                        border: 'none',
+                        background: 'transparent',
+                        color: '#15803d',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <Download size={14} />
+                      <span>Export Sheet</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowWalletActionsMenu(false);
+                        loadData();
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        width: '100%',
+                        textAlign: 'left',
+                        padding: '8px 10px',
+                        borderRadius: '7px',
+                        border: 'none',
+                        background: 'transparent',
+                        color: '#334155',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <RefreshCw size={14} />
+                      <span>Sync Ledger</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
               <button
-                className="btn secondary"
-                style={{ background: '#f0fdf4', borderColor: '#bbf7d0', color: '#15803d', fontWeight: 600 }}
-                onClick={() => {
-                  const ledgerRows = filteredTxns.length > 0
-                    ? filteredTxns
-                    : [{ date: new Date().toISOString().slice(0, 10), type: 'Wallet Balance Snapshot', amount: selectedDriver.wallet?.spendableBalance || 0, method: 'Current Balance', status: selectedDriver.wallet?.status || 'Healthy' }];
-                  exportToExcelSheet({
-                    fileName: `Sikhar_Wallet_${String(selectedDriver.name || selectedDriver.id).replace(/\s+/g, '_')}_${new Date().toISOString().slice(0, 10)}.xls`,
-                    sheetName: 'Driver Wallet Ledger',
-                    columns: [
-                      { label: 'Driver Name', value: () => selectedDriver.name || '' },
-                      { label: 'Phone', value: () => selectedDriver.phone || '' },
-                      { label: 'Vehicle Plate', value: () => selectedDriver.vehicle?.registration || '—' },
-                      { label: 'Current Balance (INR)', type: 'number', value: () => Number(selectedDriver.wallet?.spendableBalance ?? 0) },
-                      { key: 'date', label: 'Transaction Date' },
-                      { key: 'type', label: 'Entry / Type' },
-                      { key: 'amount', label: 'Amount' },
-                      { key: 'method', label: 'Channel / Notes' },
-                      { key: 'status', label: 'Status' },
-                    ],
-                    rows: ledgerRows,
-                  });
-                  showToast(`Exported ${selectedDriver.name}'s wallet ledger sheet.`);
-                }}
-                title="Export this driver's wallet ledger to Excel sheet (.xls)"
-              >
-                <Download size={14} />
-                <span>Export Sheet</span>
-              </button>
-              <button
-                className="btn secondary"
-                onClick={() => loadData()}
-              >
-                <RefreshCw size={14} />
-                <span>Sync</span>
-              </button>
-              <button
-                className="btn secondary"
-                style={{ color: '#b91c1c', borderColor: '#fecaca', background: '#fef2f2' }}
-                onClick={() => handleOpenDeductModal(selectedDriver)}
-              >
-                <span>− Deduct Money</span>
-              </button>
-              <button
+                type="button"
                 className="btn primary"
-                onClick={() => handleOpenTopupModal(selectedDriver)}
+                onClick={() => {
+                  setShowWalletActionsMenu(false);
+                  handleOpenTopupModal(selectedDriver);
+                }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
                 <Plus size={15} />
-                <span>＋ Add Money</span>
+                <span>Add Money</span>
               </button>
             </div>
           </div>
 
-          {/* Wallet Hero Card (Exact 3-column split from Wireframe) */}
-          <div className="panel wallet-hero-card">
-            {/* Column 1: Current Balance & Split */}
-            <div className="wallet-hero-col wallet-balance-section">
-              <div className="metric-label">CURRENT WALLET BALANCE</div>
-              <div className={`wallet-amount-lg ${(selectedDriver.wallet?.spendableBalance || 0) < 0 ? 'bad' : 'good'}`}>
-                {(selectedDriver.wallet?.spendableBalance || 0) >= 0 ? '+ ' : ''}
-                ₹{(selectedDriver.wallet?.spendableBalance || 0).toLocaleString('en-IN')}.00
+          {/* Clean Single-Card Driver Wallet Summary */}
+          <div
+            className="panel"
+            style={{
+              padding: '20px 24px',
+              background: '#ffffff',
+              borderRadius: '14px',
+              border: '1px solid #e2e8f0'
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '10px',
+                paddingBottom: '14px',
+                marginBottom: '16px',
+                borderBottom: '1px solid #f1f5f9'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: '15px', color: '#0f172a' }}>{selectedDriver.name}</strong>
+                <span style={{ fontSize: '12px', color: '#64748b' }}>ID: {selectedDriver.id}</span>
+                <span
+                  style={{
+                    fontSize: '11.5px',
+                    fontWeight: 600,
+                    padding: '2px 9px',
+                    borderRadius: '999px',
+                    background: '#f1f5f9',
+                    color: '#334155'
+                  }}
+                >
+                  {selectedDriver.vehicle?.registration || 'Unassigned'}
+                </span>
+                <span
+                  className={`pill ${
+                    selectedDriver.wallet?.status === 'Healthy'
+                      ? 'green'
+                      : selectedDriver.wallet?.status === 'Low Balance'
+                        ? 'orange'
+                        : 'red'
+                  }`}
+                >
+                  {selectedDriver.wallet?.status || 'Healthy'}
+                </span>
               </div>
-              <div className="wallet-substatus">
-                Available to use for rentals &amp; operational charging
-              </div>
-
-              <div className="wallet-split-box">
-                <div className="split-side split-credit">
-                  <span className="wallet-icon credit">↑</span>
-                  <div>
-                    <div className="split-label">Total Money Added</div>
-                    <strong className="good">+ ₹{totalAdded.toLocaleString('en-IN')}.00</strong>
-                  </div>
-                </div>
-                <div className="split-side split-debit">
-                  <span className="wallet-icon debit">↓</span>
-                  <div>
-                    <div className="split-label">Total Deductions</div>
-                    <strong className="bad">− ₹{totalDeductions.toLocaleString('en-IN')}.00</strong>
-                  </div>
-                </div>
+              <div style={{ fontSize: '12px', color: '#64748b' }}>
+                Last Activity: <strong style={{ color: '#0f172a' }}>{cleanDepositLabel(selectedDriver.wallet?.lastTopup || '—')}</strong>
               </div>
             </div>
 
-            {/* Column 2: About Wallet / Policy Rules */}
-            <div className="wallet-hero-col wallet-about-section">
-              <h3>About Wallet</h3>
-              <div className="wallet-about-row">
-                <span className="wallet-icon credit smallicon">↑</span>
-                <span>Money you add appears as <strong>Credit (+)</strong></span>
-              </div>
-              <div className="wallet-about-row">
-                <span className="wallet-icon debit smallicon">↓</span>
-                <span>Rental &amp; lease charges appear as <strong>Debit (−)</strong></span>
-              </div>
-              <div className="wallet-about-row">
-                <span className="wallet-icon adjust smallicon">=</span>
-                <span>Adjustments, waivers &amp; refunds shown separately</span>
-              </div>
-              <div className="wallet-about-row">
-                <span className="wallet-icon date smallicon">▣</span>
-                <span>Charging holds reserve spendable funds until settlement</span>
-              </div>
-            </div>
-
-            {/* Column 3: Settings & Actions */}
-            <div className="wallet-hero-col wallet-settings-section">
-              <div className="row">
-                <span>Last Top-up</span>
-                <b>{selectedDriver.wallet?.lastTopup || '18 Aug 2026 · ₹1,200.00'}</b>
-              </div>
-              <div className="row">
-                <span>Auto Top-up</span>
-                <b className="good">
-                  {selectedDriver.wallet?.autoTopup ? 'Enabled' : 'Disabled'}{' '}
-                  <small className="text-muted">
-                    (When balance &lt; ₹{selectedDriver.wallet?.lowBalanceThreshold || 500})
-                  </small>
-                </b>
-              </div>
-              <div className="row">
-                <span>Low Balance Alert</span>
-                <b className="good">
-                  Enabled <small className="text-muted">(Driver will be notified)</small>
-                </b>
-              </div>
-              <div className="row">
-                <span>Assigned Vehicle</span>
-                <b>{selectedDriver.vehicle?.registration || 'None'}</b>
-              </div>
-
-              <button
-                className="btn primary wallet-add-btn"
-                onClick={() => handleOpenTopupModal(selectedDriver)}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
+                gap: '14px'
+              }}
+            >
+              <div
+                style={{
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: '10px',
+                  padding: '14px 16px'
+                }}
               >
-                ＋ Add Money to Wallet
-              </button>
+                <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Current Wallet Balance
+                </div>
+                <div
+                  style={{
+                    fontSize: '26px',
+                    fontWeight: 800,
+                    marginTop: '6px',
+                    color: (selectedDriver.wallet?.spendableBalance || 0) < 0 ? '#dc2626' : '#16a34a'
+                  }}
+                >
+                  {(selectedDriver.wallet?.spendableBalance || 0) > 0 ? '+ ' : (selectedDriver.wallet?.spendableBalance || 0) < 0 ? '- ' : ''}
+                  ₹{Math.abs(selectedDriver.wallet?.spendableBalance || 0).toLocaleString('en-IN')}.00
+                </div>
+                <div style={{ fontSize: '11.5px', color: '#64748b', marginTop: '4px' }}>
+                  Available spendable balance
+                </div>
+              </div>
+
+              <div
+                style={{
+                  background: '#f0fdf4',
+                  border: '1px solid #dcfce7',
+                  borderRadius: '10px',
+                  padding: '14px 16px'
+                }}
+              >
+                <div style={{ fontSize: '11px', fontWeight: 700, color: '#15803d', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Total Money Added
+                </div>
+                <div style={{ fontSize: '22px', fontWeight: 800, marginTop: '6px', color: '#15803d' }}>
+                  + ₹{totalAdded.toLocaleString('en-IN')}.00
+                </div>
+                <div style={{ fontSize: '11.5px', color: '#166534', marginTop: '4px' }}>
+                  All wallet credits &amp; refunds
+                </div>
+              </div>
+
+              <div
+                style={{
+                  background: '#fef2f2',
+                  border: '1px solid #fee2e2',
+                  borderRadius: '10px',
+                  padding: '14px 16px'
+                }}
+              >
+                <div style={{ fontSize: '11px', fontWeight: 700, color: '#b91c1c', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Total Deductions
+                </div>
+                <div style={{ fontSize: '22px', fontWeight: 800, marginTop: '6px', color: '#b91c1c' }}>
+                  − ₹{totalDeductions.toLocaleString('en-IN')}.00
+                </div>
+                <div style={{ fontSize: '11.5px', color: '#991b1b', marginTop: '4px' }}>
+                  Leases, invoices &amp; debits
+                </div>
+              </div>
+
+              <div
+                style={{
+                  background: '#eff6ff',
+                  border: '1px solid #dbeafe',
+                  borderRadius: '10px',
+                  padding: '14px 16px'
+                }}
+              >
+                <div style={{ fontSize: '11px', fontWeight: 700, color: '#1d4ed8', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Security Deposit
+                </div>
+                <div style={{ fontSize: '22px', fontWeight: 800, marginTop: '6px', color: '#1d4ed8' }}>
+                  ₹{(selectedDriver.wallet?.escrowHeld || 0).toLocaleString('en-IN')}.00
+                </div>
+                <div style={{ fontSize: '11.5px', color: '#1e40af', marginTop: '4px' }}>
+                  {(selectedDriver.wallet?.pendingDepositDues || 0) > 0
+                    ? `Pending Due: ₹${selectedDriver.wallet.pendingDepositDues.toLocaleString('en-IN')}`
+                    : 'Held safely as security deposit'}
+                </div>
+              </div>
             </div>
           </div>
 
-          {/* 3-Pocket Smart Wallet Breakdown Strip (From Client System Plan PDF Page 6) */}
-          <div className="three-pocket-strip-card" style={{ marginTop: '14px' }}>
-            <div className="pocket-item">
-              <span className="pocket-tag">POCKET 1</span>
-              <div className="pocket-title">Posted Balance</div>
-              <div className="pocket-amount">
-                ₹{(selectedDriver.wallet?.postedBalance || selectedDriver.wallet?.spendableBalance || 0).toLocaleString('en-IN')}.00
-              </div>
-              <span className="pocket-desc">Total ledger balance credited</span>
-            </div>
-
-            <div className="pocket-item">
-              <span className="pocket-tag pocket-tag-amber">POCKET 2</span>
-              <div className="pocket-title">Active Charging Holds</div>
-              <div className="pocket-amount text-amber">
-                ₹{(selectedDriver.wallet?.activeHolds || 0).toLocaleString('en-IN')}.00
-              </div>
-              <span className="pocket-desc">Reserved for live EV charging sessions</span>
-            </div>
-
-            <div className="pocket-item">
-              <span className="pocket-tag pocket-tag-green">POCKET 3</span>
-              <div className="pocket-title">Spendable Balance</div>
-              <div className={`pocket-amount ${(selectedDriver.wallet?.spendableBalance || 0) < 0 ? 'text-red' : 'text-green'}`}>
-                ₹{(selectedDriver.wallet?.spendableBalance || 0).toLocaleString('en-IN')}.00
-              </div>
-              <span className="pocket-desc">Posted minus holds (spendable on rent)</span>
-            </div>
-
-            <div className="pocket-item pocket-item-escrow">
-              <span className="pocket-tag pocket-tag-blue">SEPARATE ESCROW</span>
-              <div className="pocket-title">Security Deposit</div>
-              <div className="pocket-amount text-blue">
-                ₹{(selectedDriver.wallet?.escrowHeld || 0).toLocaleString('en-IN')}.00
-              </div>
-              <span className="pocket-desc">
-                {(selectedDriver.wallet?.pendingDepositDues || 0) > 0
-                  ? `Remaining Escrow Due: ₹${selectedDriver.wallet.pendingDepositDues.toLocaleString('en-IN')}`
-                  : 'Secured separately from spendable wallet'}
-              </span>
-            </div>
-          </div>
-
-          {/* Remaining Escrow Payment Payout Alert */}
+          {/* Remaining Security Deposit Payment Alert */}
           {(selectedDriver.wallet?.pendingDepositDues || 0) > 0 && (
             <div
               className="wallet-dues-alert"
@@ -928,10 +1081,10 @@ export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
                 <Shield size={20} color="#d97706" />
                 <div>
                   <h4 style={{ color: '#92400e' }}>
-                    Remaining Escrow Security Deposit: ₹{selectedDriver.wallet.pendingDepositDues.toLocaleString('en-IN')} Pending
+                    Remaining Security Deposit: ₹{selectedDriver.wallet.pendingDepositDues.toLocaleString('en-IN')} Pending
                   </h4>
                   <p style={{ color: '#b45309' }}>
-                    You can directly pay out the remaining escrow deposit from this driver&apos;s spendable wallet below.
+                    You can directly settle the remaining security deposit from this driver&apos;s spendable wallet below.
                   </p>
                 </div>
               </div>
@@ -952,7 +1105,7 @@ export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
                     }}
                   >
                     <div style={{ fontSize: '12.5px', color: '#0f172a' }}>
-                      <strong>{pl.leaseNumber || pl.leaseId}</strong> · {pl.vehicleRegistration} — Remaining Escrow:{' '}
+                      <strong>{pl.leaseNumber || pl.leaseId}</strong> · {pl.vehicleRegistration} — Remaining Security Deposit:{' '}
                       <strong style={{ color: '#dc2626' }}>₹{Number(pl.depositPending || 0).toLocaleString('en-IN')}</strong>
                     </div>
                     <button
@@ -964,7 +1117,7 @@ export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
                     >
                       {payingEscrowId === pl.leaseId
                         ? 'Paying...'
-                        : `Pay Escrow (₹${Number(pl.depositPending || 0).toLocaleString('en-IN')}) from Wallet`}
+                        : `Pay Security Deposit (₹${Number(pl.depositPending || 0).toLocaleString('en-IN')}) from Wallet`}
                     </button>
                   </div>
                 ))}
@@ -1103,14 +1256,14 @@ export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
 
                           <td>
                             <div className="tx-desc-cell">
-                              <strong>{tx.method || tx.type || 'Transaction'}</strong>
+                              <strong>{cleanDepositLabel(tx.method || tx.type || 'Transaction')}</strong>
                               <span
                                 className={`pill ${
                                   isDebit ? 'red' : isHold ? 'orange' : isAdj ? 'blue' : 'green'
                                 }`}
                                 style={{ marginLeft: '6px' }}
                               >
-                                {tx.type || (isCredit ? 'Top-up' : 'Deduction')}
+                                {cleanDepositLabel(tx.type || (isCredit ? 'Top-up' : 'Deduction'))}
                               </span>
                             </div>
                           </td>
@@ -1150,7 +1303,7 @@ export default function WalletHealthPage({ onNavigate, onBackToDashboard }) {
 
                           <td style={{ textAlign: 'right' }}>
                             <strong className="tx-balance-val">
-                              {tx.balanceAfter || (idx === 0 ? `+ ₹${(selectedDriver.wallet?.spendableBalance || 1200).toLocaleString('en-IN')}.00` : '₹0.00')}
+                              {tx.computedBalanceAfter || tx.balanceAfter || '₹0.00'}
                             </strong>
                           </td>
                         </tr>

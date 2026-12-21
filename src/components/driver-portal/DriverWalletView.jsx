@@ -27,9 +27,11 @@ import {
   dedupeDriverTransactions
 } from './driverPortalUtils';
 import './driverPortal.css';
+import { useDriverLang } from './driverI18n';
 
 export default function DriverWalletView({ driverUser, onNavigate, onRefresh, refreshing }) {
   const driver = driverUser || {};
+  const { t } = useDriverLang();
   const wallet = driver.wallet || {};
   const vehicle = driver.vehicle || {};
   const deal = driver.deal || {};
@@ -185,7 +187,7 @@ export default function DriverWalletView({ driverUser, onNavigate, onRefresh, re
       <div className="dp-subpage-bar">
         <div>
           <div className="dp-eyebrow">Driver Finance &amp; Billing</div>
-          <h2 className="dp-page-title">Smart Wallet &amp; Ledger</h2>
+          <h2 className="dp-page-title">{t('wallet')}</h2>
           <p className="dp-page-desc">
             Real-time spendable funds, security escrow coverage, and automated lease settlement ledger
           </p>
@@ -220,7 +222,7 @@ export default function DriverWalletView({ driverUser, onNavigate, onRefresh, re
         <div className={`dp-wallet-hero-card ${isNegative ? 'is-negative' : ''}`}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', position: 'relative', zIndex: 1 }}>
             <span style={{ fontSize: '11px', fontWeight: 750, textTransform: 'uppercase', letterSpacing: '0.06em', color: isNegative ? '#fecaca' : '#bfdbfe', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              <CreditCard size={14} /> Wallet Balance
+              <CreditCard size={14} /> {t('walletBalance')}
             </span>
             <span style={{
               fontSize: '11px',
@@ -363,7 +365,7 @@ export default function DriverWalletView({ driverUser, onNavigate, onRefresh, re
             fontSize: '11.5px',
             color: '#475569'
           }}>
-            <span>Escrow Deposit: <strong style={{ color: '#0f172a' }}>{formatInr(escrowAmount)}</strong></span>
+            <span>Security Deposit: <strong style={{ color: '#0f172a' }}>{formatInr(escrowAmount)}</strong></span>
             <span>Min. Reserve: <strong style={{ color: '#0f172a' }}>{formatInr(lowThreshold)}</strong></span>
           </div>
         </div>
@@ -444,7 +446,7 @@ export default function DriverWalletView({ driverUser, onNavigate, onRefresh, re
                       <strong>{inv.invoiceNumber || inv.id}</strong>
                       {inv.vehicleRegistration ? ` · ${inv.vehicleRegistration}` : ''}
                       <span style={{ color: '#64748b', marginLeft: '6px' }}>
-                        ({inv.source === 'escrow-deposit' ? 'Escrow Deposit' : inv.source === 'rapido-sharing' ? 'Rapido Share' : 'Daily Lease'})
+                        ({inv.source === 'escrow-deposit' ? 'Security Deposit' : inv.source === 'rapido-sharing' ? 'Rapido Share' : 'Daily Lease'})
                       </span>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
@@ -549,7 +551,7 @@ export default function DriverWalletView({ driverUser, onNavigate, onRefresh, re
             </div>
           </div>
 
-          {/* Commercial Lease & Escrow Terms */}
+          {/* Commercial Lease & Security Deposit Terms */}
           <div className="dp-card">
             <div className="dp-card-header">
               <div className="dp-card-title-wrap">
@@ -557,7 +559,7 @@ export default function DriverWalletView({ driverUser, onNavigate, onRefresh, re
                   <Receipt size={15} />
                 </div>
                 <div>
-                  <h3 className="dp-card-title">Lease &amp; Escrow Summary</h3>
+                  <h3 className="dp-card-title">Lease &amp; Security Deposit Summary</h3>
                   <div className="dp-card-subtitle">Active billing agreement</div>
                 </div>
               </div>
@@ -589,7 +591,7 @@ export default function DriverWalletView({ driverUser, onNavigate, onRefresh, re
                 </div>
               )}
               <div className="dp-kv-row">
-                <span className="dp-kv-label">Escrow Deposit</span>
+                <span className="dp-kv-label">Security Deposit</span>
                 <span className="dp-kv-value" style={{ color: '#15803d' }}>
                   {cleanText(deal.deposit || formatInr(escrowAmount))}
                 </span>

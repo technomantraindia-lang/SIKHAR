@@ -169,12 +169,15 @@ export default function DriverControlTower({ onNavigate }) {
   const startIndex = (safePage - 1) * PAGE_SIZE;
   const paginatedDrivers = drivers.slice(startIndex, startIndex + PAGE_SIZE);
 
-  const getDriverStatusDisplay = (status) => {
-    if (status === 'On Duty') return { label: 'Not Available', cls: 'status-orange' };
-    if (status === 'Ready' || status === 'Standby' || status === 'Unassigned') return { label: 'Available', cls: 'status-green' };
+  const getDriverStatusDisplay = (status, drv = null) => {
+    const hasAssignedVehicle = Boolean(
+      (drv?.vehicle?.registration && drv.vehicle.registration !== 'Unassigned') ||
+      (drv?.todayVehicle?.registration && drv.todayVehicle.registration !== 'Unassigned')
+    );
     if (status === 'On Leave') return { label: 'On Leave', cls: 'status-orange' };
     if (status === 'Suspended') return { label: 'Suspended', cls: 'status-red' };
-    return { label: status || 'Available', cls: 'status-blue' };
+    if (hasAssignedVehicle || status === 'On Duty') return { label: 'On Road', cls: 'status-green' };
+    return { label: 'Not Assigned', cls: 'status-blue' };
   };
 
   // Dedicated Full Driver Page View
@@ -298,14 +301,14 @@ export default function DriverControlTower({ onNavigate }) {
           onClick={() => selectFilter(activeFilter === 'duty' ? 'all' : 'duty')}
         >
           <div className="driver-kpi-top">
-            <span className="driver-kpi-label">NOT AVAILABLE</span>
-            <div className="driver-kpi-icon-box orange">
+            <span className="driver-kpi-label">ON ROAD</span>
+            <div className="driver-kpi-icon-box green">
               <UserCheck size={16} />
             </div>
           </div>
-          <div className="driver-kpi-num text-orange">{onDutyCount}</div>
+          <div className="driver-kpi-num text-green">{onDutyCount}</div>
           <div className="driver-kpi-foot text-muted">
-            <span>{onDutyPct}% currently on duty</span>
+            <span>{onDutyPct}% assigned &amp; on road</span>
           </div>
         </div>
 
@@ -346,14 +349,14 @@ export default function DriverControlTower({ onNavigate }) {
           onClick={() => selectFilter(activeFilter === 'unassigned' ? 'all' : 'unassigned')}
         >
           <div className="driver-kpi-top">
-            <span className="driver-kpi-label">AVAILABLE CREW</span>
-            <div className="driver-kpi-icon-box green">
+            <span className="driver-kpi-label">NOT ASSIGNED</span>
+            <div className="driver-kpi-icon-box orange">
               <Car size={16} />
             </div>
           </div>
-          <div className="driver-kpi-num text-green">{summary.unassigned ?? 0}</div>
-          <div className="driver-kpi-foot text-green">
-            <span>Ready for assignment</span>
+          <div className="driver-kpi-num text-orange">{summary.unassigned ?? 0}</div>
+          <div className="driver-kpi-foot text-muted">
+            <span>Without assigned car</span>
           </div>
         </div>
 
@@ -446,7 +449,7 @@ export default function DriverControlTower({ onNavigate }) {
                   const initials = drv.name
                     ? drv.name.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase()
                     : 'DR';
-                  const statusInfo = getDriverStatusDisplay(drv.status);
+                  const statusInfo = getDriverStatusDisplay(drv.status, drv);
 
                   return (
                     <tr

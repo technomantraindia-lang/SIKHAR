@@ -100,8 +100,18 @@ function formatIstTimestamp(isoValue) {
  * Enrich and normalize a trip record (preserving raw webhook properties while
  * ensuring consistent fields for Trips Control Tower KPIs, filters, and UI cards).
  */
+function extractVehiclePlate(val) {
+  if (!val) return '';
+  if (typeof val === 'object') {
+    return String(val.registration || val.plate || val.vehicleNumber || '').trim();
+  }
+  return String(val).trim();
+}
+
 export function enrichTripRecord(trip, lookups = null) {
   if (!trip || typeof trip !== 'object') return trip;
+
+  const tripPlate = extractVehiclePlate(trip.vehicle);
 
   const isRapidoWebhook =
     String(trip.platform || '').toLowerCase().includes('rapido') ||
@@ -112,6 +122,7 @@ export function enrichTripRecord(trip, lookups = null) {
   if (!isRapidoWebhook) {
     return {
       ...trip,
+      vehicle: tripPlate || extractVehiclePlate(trip.vehicleNumber) || 'Rapido Fleet',
       distanceKm: Number.isFinite(Number(trip.distanceKm)) ? Number(Number(trip.distanceKm).toFixed(2)) : 0
     };
   }
@@ -119,7 +130,8 @@ export function enrichTripRecord(trip, lookups = null) {
   const { driverByPhone, fleetByPhone, fleetByPlate } = lookups || loadDriverAndFleetLookups();
   const phoneKey = normalizePhone10(trip.driverPhone);
   const matchedDriver = phoneKey ? driverByPhone.get(phoneKey) : null;
-  const rawPlate = String(trip.vehicleNumber || trip.vehicle || '').toUpperCase().replace(/\s+/g, '');
+  const driverVehiclePlate = extractVehiclePlate(matchedDriver?.vehicle);
+  const rawPlate = String(extractVehiclePlate(trip.vehicleNumber) || tripPlate || driverVehiclePlate || '').toUpperCase().replace(/\s+/g, '');
   const matchedFleet = (rawPlate && fleetByPlate.get(rawPlate)) || (phoneKey && fleetByPhone.get(phoneKey)) || null;
 
   const category = classifyTripStatus(trip.status);
@@ -157,8 +169,8 @@ export function enrichTripRecord(trip, lookups = null) {
     ...trip,
     partnerTripId: trip.partnerTripId || trip.rapidoOrderId || trip.id,
     source: trip.source || 'Rapido',
-    vehicle: trip.vehicle || trip.vehicleNumber || matchedFleet?.registration || matchedDriver?.vehicle || 'Rapido Fleet',
-    vehicleModel: trip.vehicleModel || matchedFleet?.model || 'Partner Fleet Vehicle',
+    vehicle: tripPlate || extractVehiclePlate(trip.vehicleNumber) || matchedFleet?.registration || driverVehiclePlate || 'Rapido Fleet',
+    vehicleModel: trip.vehicleModel || matchedFleet?.model || matchedDriver?.vehicle?.model || 'Partner Fleet Vehicle',
     driver: trip.driver || matchedDriver?.name || matchedFleet?.driver || (trip.driverPhone ? `Captain (${trip.driverPhone})` : 'Rapido Captain'),
     driverPhone: trip.driverPhone || matchedDriver?.phone || matchedFleet?.driverPhone || '—',
     startTime: trip.startTime || formatIstTimestamp(startIso),

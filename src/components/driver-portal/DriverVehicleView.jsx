@@ -16,6 +16,7 @@ import {
   formatShortDate
 } from './driverPortalUtils';
 import './driverPortal.css';
+import { useDriverLang } from './driverI18n';
 
 const mapLeaseDisplayStatus = (status = '') => {
   const s = String(status || '').toLowerCase();
@@ -28,6 +29,7 @@ const mapLeaseDisplayStatus = (status = '') => {
 
 export default function DriverVehicleView({ driverUser, onRefresh, refreshing }) {
   const driver = driverUser || {};
+  const { t } = useDriverLang();
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [leaseFilter, setLeaseFilter] = useState('all');
@@ -64,10 +66,15 @@ export default function DriverVehicleView({ driverUser, onRefresh, refreshing })
     type: driver.temporaryAssignment.assignedVehicle?.type,
     reason: driver.temporaryAssignment.reason,
     durationDays: driver.temporaryAssignment.durationDays,
-    assignedAt: driver.temporaryAssignment.startDate
+    endDate: driver.temporaryAssignment.endDate,
+    expectedReturnDate: driver.temporaryAssignment.expectedReturnDate,
+    assignedAt: driver.temporaryAssignment.startDate,
+    originalVehicle: driver.temporaryAssignment.originalVehicle
   } : null);
 
+  const activeMaintTicket = (driver.activeMaintenanceTickets || []).find((t) => t.maintenanceState?.active || t.swapAssignment?.active) || null;
   const isTodayChanged = Boolean(todayVehicle && todayVehicle.registration);
+  const showMaintenanceNotice = isTodayChanged || Boolean(activeMaintTicket);
   const regularVehicle = driver.vehicle || {
     registration: 'Unassigned',
     model: 'Fleet Vehicle',
@@ -120,7 +127,26 @@ export default function DriverVehicleView({ driverUser, onRefresh, refreshing })
     return allLeases.filter((l) => mapLeaseDisplayStatus(l.status).key === leaseFilter);
   }, [allLeases, leaseFilter]);
 
-  const currentLease = ongoingLeases[0] || summary?.activeLease || allLeases[0] || null;
+  const currentLease =
+    ongoingLeases[0] ||
+    pendingLeases[0] ||
+    (summary?.activeLease && mapLeaseDisplayStatus(summary.activeLease.status).key !== 'completed'
+      ? summary.activeLease
+      : null) ||
+    null;
+  const hasAssignedRegularVehicle = Boolean(regularVehicle.registration && regularVehicle.registration !== 'Unassigned');
+  const displayPrimaryVehicle = currentLease
+    ? {
+        registration: currentLease.vehicleRegistration || regularVehicle.registration || activeVehicle.registration,
+        model: currentLease.vehicleModel || regularVehicle.model || activeVehicle.model,
+        type: currentLease.vehicleType || regularVehicle.type || activeVehicle.type,
+        status: mapLeaseDisplayStatus(currentLease.status).label
+      }
+    : hasAssignedRegularVehicle
+      ? regularVehicle
+      : isTodayChanged
+        ? activeVehicle
+        : regularVehicle;
   const approvedLeaves = Array.isArray(summary?.approvedLeaveDates) ? summary.approvedLeaveDates : [];
 
   return (
@@ -129,9 +155,9 @@ export default function DriverVehicleView({ driverUser, onRefresh, refreshing })
       <div className="dp-subpage-bar">
         <div>
           <div className="dp-eyebrow">Lease Agreements &amp; Fleet Allocation</div>
-          <h2 className="dp-page-title">Assigned Leases &amp; Vehicle</h2>
+          <h2 className="dp-page-title">{t('assignedLeasesHeading')}</h2>
           <p className="dp-page-desc">
-            Your ongoing lease agreement, allocated vehicle, and complete past lease history
+            {t('assignedLeasesSub')}
           </p>
         </div>
 
@@ -142,16 +168,16 @@ export default function DriverVehicleView({ driverUser, onRefresh, refreshing })
           disabled={loading || refreshing}
         >
           <RefreshCw size={14} className={loading || refreshing ? 'spinning-icon' : ''} />
-          <span>{loading || refreshing ? 'Syncing...' : 'Sync Leases'}</span>
+          <span>{loading || refreshing ? t('syncing') : t('syncLeases')}</span>
         </button>
       </div>
 
-      {/* Temporary Replacement Car Banner */}
-      {isTodayChanged && (
+      {/* Maintenance & Temporary Replacement Car Banner */}
+      {showMaintenanceNotice && (
         <div
           style={{
             background: '#fffbeb',
-            border: '1px solid #fde68a',
+            border: '1px solid #f59e0b',
             borderRadius: '12px',
             padding: '12px 16px',
             display: 'flex',
@@ -163,10 +189,29 @@ export default function DriverVehicleView({ driverUser, onRefresh, refreshing })
         >
           <div>
             <strong style={{ fontSize: '13.5px', color: '#92400e' }}>
-              Today&apos;s Replacement Vehicle: {todayVehicle.registration} ({todayVehicle.model})
+              {isTodayChanged
+                ? `Replacement Vehicle Assigned: ${todayVehicle.registration}${todayVehicle.model ? ` (${todayVehicle.model})` : ''}`
+                : `Vehicle ${activeMaintTicket?.vehicle || regularVehicle.registration} is in ${activeMaintTicket?.maintenanceState?.severity || ''} Maintenance`}
             </strong>
             <div style={{ fontSize: '12px', color: '#b45309', marginTop: '2px' }}>
-              Reason: {todayVehicle.reason || 'Temporary replacement'} · Regular Lease Car: {regularVehicle.registration}
+              {isTodayChanged ? (
+                <>
+                  Regular Lease Car: <strong>{todayVehicle.originalVehicle?.registration || regularVehicle.registration}</strong>
+                  {(todayVehicle.expectedReturnDate || activeMaintTicket?.maintenanceState?.expectedReturnDate) && (
+                    <> (in maintenance till {formatShortDate(todayVehicle.expectedReturnDate || activeMaintTicket?.maintenanceState?.expectedReturnDate)})</>
+                  )}
+                  {todayVehicle.durationDays && (
+                    <> · Swap usage: <strong>Day {todayVehicle.daysUsed || 1} of {todayVehicle.durationDays}</strong></>
+                  )}
+                  {' · '}
+                  {todayVehicle.reason || 'Temporary replacement'}
+                </>
+              ) : (
+                <>
+                  Workshop: <strong>{activeMaintTicket?.maintenanceState?.workshop || 'Hub Workshop'}</strong> · Est. {activeMaintTicket?.maintenanceState?.estimatedDays || 1} day(s)
+                  {activeMaintTicket?.maintenanceState?.expectedReturnDate ? ` (expected till ${formatShortDate(activeMaintTicket.maintenanceState.expectedReturnDate)})` : ''}
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -176,7 +221,7 @@ export default function DriverVehicleView({ driverUser, onRefresh, refreshing })
       <div className="dp-wallet-cards">
         <div className="dp-wallet-stat-card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span className="dp-kpi-label">Ongoing Lease</span>
+            <span className="dp-kpi-label">{t('ongoingLease')}</span>
             <span className={`dp-pill ${ongoingLeases.length > 0 ? 'dp-pill-green' : 'dp-pill-slate'}`}>
               {ongoingLeases.length > 0 ? '● Ongoing' : 'None Active'}
             </span>
@@ -193,7 +238,7 @@ export default function DriverVehicleView({ driverUser, onRefresh, refreshing })
 
         <div className="dp-wallet-stat-card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span className="dp-kpi-label">Completed / Past Leases</span>
+            <span className="dp-kpi-label">{t('completedLeases')}</span>
             <span className="dp-pill dp-pill-blue">History</span>
           </div>
           <div className="dp-tabular" style={{ fontSize: '28px', fontWeight: 900, color: '#1d4ed8' }}>
@@ -227,11 +272,23 @@ export default function DriverVehicleView({ driverUser, onRefresh, refreshing })
             </div>
             <div>
               <h3 className="dp-card-title">
-                {currentLease ? `${currentLease.leaseNumber} · Allocated Vehicle Details` : 'Allocated Vehicle Asset'}
+                {currentLease
+                  ? `${currentLease.leaseNumber} · Allocated Vehicle Details`
+                  : hasAssignedRegularVehicle
+                    ? 'Current Assigned Vehicle'
+                    : isTodayChanged
+                      ? 'Active Replacement Vehicle'
+                      : 'Allocated Vehicle Asset'}
               </h3>
               <div className="dp-card-subtitle">
                 Hub: {driver.city || 'Operations Hub'}
-                {currentLease ? ` · ${currentLease.dealType || 'Commercial Lease'}` : ''}
+                {currentLease
+                  ? ` · ${currentLease.dealType || 'Commercial Lease'}`
+                  : hasAssignedRegularVehicle
+                    ? ' · Direct Driver Vehicle Allocation'
+                    : isTodayChanged
+                      ? ' · Temporary Swap Allocation'
+                      : ' · No active vehicle assigned'}
               </div>
             </div>
           </div>
@@ -241,24 +298,22 @@ export default function DriverVehicleView({ driverUser, onRefresh, refreshing })
               {mapLeaseDisplayStatus(currentLease.status).label}
             </span>
           ) : (
-            <span className="dp-pill dp-pill-slate">{activeVehicle.status || 'Assigned'}</span>
+            <span className={`dp-pill ${hasAssignedRegularVehicle || isTodayChanged ? 'dp-pill-green' : 'dp-pill-slate'}`}>
+              {hasAssignedRegularVehicle ? (driver.status || 'Assigned') : isTodayChanged ? 'Swap Active' : 'Unassigned'}
+            </span>
           )}
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '14px', marginBottom: '14px' }}>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: '10px', flexWrap: 'wrap' }}>
             <div style={{ fontSize: '24px', fontWeight: 900, color: '#0f172a', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace' }}>
-              {activeVehicle.registration && activeVehicle.registration !== 'Unassigned'
-                ? activeVehicle.registration
-                : currentLease?.vehicleRegistration || 'Unassigned'}
+              {displayPrimaryVehicle.registration || 'Unassigned'}
             </div>
             <span style={{ fontSize: '14px', color: '#475569', fontWeight: 650 }}>
-              {activeVehicle.model && activeVehicle.model !== 'Fleet Vehicle'
-                ? activeVehicle.model
-                : currentLease?.vehicleModel || 'Commercial Fleet Vehicle'}
+              {displayPrimaryVehicle.model || 'Commercial Fleet Vehicle'}
             </span>
             <span className="dp-pill dp-pill-slate">
-              {activeVehicle.type || currentLease?.vehicleType || 'EV'}
+              {displayPrimaryVehicle.type || 'EV'}
             </span>
           </div>
 
@@ -286,9 +341,9 @@ export default function DriverVehicleView({ driverUser, onRefresh, refreshing })
                 : cleanText(driver.deal?.rate || '—')
             },
             {
-              label: 'Escrow Deposit',
+              label: 'Security Deposit',
               val: currentLease
-                ? `${formatInr(currentLease.securityDeposit || 0)} (${currentLease.depositStatus || 'Held in Escrow'})`
+                ? `${formatInr(currentLease.securityDeposit || 0)} (${cleanText(currentLease.depositStatus || 'Security Deposit Held')})`
                 : cleanText(driver.deal?.deposit || '—')
             },
             {
@@ -380,7 +435,7 @@ export default function DriverVehicleView({ driverUser, onRefresh, refreshing })
                       </span>
                     </div>
                     <div className="dp-tx-meta" style={{ marginTop: '3px' }}>
-                      {rateText} · Deposit: {formatInr(lease.securityDeposit || 0)} ({lease.depositStatus || 'Held in Escrow'})
+                      {rateText} · Deposit: {formatInr(lease.securityDeposit || 0)} ({cleanText(lease.depositStatus || 'Security Deposit Held')})
                     </div>
                   </div>
                 </div>

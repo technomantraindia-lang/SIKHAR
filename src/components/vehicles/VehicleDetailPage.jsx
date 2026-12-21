@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   ChevronRight,
   Shield,
@@ -31,6 +31,18 @@ export default function VehicleDetailPage({
   const [activeTab, setActiveTab] = useState('overview');
   const [toastMessage, setToastMessage] = useState(null);
   const [actionLoading, setActionLoading] = useState(false);
+  const [showActionsMenu, setShowActionsMenu] = useState(false);
+  const actionsMenuRef = useRef(null);
+
+  useEffect(() => {
+    const handleOutsideClick = (e) => {
+      if (actionsMenuRef.current && !actionsMenuRef.current.contains(e.target)) {
+        setShowActionsMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
 
   // Modal States
   const [showWorkshopModal, setShowWorkshopModal] = useState(false);
@@ -148,13 +160,22 @@ export default function VehicleDetailPage({
     );
   }
 
-  const statusStr = vehicle.status || '';
+  const statusStr = vehicle.status || 'On Road';
   let statusColor = 'blue';
   if (statusStr === 'On Road') statusColor = 'green';
   else if (statusStr.includes('Workshop') || statusStr.includes('Maintenance')) statusColor = 'amber';
   else if (statusStr.includes('Breakdown')) statusColor = 'red';
   else if (statusStr.includes('Leave')) statusColor = 'purple';
   else if (statusStr.includes('Non-Ops')) statusColor = 'muted';
+
+  const heroPillClass =
+    statusColor === 'green'
+      ? 'is-green'
+      : statusColor === 'amber'
+        ? 'is-amber'
+        : statusColor === 'red'
+          ? 'is-red'
+          : 'is-blue';
 
   const isDriverAssigned = Boolean(
     vehicle.driver &&
@@ -173,11 +194,11 @@ export default function VehicleDetailPage({
     { label: 'Chassis (VIN) Number', value: vehicle.chassis || '—', mono: Boolean(vehicle.chassis) },
     ...(hubLabel ? [{ label: 'Hub / Location', value: hubLabel }] : []),
     {
-      label: 'Driver Status',
-      value: isDriverAssigned ? `Assigned (${vehicle.driver})` : 'Not Assigned'
+      label: 'Driver Assignment',
+      value: isDriverAssigned ? `Assigned (${vehicle.driver})` : 'Unassigned'
     },
     ...(vehicle.monthlyEmi ? [{ label: 'Monthly EMI', value: vehicle.monthlyEmi }] : []),
-    ...(vehicle.notes ? [{ label: 'Notes', value: vehicle.notes, fullWidth: true }] : [])
+    ...(vehicle.notes ? [{ label: 'Vehicle Notes', value: vehicle.notes, fullWidth: true }] : [])
   ];
 
   const complianceRows = [
@@ -186,6 +207,8 @@ export default function VehicleDetailPage({
     { label: 'RTO Fitness Certificate', value: vehicle.fitness || vehicle.fitnessExpiry || 'Not added' },
     { label: 'PUC Certificate', value: vehicle.puc || vehicle.pucExpiry || 'Not added' }
   ];
+
+  const validComplianceCount = complianceRows.filter((c) => c.value && c.value !== 'Not added').length;
 
   return (
     <div className="terminal-content vehicle-detail-stage">
@@ -215,177 +238,276 @@ export default function VehicleDetailPage({
         </div>
       )}
 
-      {/* Top Breadcrumb & Action Row */}
-      <div className="command-header" style={{ marginBottom: '16px' }}>
-        <div>
-          <div className="breadcrumb-nav">
-            <span className="breadcrumb-link" onClick={onBack}>
-              Vehicle Master
-            </span>
-            <ChevronRight size={14} className="breadcrumb-sep" />
-            <span className="breadcrumb-active">{vehicle.registration || vehicle.category || vehicle.model}</span>
-          </div>
-
-          <div
-            className="vd-title-row"
-            style={{ display: 'flex', alignItems: 'center', gap: '16px', marginTop: '6px' }}
-          >
-            <div className="hsrp-plate-badge large" title="Registration Plate">
-              <div className="hsrp-ind-strip">
-                <span className="hsrp-chakra">☸</span>
-                <span className="hsrp-ind-text">IND</span>
-              </div>
-              <div className="hsrp-plate-number">{vehicle.registration || 'PENDING'}</div>
-            </div>
-
-            <div>
-              <h1 className="executive-greeting" style={{ margin: 0, fontSize: '22px' }}>
-                {vehicle.category || vehicle.model}
-              </h1>
-              <div className="executive-subline">
-                {vehicle.type ? <>Fuel: <strong>{vehicle.type}</strong></> : null}
-                {hubLabel ? <> · Hub: <strong>{hubLabel}</strong></> : null}
-              </div>
-            </div>
-          </div>
+      {/* Clean Top Breadcrumb & Aligned Action Toolbar */}
+      <div className="vd-top-bar">
+        <div className="breadcrumb-nav" style={{ margin: 0 }}>
+          <span className="breadcrumb-link" onClick={onBack}>
+            Vehicle Master
+          </span>
+          <ChevronRight size={14} className="breadcrumb-sep" />
+          <span className="breadcrumb-active">{vehicle.registration || vehicle.category || vehicle.model}</span>
         </div>
 
-        <div className="command-actions-row">
+        <div className="vd-actions-bar">
           <button type="button" className="btn secondary" onClick={onBack}>
             ← Back to Vehicles
           </button>
 
+          <div ref={actionsMenuRef} style={{ position: 'relative' }}>
+            <button
+              type="button"
+              className="btn secondary"
+              onClick={() => setShowActionsMenu((prev) => !prev)}
+              disabled={actionLoading}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: 600 }}
+            >
+              <span>Actions</span>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            </button>
+
+            {showActionsMenu && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: 'calc(100% + 6px)',
+                  right: 0,
+                  minWidth: '210px',
+                  background: '#ffffff',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: '12px',
+                  boxShadow: '0 14px 32px rgba(15, 23, 42, 0.14)',
+                  padding: '6px',
+                  zIndex: 50,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '2px'
+                }}
+              >
+                {(statusStr === 'Ready to Deploy' || statusStr === 'At Workshop') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowActionsMenu(false);
+                      setShowDeployModal(true);
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '9px 12px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      background: 'transparent',
+                      color: '#15803d',
+                      fontSize: '13px',
+                      fontWeight: 650,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <CheckCircle2 size={14} />
+                    <span>Deploy to Road</span>
+                  </button>
+                )}
+
+                {statusStr === 'Breakdown' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowActionsMenu(false);
+                      setShowRecoveryModal(true);
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '9px 12px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      background: 'transparent',
+                      color: '#b91c1c',
+                      fontSize: '13px',
+                      fontWeight: 650,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <AlertTriangle size={14} />
+                    <span>Dispatch Recovery</span>
+                  </button>
+                )}
+
+                {statusStr === 'On Road' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowActionsMenu(false);
+                      setShowWorkshopModal(true);
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '9px 12px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      background: 'transparent',
+                      color: '#b45309',
+                      fontSize: '13px',
+                      fontWeight: 650,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <Wrench size={14} />
+                    <span>Send to Workshop</span>
+                  </button>
+                )}
+
+                {statusStr !== 'Ready to Deploy' && statusStr !== 'At Workshop' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowActionsMenu(false);
+                      handleAction('RETURN_TO_YARD');
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                      width: '100%',
+                      textAlign: 'left',
+                      padding: '9px 12px',
+                      borderRadius: '8px',
+                      border: 'none',
+                      background: 'transparent',
+                      color: '#334155',
+                      fontSize: '13px',
+                      fontWeight: 650,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <MapPin size={14} />
+                    <span>Return to Yard</span>
+                  </button>
+                )}
+
+                <div style={{ height: '1px', background: '#f1f5f9', margin: '4px 0' }} />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowActionsMenu(false);
+                    handleDeleteVehicle();
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '8px',
+                    width: '100%',
+                    textAlign: 'left',
+                    padding: '9px 12px',
+                    borderRadius: '8px',
+                    border: 'none',
+                    background: 'transparent',
+                    color: '#dc2626',
+                    fontSize: '13px',
+                    fontWeight: 650,
+                    cursor: 'pointer'
+                  }}
+                >
+                  <Trash2 size={14} />
+                  <span>Delete Vehicle</span>
+                </button>
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
-            className="btn secondary"
+            className="btn primary"
             onClick={() => onEdit?.(vehicle)}
-            title="Edit Vehicle"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
           >
             <Edit size={14} />
             <span>Edit Vehicle</span>
           </button>
-
-          <button
-            type="button"
-            className="btn secondary"
-            onClick={handleDeleteVehicle}
-            disabled={actionLoading}
-            style={{
-              background: '#fee2e2',
-              color: '#dc2626',
-              borderColor: '#fca5a5',
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: '5px'
-            }}
-          >
-            <Trash2 size={13} />
-            <span>Delete</span>
-          </button>
-
-          {statusStr === 'Ready to Deploy' && (
-            <button
-              type="button"
-              className="btn primary"
-              onClick={() => setShowDeployModal(true)}
-              style={{ background: '#16a34a', borderColor: '#16a34a' }}
-            >
-              Deploy to Road →
-            </button>
-          )}
-
-          {statusStr === 'Breakdown' && (
-            <button
-              type="button"
-              className="btn red"
-              onClick={() => setShowRecoveryModal(true)}
-              style={{ background: '#dc2626', color: '#ffffff' }}
-            >
-              Dispatch Recovery →
-            </button>
-          )}
-
-          {statusStr === 'On Road' && (
-            <button
-              type="button"
-              className="btn secondary"
-              onClick={() => setShowWorkshopModal(true)}
-            >
-              <Wrench size={14} />
-              <span>Send to Workshop</span>
-            </button>
-          )}
-
-          {statusStr === 'At Workshop' && (
-            <button
-              type="button"
-              className="btn primary"
-              onClick={() => setShowDeployModal(true)}
-              style={{ background: '#16a34a', borderColor: '#16a34a' }}
-            >
-              Deploy to Road →
-            </button>
-          )}
-
-          {statusStr !== 'Ready to Deploy' && statusStr !== 'At Workshop' && (
-            <button
-              type="button"
-              className="btn secondary"
-              onClick={() => handleAction('RETURN_TO_YARD')}
-            >
-              Return to Yard
-            </button>
-          )}
         </div>
       </div>
 
-      {/* Clean Status Ribbon Bar (No Health / No Powertrain / No Service Clutter) */}
-      <div className="vd-status-bar">
-        <div className="vd-status-chip">
-          <span className="vd-chip-label">Operational State:</span>
-          <span className={`status-pill ${statusColor}`}>
-            <span className={`pulse-dot ${statusColor}`} />
-            {statusStr}
-          </span>
+      {/* Executive Navy Vehicle Identity Banner */}
+      <div className="vd-hero-card">
+        <div className="vd-hero-left">
+          <div className="hsrp-plate-badge" title="Registration Plate">
+            <div className="hsrp-ind-strip">
+              <span className="hsrp-chakra">☸</span>
+              <span className="hsrp-ind-text">IND</span>
+            </div>
+            <div className="hsrp-plate-number">{vehicle.registration || 'PENDING'}</div>
+          </div>
+
+          <div>
+            <h1 className="vd-hero-title">{vehicle.category || vehicle.model || 'Fleet Vehicle'}</h1>
+            <div className="vd-hero-meta">
+              <span className={`vd-hero-pill ${heroPillClass}`}>
+                <span className={`pulse-dot ${statusColor}`} />
+                {statusStr}
+              </span>
+              {vehicle.type && (
+                <span className="vd-hero-pill">
+                  {vehicle.type}
+                </span>
+              )}
+              {hubLabel && (
+                <span className="vd-hero-pill">
+                  <MapPin size={12} />
+                  {hubLabel}
+                </span>
+              )}
+            </div>
+          </div>
         </div>
 
-        <div className="vd-status-chip">
-          <span className="vd-chip-label">Driver Assignment:</span>
-          {isDriverAssigned ? (
-            <span className="badge-assigned-signed" style={{ fontSize: '11.5px', padding: '3px 10px' }}>
-              ✓ Assigned ({vehicle.driver})
-            </span>
-          ) : (
-            <span className="badge-not-assigned" style={{ fontSize: '11.5px', padding: '3px 10px' }}>
-              Not Assigned
-            </span>
-          )}
-        </div>
+        <div className="vd-hero-right">
+          <div className="vd-hero-stat-box">
+            <div className="vd-hero-stat-label">Driver Assigned</div>
+            <div className="vd-hero-stat-val" style={{ color: isDriverAssigned ? '#86efac' : '#fde68a' }}>
+              {isDriverAssigned ? `✓ ${vehicle.driver}` : 'Unassigned'}
+            </div>
+          </div>
 
-        <div className="vd-status-chip">
-          <span className="vd-chip-label">Base Hub:</span>
-          <strong style={{ color: '#0f172a' }}>{hubLabel}</strong>
+          <div className="vd-hero-stat-box">
+            <div className="vd-hero-stat-label">RTO Compliance</div>
+            <div className="vd-hero-stat-val" style={{ color: validComplianceCount === 4 ? '#86efac' : '#f8fafc' }}>
+              {validComplianceCount} / {complianceRows.length} Valid
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* Simple 2-Tab Navigation */}
-      <div className="vd-tabs-nav">
+      {/* Clean Segmented Tabs (Zero Scrollbars) */}
+      <div className="vd-segmented-tabs">
         <button
           type="button"
-          className={`vd-tab-btn ${activeTab === 'overview' ? 'active' : ''}`}
+          className={`vd-seg-tab ${activeTab === 'overview' ? 'active' : ''}`}
           onClick={() => setActiveTab('overview')}
         >
           <Car size={16} />
-          <span>1 · Vehicle Details &amp; Compliance</span>
+          <span>Vehicle Details &amp; Compliance</span>
         </button>
 
         <button
           type="button"
-          className={`vd-tab-btn ${activeTab === 'assignment' ? 'active' : ''}`}
+          className={`vd-seg-tab ${activeTab === 'assignment' ? 'active' : ''}`}
           onClick={() => setActiveTab('assignment')}
         >
           <Users size={16} />
-          <span>2 · Assigned Driver</span>
+          <span>Assigned Driver</span>
         </button>
       </div>
 
@@ -395,84 +517,81 @@ export default function VehicleDetailPage({
         {activeTab === 'overview' && (
           <div className="vd-tab-grid" style={{ alignItems: 'stretch' }}>
             {/* Vehicle Information */}
-            <div className="terminal-panel vd-panel" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: '12px', borderBottom: '1px solid #f1f5f9' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                  <div style={{ width: '34px', height: '34px', borderRadius: '9px', background: '#eff6ff', color: '#2563eb', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                    <Car size={17} />
+            <div className="vd-detail-card">
+              <div className="vd-detail-card-head">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: '#dbeafe', color: '#1d4ed8', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <Car size={19} />
                   </div>
                   <div>
-                    <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>Vehicle Information</h3>
-                    <div style={{ fontSize: '12px', color: '#64748b' }}>Registration, chassis, hub &amp; assignment details</div>
+                    <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>Vehicle Information</h3>
+                    <div style={{ fontSize: '12.5px', color: '#64748b' }}>Registration, chassis, hub &amp; assignment details</div>
                   </div>
                 </div>
                 <button
                   type="button"
                   className="btn secondary"
-                  style={{ padding: '5px 12px', fontSize: '12px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+                  style={{ padding: '6px 13px', fontSize: '12.5px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
                   onClick={() => onEdit?.(vehicle)}
                 >
-                  <Edit size={12} />
+                  <Edit size={13} />
                   <span>Edit</span>
                 </button>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
-                {detailRows.map((item, idx) => {
-                  const nonFullItems = detailRows.filter((r) => !r.fullWidth);
-                  const isOddLastItem =
-                    !item.fullWidth &&
-                    nonFullItems.length % 2 === 1 &&
-                    nonFullItems[nonFullItems.length - 1]?.label === item.label;
-                  return (
-                    <div
-                      key={`${item.label}-${idx}`}
-                      style={{
-                        gridColumn: item.fullWidth || isOddLastItem ? '1 / -1' : undefined,
-                        background: '#f8fafc',
-                        border: '1px solid #e2e8f0',
-                        borderRadius: '10px',
-                        padding: '11px 14px'
-                      }}
-                    >
-                      <div style={{ fontSize: '10.5px', fontWeight: 750, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '4px' }}>
-                        {item.label}
+              <div className="vd-detail-card-body">
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
+                  {detailRows.map((item, idx) => {
+                    const nonFullItems = detailRows.filter((r) => !r.fullWidth);
+                    const isOddLastItem =
+                      !item.fullWidth &&
+                      nonFullItems.length % 2 === 1 &&
+                      nonFullItems[nonFullItems.length - 1]?.label === item.label;
+                    return (
+                      <div
+                        key={`${item.label}-${idx}`}
+                        className="vd-field-tile"
+                        style={{
+                          gridColumn: item.fullWidth || isOddLastItem ? '1 / -1' : undefined
+                        }}
+                      >
+                        <div className="vd-field-label">{item.label}</div>
+                        <div
+                          className="vd-field-value"
+                          style={{
+                            color: item.label === 'Driver Assignment'
+                              ? (isDriverAssigned ? '#059669' : '#d97706')
+                              : '#0f172a',
+                            fontFamily: item.mono ? 'ui-monospace, SFMono-Regular, Menlo, monospace' : undefined
+                          }}
+                        >
+                          {item.value}
+                        </div>
                       </div>
-                      <div style={{
-                        fontSize: '13.5px',
-                        fontWeight: 700,
-                        color: item.label === 'Driver Status'
-                          ? (isDriverAssigned ? '#059669' : '#d97706')
-                          : '#0f172a',
-                        fontFamily: item.mono ? 'monospace' : undefined,
-                        wordBreak: 'break-word'
-                      }}>
-                        {item.value}
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
             {/* RTO Compliance & Statutory Dates */}
-            <div className="terminal-panel vd-panel" style={{ display: 'flex', flexDirection: 'column', gap: '16px', justifyContent: 'space-between' }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: '12px', borderBottom: '1px solid #f1f5f9', marginBottom: '16px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                    <div style={{ width: '34px', height: '34px', borderRadius: '9px', background: '#ecfdf5', color: '#059669', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <Shield size={17} />
-                    </div>
-                    <div>
-                      <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, color: '#0f172a' }}>RTO Compliance &amp; Expiry Dates</h3>
-                      <div style={{ fontSize: '12px', color: '#64748b' }}>Permit, insurance, fitness &amp; PUC validity</div>
-                    </div>
+            <div className="vd-detail-card">
+              <div className="vd-detail-card-head">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                  <div style={{ width: '38px', height: '38px', borderRadius: '10px', background: '#dcfce7', color: '#15803d', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <Shield size={19} />
                   </div>
-                  <span style={{ background: '#dcfce7', color: '#166534', fontSize: '11px', fontWeight: 700, padding: '4px 10px', borderRadius: '999px' }}>
-                    Statutory Records
-                  </span>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>RTO Compliance &amp; Expiry Dates</h3>
+                    <div style={{ fontSize: '12.5px', color: '#64748b' }}>Permit, insurance, fitness &amp; PUC validity</div>
+                  </div>
                 </div>
+                <span style={{ background: '#dcfce7', color: '#166534', fontSize: '12px', fontWeight: 750, padding: '5px 12px', borderRadius: '999px' }}>
+                  {validComplianceCount} / 4 Active
+                </span>
+              </div>
 
+              <div className="vd-detail-card-body">
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '12px' }}>
                   {complianceRows.map((item) => {
                     const isMissing = !item.value || item.value === 'Not added';
@@ -482,44 +601,60 @@ export default function VehicleDetailPage({
                         style={{
                           background: isMissing ? '#f8fafc' : '#f0fdf4',
                           border: `1px solid ${isMissing ? '#e2e8f0' : '#bbf7d0'}`,
-                          borderRadius: '10px',
-                          padding: '13px 14px'
+                          borderRadius: '12px',
+                          padding: '15px 16px',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          justifyContent: 'space-between',
+                          gap: '8px'
                         }}
                       >
-                        <div style={{ fontSize: '10.5px', fontWeight: 750, color: isMissing ? '#64748b' : '#166534', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '5px' }}>
-                          {item.label}
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                          <span style={{ fontSize: '11.5px', fontWeight: 750, color: isMissing ? '#64748b' : '#166534', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                            {item.label}
+                          </span>
+                          <span style={{
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            padding: '2px 8px',
+                            borderRadius: '999px',
+                            background: isMissing ? '#e2e8f0' : '#dcfce7',
+                            color: isMissing ? '#475569' : '#15803d'
+                          }}>
+                            {isMissing ? 'Pending' : 'Valid'}
+                          </span>
                         </div>
-                        <div style={{ fontSize: '13.5px', fontWeight: 700, color: isMissing ? '#64748b' : '#0f172a' }}>
+                        <div style={{ fontSize: '15px', fontWeight: 750, color: isMissing ? '#64748b' : '#0f172a' }}>
                           {item.value}
                         </div>
                       </div>
                     );
                   })}
                 </div>
-              </div>
 
-              <div style={{
-                background: '#f8fafc',
-                border: '1px solid #e2e8f0',
-                borderRadius: '10px',
-                padding: '12px 14px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: '10px',
-                fontSize: '12.5px',
-                color: '#475569'
-              }}>
-                <span>Need to update RTO expiry dates or vehicle details?</span>
-                <button
-                  type="button"
-                  className="btn secondary"
-                  style={{ padding: '5px 12px', fontSize: '12px' }}
-                  onClick={() => onEdit?.(vehicle)}
-                >
-                  Update Compliance Dates →
-                </button>
+                <div style={{
+                  background: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  borderRadius: '12px',
+                  padding: '14px 16px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: '10px',
+                  fontSize: '13px',
+                  color: '#475569'
+                }}>
+                  <span>Need to update RTO expiry dates or vehicle details?</span>
+                  <button
+                    type="button"
+                    className="btn secondary"
+                    style={{ padding: '7px 14px', fontSize: '12.5px', fontWeight: 650 }}
+                    onClick={() => onEdit?.(vehicle)}
+                  >
+                    Update Compliance Dates →
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -571,9 +706,9 @@ export default function VehicleDetailPage({
                   <button
                     type="button"
                     className="btn primary"
-                    onClick={() => onNavigateToAssignment && onNavigateToAssignment()}
+                    onClick={() => (onNavigateToAssignment ? onNavigateToAssignment() : onEdit?.(vehicle))}
                   >
-                    Assign Driver →
+                    Create Lease / Assign Driver →
                   </button>
                 </div>
               )}

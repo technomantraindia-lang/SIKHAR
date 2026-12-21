@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Search,
@@ -16,36 +16,139 @@ import {
   FileText,
   Layout,
   User,
+  Users,
   Wrench,
   AlertTriangle,
   IndianRupee,
-  TrendingUp
+  TrendingUp,
+  Truck,
+  Eye,
+  ChevronRight,
+  RefreshCw
 } from '../common/Icons';
-import { fetchFleetTowerApi, executeVehicleActionApi } from '../../services/api';
+import { fetchFleetTowerApi, executeVehicleActionApi, assignDriverVehicleApi } from '../../services/api';
+
+const PAGE_SIZE = 10;
+
+function renderStatusDotPill(status = '') {
+  const s = String(status || '').trim();
+  const cfg =
+    s === 'On Road'
+      ? { cls: 'status-green', dot: '#10b981', label: 'On Road' }
+      : s === 'Ready to Deploy'
+        ? { cls: 'status-blue', dot: '#2563eb', label: 'Ready to Deploy' }
+        : s === 'At Workshop'
+          ? { cls: 'status-amber', dot: '#d97706', label: 'At Workshop' }
+          : s === 'Breakdown'
+            ? { cls: 'status-red', dot: '#dc2626', label: 'Breakdown' }
+            : s === 'Driver On Leave'
+              ? { cls: 'status-purple', dot: '#7c3aed', label: 'Driver Leave' }
+              : { cls: 'status-slate', dot: '#64748b', label: s || 'Idle' };
+
+  return (
+    <span className={`status-badge-pill fleet-dot-pill ${cfg.cls}`}>
+      <span className="fleet-status-dot" style={{ background: cfg.dot }} />
+      <span>{cfg.label}</span>
+    </span>
+  );
+}
+
+function DriverAvailabilityDonut({ total, onDuty, onLeave, suspended, standby }) {
+  const safeTotal = Math.max(0, Number(total) || 0);
+  const size = 96;
+  const stroke = 12;
+  const radius = (size - stroke) / 2;
+  const circumference = 2 * Math.PI * radius;
+
+  const segments = [
+    { key: 'duty', val: onDuty, color: '#10b981' },
+    { key: 'leave', val: onLeave, color: '#3b82f6' },
+    { key: 'susp', val: suspended, color: '#f59e0b' },
+    { key: 'standby', val: standby, color: '#cbd5e1' }
+  ];
+
+  const arcs = [];
+  if (safeTotal > 0) {
+    let offset = 0;
+    for (const seg of segments) {
+      if (seg.val <= 0) continue;
+      const len = (seg.val / safeTotal) * circumference;
+      arcs.push({ ...seg, dasharray: `${len} ${circumference - len}`, dashoffset: -offset });
+      offset += len;
+    }
+  }
+
+  return (
+    <div style={{ position: 'relative', width: `${size}px`, height: `${size}px`, flexShrink: 0 }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{ transform: 'rotate(-90deg)' }}>
+        <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="#f1f5f9" strokeWidth={stroke} />
+        {arcs.map((arc) => (
+          <circle
+            key={arc.key}
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            fill="none"
+            stroke={arc.color}
+            strokeWidth={stroke}
+            strokeDasharray={arc.dasharray}
+            strokeDashoffset={arc.dashoffset}
+          />
+        ))}
+      </svg>
+      <div
+        style={{
+          position: 'absolute',
+          inset: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          textAlign: 'center',
+          pointerEvents: 'none'
+        }}
+      >
+        <strong style={{ fontSize: '18px', fontWeight: 850, color: '#0f172a', lineHeight: 1.05 }}>{safeTotal}</strong>
+        <span style={{ fontSize: '10.5px', fontWeight: 600, color: '#64748b' }}>Drivers</span>
+      </div>
+    </div>
+  );
+}
 
 export default function FleetControlTower({ onNavigate }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [activeFilter, setActiveFilter] = useState('all');
+  const [vehicleTypeFilter, setVehicleTypeFilter] = useState('all');
+  const [locationFilter, setLocationFilter] = useState('all');
   const [searchTerm, setSearchTerm] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [openMenuId, setOpenMenuId] = useState(null);
+  const [assignModalVehicle, setAssignModalVehicle] = useState(null);
+  const [assignDriverId, setAssignDriverId] = useState('');
+  const [assignDriverSearch, setAssignDriverSearch] = useState('');
+  const [assigningDriver, setAssigningDriver] = useState(false);
   const [selectedVehicle, setSelectedVehicle] = useState(null);
   const [activeModalTab, setActiveModalTab] = useState('overview');
   const [actionNotice, setActionNotice] = useState(null);
 
   // Load live data from Node.js Express backend (/api/fleet)
-  const loadFleetData = useCallback(async (filter = activeFilter, query = searchTerm) => {
-    try {
-      setLoading(true);
-      const result = await fetchFleetTowerApi(filter, query);
-      setData(result);
-    } catch (err) {
-      console.error('Failed to load fleet data:', err);
-    } finally {
-      setLoading(false);
-    }
-  }, [activeFilter, searchTerm]);
+  const loadFleetData = useCallback(
+    async (filter = activeFilter, query = searchTerm, vType = vehicleTypeFilter, loc = locationFilter) => {
+      try {
+        setLoading(true);
+        const result = await fetchFleetTowerApi(filter, query, { vehicleType: vType, location: loc });
+        setData(result);
+      } catch (err) {
+        console.error('Failed to load fleet data:', err);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [activeFilter, searchTerm, vehicleTypeFilter, locationFilter]
+  );
 
-  // Lock background scroll when modal is open so only the modal scrolls cleanly
+  // Lock background scroll when modal is open
   useEffect(() => {
     if (selectedVehicle) {
       document.body.style.overflow = 'hidden';
@@ -58,20 +161,27 @@ export default function FleetControlTower({ onNavigate }) {
   }, [selectedVehicle]);
 
   useEffect(() => {
+    const closeMenu = () => setOpenMenuId(null);
+    window.addEventListener('click', closeMenu);
+    return () => window.removeEventListener('click', closeMenu);
+  }, []);
+
+  useEffect(() => {
     loadFleetData();
   }, [loadFleetData]);
 
-  const handleSearchSubmit = (e) => {
-    e.preventDefault();
-    loadFleetData(activeFilter, searchTerm);
+  const handleSelectStatusFilter = (nextFilter) => {
+    setActiveFilter(nextFilter);
+    setCurrentPage(1);
   };
 
   const handleExecuteAction = async (vehicleId, actionType, payload = {}) => {
     try {
       await executeVehicleActionApi(vehicleId, actionType, payload);
-      setActionNotice(`Action executed successfully: ${actionType} on ${vehicleId}`);
+      setActionNotice(`Action executed: ${actionType.replace(/_/g, ' ')} on ${vehicleId}`);
       setTimeout(() => setActionNotice(null), 4000);
-      loadFleetData(activeFilter, searchTerm);
+      setOpenMenuId(null);
+      loadFleetData(activeFilter, searchTerm, vehicleTypeFilter, locationFilter);
       if (selectedVehicle && selectedVehicle.id === vehicleId) {
         setSelectedVehicle(null);
       }
@@ -79,6 +189,61 @@ export default function FleetControlTower({ onNavigate }) {
       alert(`Action failed: ${err.message}`);
     }
   };
+
+  const handleAssignDriverSubmit = async (e) => {
+    e.preventDefault();
+    if (!assignModalVehicle || !assignDriverId) return;
+    try {
+      setAssigningDriver(true);
+      await assignDriverVehicleApi(
+        assignDriverId,
+        assignModalVehicle.registration,
+        assignModalVehicle.model || 'Fleet Vehicle',
+        assignModalVehicle.type || 'CNG'
+      );
+      setActionNotice(`Assigned vehicle ${assignModalVehicle.registration} to driver successfully`);
+      setTimeout(() => setActionNotice(null), 4000);
+      setAssignModalVehicle(null);
+      setAssignDriverId('');
+      setAssignDriverSearch('');
+      loadFleetData(activeFilter, searchTerm, vehicleTypeFilter, locationFilter);
+    } catch (err) {
+      alert(`Failed to assign driver: ${err.message}`);
+    } finally {
+      setAssigningDriver(false);
+    }
+  };
+
+  const { summary, vehicles = [], actionRequired = [], driverStatus = {}, fleetHealth = {}, locations = [], availableDrivers = [] } = data || {};
+  const metrics = summary?.metrics || {};
+  const totalCount = Number(metrics.totalFleet?.value ?? vehicles.length ?? 0);
+  const onRoadCount = Number(metrics.onRoad?.value ?? 0);
+  const atWorkshopCount = Number(metrics.atWorkshop?.value ?? 0);
+  const readyCount = Number(metrics.readyToDeploy?.value ?? 0);
+  const idleCount = Number(metrics.idle?.value ?? 0);
+  const breakdownCount = Number(metrics.breakdown?.value ?? 0);
+  const leaveCount = Number(metrics.driverOnLeave?.value ?? 0);
+  const utilizationNum = totalCount > 0 ? Math.round((onRoadCount / totalCount) * 1000) / 10 : 0;
+  const utilizationStr = `${utilizationNum}%`;
+  const [todayLabel] = useState(() => new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }));
+
+  const drvTotal = Number(driverStatus?.total ?? 0);
+  const drvOnDuty = Number(driverStatus?.onDuty ?? 0);
+  const drvOnLeave = Number(driverStatus?.onLeave ?? 0);
+  const drvSuspended = Number(driverStatus?.suspended ?? 0);
+  const drvStandby = Number(driverStatus?.unassigned ?? 0);
+  const pct = (n) => (drvTotal > 0 ? `${Math.round((n / drvTotal) * 1000) / 10}%` : '0%');
+  const fleetPct = (n) => (totalCount > 0 ? `${Math.round((n / totalCount) * 1000) / 10}% of total` : '0% of total');
+
+  const totalPages = Math.max(1, Math.ceil(vehicles.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+  const pagedVehicles = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return vehicles.slice(start, start + PAGE_SIZE);
+  }, [vehicles, safePage]);
+
+  const pageStart = vehicles.length === 0 ? 0 : (safePage - 1) * PAGE_SIZE + 1;
+  const pageEnd = Math.min(safePage * PAGE_SIZE, vehicles.length);
 
   if (loading && !data) {
     return (
@@ -89,27 +254,9 @@ export default function FleetControlTower({ onNavigate }) {
     );
   }
 
-  const { summary, vehicles, actionRequired, driverStatus } = data || {};
-  const metrics = summary?.metrics || {};
-  const totalCount = Number(metrics.totalFleet?.value ?? vehicles?.length ?? 0);
-  const onRoadCount = Number(metrics.onRoad?.value ?? 0);
-  const atWorkshopCount = Number(metrics.atWorkshop?.value ?? 0);
-  const readyCount = Number(metrics.readyToDeploy?.value ?? 0);
-  const breakdownCount = Number(metrics.breakdown?.value ?? 0);
-  const leaveCount = Number(metrics.driverOnLeave?.value ?? 0);
-  const utilizationStr = totalCount > 0 ? `${Math.round((onRoadCount / totalCount) * 1000) / 10}%` : '0%';
-  const todayLabel = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
-  const drvTotal = Number(driverStatus?.total ?? 0);
-  const drvOnDuty = Number(driverStatus?.onDuty ?? 0);
-  const drvOnLeave = Number(driverStatus?.onLeave ?? 0);
-  const drvSuspended = Number(driverStatus?.suspended ?? 0);
-  const drvStandby = Number(driverStatus?.unassigned ?? 0);
-  const pct = (n) => (drvTotal > 0 ? `${Math.round((n / drvTotal) * 1000) / 10}%` : '0%');
-  const pctNum = (n) => (drvTotal > 0 ? Math.max(0, Math.round((n / drvTotal) * 100)) : 0);
-
   return (
     <div className="fleet-control-tower-viewport">
-      {/* 1. Clean Executive Header Banner */}
+      {/* 1. Clean Scenic Header Banner */}
       <div className="fleet-scenic-greeting-banner" style={{ marginBottom: '18px' }}>
         <div className="banner-left-greeting">
           <h1 className="banner-greeting-title">Fleet Control Tower</h1>
@@ -124,8 +271,10 @@ export default function FleetControlTower({ onNavigate }) {
           <button
             className="banner-export-button"
             onClick={() => {
-              const headers = 'Registration,Model,Type,Driver,Status,Location\n';
-              const rows = (vehicles || []).map(v => `"${v.registration}","${v.model || ''}","${v.type || ''}","${v.driver || ''}","${v.status || ''}","${v.location || ''}"`).join('\n');
+              const headers = 'Registration,Model,Type,Driver,Status,Location,Next Action\n';
+              const rows = vehicles
+                .map((v) => `"${v.registration}","${v.model || ''}","${v.type || ''}","${v.driver || ''}","${v.status || ''}","${v.location || ''}","${v.nextAction || ''}"`)
+                .join('\n');
               const blob = new Blob([headers + rows], { type: 'text/csv;charset=utf-8;' });
               const url = URL.createObjectURL(blob);
               const a = document.createElement('a');
@@ -146,135 +295,181 @@ export default function FleetControlTower({ onNavigate }) {
         </div>
       )}
 
-      {/* 2. Executive 5-Card Operational Hero Strip */}
+      {/* 2. Executive 5-Card KPI Hero Strip */}
       <div className="fleet-kpi-strip-v2">
-        {/* Card 1: Total Fleet */}
         <div
           className={`fleet-hero-card ${activeFilter === 'all' ? 'is-selected' : ''}`}
-          onClick={() => setActiveFilter('all')}
+          onClick={() => handleSelectStatusFilter('all')}
         >
-          <div className="hero-card-top">
-            <span className="hero-card-label">TOTAL FLEET</span>
-            <div className="hero-card-icon-circle blue">
-              <Car size={16} />
+          <div className="fleet-kpi-split-row">
+            <div className="hero-card-icon-circle blue" style={{ width: '40px', height: '40px', borderRadius: '11px' }}>
+              <Truck size={19} />
             </div>
-          </div>
-          <div className="hero-card-val">{totalCount}</div>
-          <div className="hero-card-foot">
-            <span className="hero-card-sub">100% Registered Assets</span>
+            <div className="fleet-kpi-right-meta">
+              <span className="hero-card-label" style={{ textTransform: 'none', fontSize: '12px' }}>Total Fleet</span>
+              <div className="hero-card-val" style={{ margin: '2px 0' }}>{totalCount}</div>
+              <span className="hero-card-sub">All registered vehicles</span>
+            </div>
           </div>
         </div>
 
-        {/* Card 2: On Road */}
         <div
           className={`fleet-hero-card ${activeFilter === 'onroad' ? 'is-selected' : ''}`}
-          onClick={() => setActiveFilter('onroad')}
+          onClick={() => handleSelectStatusFilter('onroad')}
         >
-          <div className="hero-card-top">
-            <span className="hero-card-label">ACTIVE ON ROAD</span>
-            <div className="hero-card-icon-circle green">
-              <CheckCircle2 size={16} />
+          <div className="fleet-kpi-split-row">
+            <div className="hero-card-icon-circle green" style={{ width: '40px', height: '40px', borderRadius: '11px' }}>
+              <Car size={19} />
+            </div>
+            <div className="fleet-kpi-right-meta">
+              <span className="hero-card-label" style={{ textTransform: 'none', fontSize: '12px' }}>Active Vehicles</span>
+              <div className="hero-card-val" style={{ margin: '2px 0' }}>{onRoadCount}</div>
+              <span className="hero-card-sub">{fleetPct(onRoadCount)}</span>
             </div>
           </div>
-          <div className="hero-card-val text-green">{onRoadCount}</div>
-          <div className="hero-card-foot">
-            <span className="hero-badge-tag green">● Active Earning</span>
-            <span className="hero-card-sub text-green">{utilizationStr}</span>
+          <div className="fleet-mini-progress-track">
+            <div className="fleet-mini-progress-fill" style={{ width: `${Math.min(100, utilizationNum)}%` }} />
           </div>
         </div>
 
-        {/* Card 3: Breakdown */}
         <div
-          className={`fleet-hero-card ${activeFilter === 'breakdown' ? 'is-selected' : ''}`}
-          onClick={() => setActiveFilter('breakdown')}
+          className={`fleet-hero-card ${activeFilter === 'breakdown' ? 'is-selected' : ''} ${breakdownCount > 0 ? 'is-warm-alert' : ''}`}
+          onClick={() => handleSelectStatusFilter('breakdown')}
         >
-          <div className="hero-card-top">
-            <span className="hero-card-label">BREAKDOWN</span>
-            <div className="hero-card-icon-circle red">
-              <AlertTriangle size={16} />
+          <div className="fleet-kpi-split-row">
+            <div className="hero-card-icon-circle red" style={{ width: '40px', height: '40px', borderRadius: '11px' }}>
+              <AlertTriangle size={19} />
             </div>
-          </div>
-          <div className="hero-card-val text-red">{breakdownCount}</div>
-          <div className="hero-card-foot">
-            <span className="hero-badge-tag red">{breakdownCount > 0 ? 'Urgent Recovery' : 'All Clear'}</span>
+            <div className="fleet-kpi-right-meta">
+              <span className="hero-card-label" style={{ textTransform: 'none', fontSize: '12px' }}>Breakdown</span>
+              <div className="hero-card-val" style={{ margin: '2px 0' }}>{breakdownCount}</div>
+              <span className="hero-card-sub">{fleetPct(breakdownCount)}</span>
+            </div>
           </div>
         </div>
 
-        {/* Card 4: Driver On Leave */}
         <div
           className={`fleet-hero-card ${activeFilter === 'leave' ? 'is-selected' : ''}`}
-          onClick={() => setActiveFilter('leave')}
+          onClick={() => handleSelectStatusFilter('leave')}
         >
-          <div className="hero-card-top">
-            <span className="hero-card-label">DRIVER ON LEAVE</span>
-            <div className="hero-card-icon-circle purple">
-              <User size={16} />
+          <div className="fleet-kpi-split-row">
+            <div className="hero-card-icon-circle purple" style={{ width: '40px', height: '40px', borderRadius: '11px' }}>
+              <Users size={19} />
             </div>
-          </div>
-          <div className="hero-card-val text-purple">{leaveCount}</div>
-          <div className="hero-card-foot">
-            <span className="hero-badge-tag purple">Ready: {readyCount}</span>
+            <div className="fleet-kpi-right-meta">
+              <span className="hero-card-label" style={{ textTransform: 'none', fontSize: '12px' }}>Drivers on Leave</span>
+              <div className="hero-card-val" style={{ margin: '2px 0' }}>{leaveCount}</div>
+              <span className="hero-card-sub">{fleetPct(leaveCount)}</span>
+            </div>
           </div>
         </div>
 
-        {/* Card 5: Fleet Utilization */}
-        <div
-          className="fleet-hero-card utilization-hero-card"
-          onClick={() => setActiveFilter('all')}
-        >
-          <div className="hero-card-top">
-            <span className="hero-card-label">FLEET UTILIZATION</span>
-            <div className="hero-card-icon-circle green">
-              <TrendingUp size={16} />
+        <div className="fleet-hero-card" onClick={() => handleSelectStatusFilter('all')}>
+          <div className="fleet-kpi-split-row">
+            <div className="hero-card-icon-circle green" style={{ width: '40px', height: '40px', borderRadius: '11px' }}>
+              <TrendingUp size={19} />
             </div>
-          </div>
-          <div className="hero-card-val text-green">{utilizationStr}</div>
-          <div className="hero-card-foot">
-            <span className="hero-card-sub">{onRoadCount} of {totalCount} deployed</span>
+            <div className="fleet-kpi-right-meta">
+              <span className="hero-card-label" style={{ textTransform: 'none', fontSize: '12px' }}>Fleet Utilization</span>
+              <div className="hero-card-val" style={{ margin: '2px 0' }}>{utilizationStr}</div>
+              <span className="hero-card-sub text-green">{onRoadCount} of {totalCount} deployed</span>
+            </div>
           </div>
         </div>
       </div>
 
       {/* 3. Main Operational Split */}
-      <div className="fleet-main-split-grid" style={{ marginTop: '18px' }}>
-        {/* Left Section: Live Fleet Table */}
-        <div className="fleet-card-container table-card-flex">
-          <div className="table-card-top-bar">
-            <div className="table-card-title-wrap">
-              <h3 className="table-card-title">Monitored Vehicles</h3>
-              <span className="table-card-count-tag">{vehicles?.length || 0} Assets</span>
-            </div>
+      <div className="fleet-main-split-grid">
+        {/* Left Section: Live Fleet Table Card */}
+        <div className="fleet-card-container table-card-flex" style={{ padding: '18px 20px' }}>
+          {/* Clean Underline Tabs */}
+          <div className="fleet-tabs-underline">
+            {[
+              { id: 'all', label: `Monitored Vehicles (${totalCount})` },
+              { id: 'onroad', label: `On Road (${onRoadCount})` },
+              { id: 'workshop', label: `At Workshop (${atWorkshopCount})` },
+              { id: 'ready', label: `Ready to Deploy (${readyCount})` },
+              { id: 'idle', label: `Idle (${idleCount})` },
+              { id: 'breakdown', label: `Breakdown (${breakdownCount})` },
+              { id: 'leave', label: `Driver Leave (${leaveCount})` }
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                className={`fleet-underline-tab ${activeFilter === tab.id ? 'is-active' : ''}`}
+                onClick={() => handleSelectStatusFilter(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
 
-            <form className="fleet-search-form" style={{ maxWidth: '280px' }} onSubmit={handleSearchSubmit}>
+          {/* Filter & Search Toolbar */}
+          <div className="fleet-toolbar-controls">
+            <div className="fleet-search-input-box">
               <Search size={14} className="search-icon-muted" />
               <input
                 type="text"
-                placeholder="Search plate, driver, hub..."
+                placeholder="Search by vehicle no., driver, or location..."
                 value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
+                onChange={(e) => {
+                  setSearchTerm(e.target.value);
+                  setCurrentPage(1);
+                }}
               />
-            </form>
-          </div>
-
-          <div className="table-card-toolbar">
-            <div className="quick-filter-pills">
-              {[
-                { id: 'all', label: 'All Fleet', count: totalCount },
-                { id: 'onroad', label: 'On Road', count: onRoadCount },
-                { id: 'workshop', label: 'At Workshop', count: atWorkshopCount },
-                { id: 'ready', label: 'Ready to Deploy', count: readyCount },
-                { id: 'breakdown', label: 'Breakdown', count: breakdownCount },
-                { id: 'leave', label: 'Driver Leave', count: leaveCount }
-              ].map(f => (
-                <button
-                  key={f.id}
-                  className={`filter-pill-btn ${activeFilter === f.id ? 'is-active' : ''}`}
-                  onClick={() => setActiveFilter(f.id)}
-                >
-                  {f.label} ({f.count})
-                </button>
-              ))}
             </div>
+
+            <select
+              className="fleet-toolbar-select"
+              value={activeFilter}
+              onChange={(e) => handleSelectStatusFilter(e.target.value)}
+            >
+              <option value="all">All Status</option>
+              <option value="onroad">On Road</option>
+              <option value="ready">Ready to Deploy</option>
+              <option value="idle">Idle</option>
+              <option value="workshop">At Workshop</option>
+              <option value="breakdown">Breakdown</option>
+              <option value="leave">Driver Leave</option>
+            </select>
+
+            <select
+              className="fleet-toolbar-select"
+              value={vehicleTypeFilter}
+              onChange={(e) => {
+                setVehicleTypeFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+            >
+              <option value="all">All Vehicle Type</option>
+              <option value="EV">EV</option>
+              <option value="CNG">CNG</option>
+            </select>
+
+            <select
+              className="fleet-toolbar-select"
+              value={locationFilter}
+              onChange={(e) => {
+                setLocationFilter(e.target.value);
+                setCurrentPage(1);
+              }}
+            >
+              <option value="all">All Location</option>
+              {locations.map((loc) => (
+                <option key={loc} value={loc}>
+                  {loc}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              className="fleet-toolbar-refresh-btn"
+              title="Refresh live fleet data"
+              onClick={() => loadFleetData(activeFilter, searchTerm, vehicleTypeFilter, locationFilter)}
+            >
+              <RefreshCw size={14} className={loading ? 'spinning-icon' : ''} />
+            </button>
           </div>
 
           {/* Vehicles Table */}
@@ -286,19 +481,21 @@ export default function FleetControlTower({ onNavigate }) {
                   <th>Assigned Driver</th>
                   <th>Status</th>
                   <th>Location</th>
-                  <th>Since</th>
                   <th>Next Action</th>
-                  <th style={{ textAlign: 'right' }}>Action</th>
+                  <th>Last Updated</th>
+                  <th style={{ textAlign: 'right' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {vehicles && vehicles.length > 0 ? (
-                  vehicles.map(v => (
-                    <tr 
-                      key={v.id} 
+                {pagedVehicles.length > 0 ? (
+                  pagedVehicles.map((v) => (
+                    <tr
+                      key={v.id || v.registration}
                       className="fleet-table-row"
-                      onClick={() => { setSelectedVehicle(v); setActiveModalTab('overview'); }}
-                      title="Click to view detailed vehicle profile"
+                      onClick={() => {
+                        setSelectedVehicle(v);
+                        setActiveModalTab('overview');
+                      }}
                     >
                       <td>
                         <div className="veh-reg-cell">
@@ -307,79 +504,97 @@ export default function FleetControlTower({ onNavigate }) {
                         </div>
                       </td>
                       <td>
-                        <div className="veh-driver-cell">
-                          <span className="driver-name-text">{v.driver}</span>
-                          <small className="muted-phone">{v.driverPhone}</small>
+                        <div className="fleet-driver-inline">
+                          <User size={13} style={{ color: v.driver === 'Unassigned' ? '#94a3b8' : '#2563eb', flexShrink: 0 }} />
+                          <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                            <span style={{ fontWeight: v.driver === 'Unassigned' ? 500 : 700, color: v.driver === 'Unassigned' ? '#64748b' : '#0f172a', fontSize: '12.5px' }}>
+                              {v.driver}
+                            </span>
+                            {v.driver !== 'Unassigned' && v.driverPhone && v.driverPhone !== '—' && (
+                              <span style={{ fontSize: '10.5px', color: '#64748b' }}>{v.driverPhone}</span>
+                            )}
+                          </div>
                         </div>
                       </td>
-                      <td>
-                        <span className={`status-badge-pill ${
-                          v.status === 'On Road' ? 'status-green' :
-                          v.status === 'At Workshop' ? 'status-amber' :
-                          v.status === 'Ready to Deploy' ? 'status-blue' :
-                          v.status === 'Breakdown' ? 'status-red' :
-                          v.status === 'Driver On Leave' ? 'status-purple' : 'status-slate'
-                        }`}>
-                          {v.status}
-                        </span>
-                      </td>
+                      <td>{renderStatusDotPill(v.status)}</td>
                       <td>
                         <div className="location-text-cell">
-                          <MapPin size={12} className="loc-pin-icon" />
+                          <MapPin size={13} className="loc-pin-icon" />
                           <span>{v.location}</span>
                         </div>
                       </td>
                       <td>
-                        <div className="duration-cell">
-                          <span>{v.since}</span>
-                          {v.duration && <small className="muted-duration">{v.duration}</small>}
+                        <span className="next-action-text">{v.nextAction || '—'}</span>
+                      </td>
+                      <td>
+                        <span style={{ color: '#64748b', fontSize: '12px' }}>{v.since || 'Updated just now'}</span>
+                      </td>
+                      <td style={{ textAlign: 'right', position: 'relative' }} onClick={(e) => e.stopPropagation()}>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                          <button
+                            type="button"
+                            className="fleet-icon-action-btn"
+                            title="Inspect Vehicle Details"
+                            onClick={() => {
+                              setSelectedVehicle(v);
+                              setActiveModalTab('overview');
+                            }}
+                          >
+                            <Eye size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            className="fleet-icon-action-btn"
+                            title="Quick Actions"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOpenMenuId(openMenuId === v.id ? null : v.id);
+                            }}
+                          >
+                            ⋯
+                          </button>
                         </div>
-                      </td>
-                      <td>
-                        <span className="next-action-text">{v.nextAction}</span>
-                      </td>
-                      <td>
-                        <div className="row-action-btn-cell" onClick={(e) => e.stopPropagation()}>
-                          {v.status === 'Ready to Deploy' && (
-                            <button 
-                              className="btn-action-pill primary"
-                              onClick={() => handleExecuteAction(v.id, 'PUT_ON_ROAD')}
+
+                        {openMenuId === v.id && (
+                          <div className="fleet-row-action-menu" onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                setAssignModalVehicle(v);
+                                setAssignDriverId('');
+                                setAssignDriverSearch('');
+                              }}
                             >
+                              Assign Driver
+                            </button>
+                            <button type="button" onClick={() => handleExecuteAction(v.id, 'PUT_ON_ROAD')}>
                               Put on Road
                             </button>
-                          )}
-                          {v.status === 'Breakdown' && (
-                            <button 
-                              className="btn-action-pill danger"
-                              onClick={() => handleExecuteAction(v.id, 'ARRANGE_RECOVERY')}
-                            >
-                              Dispatch Tow
+                            <button type="button" onClick={() => handleExecuteAction(v.id, 'SEND_TO_WORKSHOP')}>
+                              Send to Workshop
                             </button>
-                          )}
-                          {v.status === 'At Workshop' && (
-                            <button 
-                              className="btn-action-pill outline"
-                              onClick={() => { setSelectedVehicle(v); setActiveModalTab('overview'); }}
-                            >
-                              Job Card
+                            <button type="button" onClick={() => handleExecuteAction(v.id, 'RETURN_TO_YARD')}>
+                              Return to Yard (Ready)
                             </button>
-                          )}
-                          {v.status === 'On Road' && (
-                            <button 
-                              className="btn-action-pill text-only"
-                              onClick={() => { setSelectedVehicle(v); setActiveModalTab('overview'); }}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setOpenMenuId(null);
+                                if (onNavigate) onNavigate('vehicles');
+                              }}
                             >
-                              View Profile →
+                              Open Vehicle Master →
                             </button>
-                          )}
-                        </div>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   ))
                 ) : (
                   <tr>
                     <td colSpan="7" style={{ textAlign: 'center', padding: '36px', color: '#64748b' }}>
-                      No vehicles found matching filter "{activeFilter}".
+                      No vehicles found matching current filters.
                     </td>
                   </tr>
                 )}
@@ -387,105 +602,308 @@ export default function FleetControlTower({ onNavigate }) {
             </table>
           </div>
 
-          <div className="fleet-table-footer">
-            <span>Showing <strong>{vehicles?.length || 0}</strong> vehicles in {activeFilter.toUpperCase()} view</span>
-            <button className="btn-view-all-link" onClick={() => onNavigate && onNavigate('vehicles')}>
-              Open Full Vehicle Master Registry →
-            </button>
+          {/* Pagination Footer */}
+          <div className="fleet-pagination-bar">
+            <span style={{ fontSize: '12px', color: '#64748b' }}>
+              Showing <strong>{pageStart}–{pageEnd}</strong> of <strong>{vehicles.length}</strong> vehicles
+            </span>
+            <div className="fleet-pagination-controls">
+              <button
+                type="button"
+                className="fleet-page-btn"
+                disabled={safePage <= 1}
+                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              >
+                <ChevronRight size={13} style={{ transform: 'rotate(180deg)' }} />
+              </button>
+              {Array.from({ length: totalPages }, (_, idx) => idx + 1)
+                .filter((p) => p === 1 || p === totalPages || Math.abs(p - safePage) <= 1)
+                .reduce((acc, p, idx, arr) => {
+                  if (idx > 0 && p - arr[idx - 1] > 1) acc.push(`dots-${p}`);
+                  acc.push(p);
+                  return acc;
+                }, [])
+                .map((item) =>
+                  typeof item === 'string' ? (
+                    <span key={item} style={{ padding: '0 4px', color: '#94a3b8', fontSize: '12px' }}>
+                      …
+                    </span>
+                  ) : (
+                    <button
+                      key={item}
+                      type="button"
+                      className={`fleet-page-btn ${safePage === item ? 'is-active' : ''}`}
+                      onClick={() => setCurrentPage(item)}
+                    >
+                      {item}
+                    </button>
+                  )
+                )}
+              <button
+                type="button"
+                className="fleet-page-btn"
+                disabled={safePage >= totalPages}
+                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              >
+                <ChevronRight size={13} />
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Right Section: Action Queue & Driver Status */}
+        {/* Right Section: 3 Stacked Live Cards */}
         <div className="fleet-side-col">
-          {/* Action Required Queue */}
-          <div className="fleet-card-container action-queue-card">
-            <div className="panel-title-row">
+          {/* 1. Urgent Actions */}
+          <div className="fleet-card-container" style={{ padding: '16px 18px' }}>
+            <div className="panel-title-row" style={{ marginBottom: '10px' }}>
               <div className="panel-title-with-badge">
-                <h3>URGENT ACTIONS</h3>
-                <span className="count-pill red">{actionRequired?.length || 8} Active</span>
+                <AlertTriangle size={15} color="#ef4444" />
+                <h3 style={{ fontSize: '14px', textTransform: 'none', letterSpacing: 0 }}>Urgent Actions</h3>
               </div>
+              <button type="button" className="fleet-link-btn" onClick={() => onNavigate && onNavigate('maintenance')}>
+                View All
+              </button>
             </div>
 
             <div className="action-items-list">
-              {actionRequired?.map(item => (
-                <div 
-                  key={item.id} 
+              {actionRequired.map((item) => (
+                <div
+                  key={item.id}
                   className="action-queue-item"
                   onClick={() => {
-                    if (item.type === 'ready-deploy') setActiveFilter('ready');
-                    else if (item.type === 'service-due' || item.type === 'service-breached') setActiveFilter('workshop');
-                    else if (item.type === 'offroad') setActiveFilter('workshop');
+                    if (item.targetRoute && onNavigate) onNavigate(item.targetRoute);
                   }}
                 >
                   <div className="action-item-left">
-                    <span className="action-item-icon">{item.icon}</span>
+                    <span className="action-item-icon">
+                      {item.type === 'service-due' ? (
+                        <AlertTriangle size={14} color="#dc2626" />
+                      ) : item.type === 'offroad' ? (
+                        <Wrench size={14} color="#d97706" />
+                      ) : item.type === 'compliance-ins' ? (
+                        <Shield size={14} color="#d97706" />
+                      ) : item.type === 'compliance-permit' ? (
+                        <FileText size={14} color="#2563eb" />
+                      ) : (
+                        <AlertTriangle size={14} color="#ef4444" />
+                      )}
+                    </span>
                     <span className="action-item-label">{item.label}</span>
                   </div>
-                  <span className={`action-item-count ${item.status || ''}`}>
-                    {item.count} ›
+                  <span className={`fleet-urgent-count-pill ${item.count > 0 ? (item.status === 'bad' ? 'is-red' : 'is-amber') : 'is-slate'}`}>
+                    {item.count}
                   </span>
                 </div>
               ))}
             </div>
           </div>
 
-          {/* Driver Status Card */}
-          <div className="fleet-card-container driver-status-card">
-            <div className="panel-title-row">
+          {/* 2. Driver Availability + Live SVG Donut */}
+          <div className="fleet-card-container" style={{ padding: '16px 18px' }}>
+            <div className="panel-title-row" style={{ marginBottom: '12px' }}>
               <div className="panel-title-with-badge">
-                <h3>DRIVER AVAILABILITY</h3>
-                <span className="sub-text">{drvTotal} Drivers</span>
+                <Users size={15} color="#2563eb" />
+                <h3 style={{ fontSize: '14px', textTransform: 'none', letterSpacing: 0 }}>Driver Availability</h3>
               </div>
+              <span className="sub-text" style={{ fontWeight: 700, color: '#334155' }}>{drvTotal} Drivers</span>
             </div>
 
-            {/* Visual Multi-Segment Duty Bar */}
-            <div className="driver-duty-segmented-bar">
-              <div className="bar-segment seg-green" style={{ width: `${pctNum(drvOnDuty)}%` }} title={`On Duty: ${drvOnDuty}`}></div>
-              <div className="bar-segment seg-orange" style={{ width: `${pctNum(drvOnLeave)}%` }} title={`On Leave: ${drvOnLeave}`}></div>
-              <div className="bar-segment seg-red" style={{ width: `${pctNum(drvSuspended)}%` }} title={`Suspended: ${drvSuspended}`}></div>
-              <div className="bar-segment seg-purple" style={{ width: `${pctNum(drvStandby)}%` }} title={`Standby: ${drvStandby}`}></div>
+            <div className="fleet-donut-layout">
+              <DriverAvailabilityDonut
+                total={drvTotal}
+                onDuty={drvOnDuty}
+                onLeave={drvOnLeave}
+                suspended={drvSuspended}
+                standby={drvStandby}
+              />
+
+              <div className="driver-status-rows" style={{ flex: 1 }}>
+                <div className="driver-stat-row">
+                  <span className="driver-stat-left">
+                    <span className="dot-indicator dot-green"></span>
+                    <span>On Duty</span>
+                  </span>
+                  <strong>{drvOnDuty} <span className="stat-pct">({pct(drvOnDuty)})</span></strong>
+                </div>
+                <div className="driver-stat-row">
+                  <span className="driver-stat-left">
+                    <span className="dot-indicator" style={{ background: '#3b82f6' }}></span>
+                    <span>On Leave</span>
+                  </span>
+                  <strong>{drvOnLeave} <span className="stat-pct">({pct(drvOnLeave)})</span></strong>
+                </div>
+                <div className="driver-stat-row">
+                  <span className="driver-stat-left">
+                    <span className="dot-indicator dot-orange"></span>
+                    <span>Suspended</span>
+                  </span>
+                  <strong>{drvSuspended} <span className="stat-pct">({pct(drvSuspended)})</span></strong>
+                </div>
+                <div className="driver-stat-row">
+                  <span className="driver-stat-left">
+                    <span className="dot-indicator" style={{ background: '#cbd5e1' }}></span>
+                    <span>Standby / Unassigned</span>
+                  </span>
+                  <strong>{drvStandby} <span className="stat-pct">({pct(drvStandby)})</span></strong>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* 3. Fleet Health */}
+          <div className="fleet-card-container" style={{ padding: '16px 18px' }}>
+            <div className="panel-title-row" style={{ marginBottom: '12px' }}>
+              <div className="panel-title-with-badge">
+                <Gauge size={15} color="#2563eb" />
+                <h3 style={{ fontSize: '14px', textTransform: 'none', letterSpacing: 0 }}>Fleet Health</h3>
+              </div>
+              <button type="button" className="fleet-link-btn" onClick={() => onNavigate && onNavigate('maintenance')}>
+                View Details
+              </button>
             </div>
 
-            <div className="driver-status-rows">
-              <div className="driver-stat-row">
-                <span className="driver-stat-left">
-                  <span className="dot-indicator dot-green"></span>
-                  <span>On Duty</span>
-                </span>
-                <strong>{drvOnDuty} <span className="stat-pct">({pct(drvOnDuty)})</span></strong>
+            <div className="fleet-health-tiles">
+              <div className="fleet-health-tile" onClick={() => handleSelectStatusFilter('all')}>
+                <div className="fleet-health-icon is-green">
+                  <Shield size={15} />
+                </div>
+                <div>
+                  <strong style={{ fontSize: '17px', color: '#0f172a', display: 'block', lineHeight: 1.1 }}>
+                    {Number(fleetHealth?.healthy ?? Math.max(0, totalCount - breakdownCount - atWorkshopCount))}
+                  </strong>
+                  <span style={{ fontSize: '11px', color: '#64748b' }}>Healthy</span>
+                </div>
               </div>
-              <div className="driver-stat-row">
-                <span className="driver-stat-left">
-                  <span className="dot-indicator dot-orange"></span>
-                  <span>On Leave</span>
-                </span>
-                <strong>{drvOnLeave} <span className="stat-pct">({pct(drvOnLeave)})</span></strong>
+
+              <div className="fleet-health-tile" onClick={() => handleSelectStatusFilter('workshop')}>
+                <div className="fleet-health-icon is-amber">
+                  <AlertTriangle size={15} />
+                </div>
+                <div>
+                  <strong style={{ fontSize: '17px', color: '#0f172a', display: 'block', lineHeight: 1.1 }}>
+                    {Number(fleetHealth?.needsAttention ?? breakdownCount + atWorkshopCount)}
+                  </strong>
+                  <span style={{ fontSize: '11px', color: '#64748b' }}>Needs Attention</span>
+                </div>
               </div>
-              <div className="driver-stat-row">
-                <span className="driver-stat-left">
-                  <span className="dot-indicator dot-red"></span>
-                  <span>Suspended</span>
-                </span>
-                <strong>{drvSuspended} <span className="stat-pct">({pct(drvSuspended)})</span></strong>
-              </div>
-              <div className="driver-stat-row">
-                <span className="driver-stat-left">
-                  <span className="dot-indicator dot-purple"></span>
-                  <span>Standby / Unassigned</span>
-                </span>
-                <strong>{drvStandby} <span className="stat-pct">({pct(drvStandby)})</span></strong>
+
+              <div className="fleet-health-tile" onClick={() => onNavigate && onNavigate('maintenance')}>
+                <div className="fleet-health-icon is-blue">
+                  <Wrench size={15} />
+                </div>
+                <div>
+                  <strong style={{ fontSize: '17px', color: '#0f172a', display: 'block', lineHeight: 1.1 }}>
+                    {Number(fleetHealth?.upcomingService ?? 0)}
+                  </strong>
+                  <span style={{ fontSize: '11px', color: '#64748b' }}>Upcoming Service</span>
+                </div>
               </div>
             </div>
-
-            <button 
-              className="btn-view-drivers"
-              onClick={() => onNavigate && onNavigate('drivers')}
-            >
-              Open Driver Control Tower →
-            </button>
           </div>
         </div>
       </div>
+
+      {/* Assign Driver Modal */}
+      {assignModalVehicle && typeof document !== 'undefined' && createPortal(
+        <div className="modal-overlay-backdrop" onClick={() => setAssignModalVehicle(null)}>
+          <div
+            style={{
+              background: '#ffffff',
+              borderRadius: '14px',
+              padding: '20px 22px',
+              width: 'min(440px, 92vw)',
+              boxShadow: '0 20px 50px rgba(15, 23, 42, 0.25)'
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: '#0f172a' }}>
+                  Assign Driver to {assignModalVehicle.registration}
+                </h3>
+                <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#64748b' }}>
+                  {assignModalVehicle.model} ({assignModalVehicle.type})
+                </p>
+              </div>
+              <button type="button" className="veh-modal-round-close" onClick={() => setAssignModalVehicle(null)}>
+                ×
+              </button>
+            </div>
+
+            <form onSubmit={handleAssignDriverSubmit}>
+              <div style={{ marginBottom: '10px' }}>
+                <input
+                  type="text"
+                  placeholder="Search driver by name or phone..."
+                  value={assignDriverSearch}
+                  onChange={(e) => setAssignDriverSearch(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    fontSize: '12.5px',
+                    boxSizing: 'border-box'
+                  }}
+                />
+              </div>
+
+              <div style={{ maxHeight: '220px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '10px', marginBottom: '14px' }}>
+                {availableDrivers
+                  .filter((d) => {
+                    const q = assignDriverSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return String(d.name || '').toLowerCase().includes(q) || String(d.phone || '').includes(q);
+                  })
+                  .map((d) => {
+                    const selected = assignDriverId === d.id;
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => setAssignDriverId(d.id)}
+                        style={{
+                          width: '100%',
+                          textAlign: 'left',
+                          padding: '9px 12px',
+                          border: 'none',
+                          borderBottom: '1px solid #f1f5f9',
+                          background: selected ? '#eff6ff' : '#ffffff',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center'
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontWeight: 750, fontSize: '13px', color: selected ? '#1d4ed8' : '#0f172a' }}>{d.name}</div>
+                          <div style={{ fontSize: '11px', color: '#64748b' }}>
+                            {d.phone || '—'} {d.assignedVehicle ? `· Currently: ${d.assignedVehicle}` : '· Unassigned'}
+                          </div>
+                        </div>
+                        {selected && <span style={{ fontSize: '11px', fontWeight: 800, color: '#1d4ed8' }}>✓ Selected</span>}
+                      </button>
+                    );
+                  })}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+                <button type="button" className="btn-tower-secondary" onClick={() => setAssignModalVehicle(null)}>
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn-tower-primary"
+                  disabled={!assignDriverId || assigningDriver}
+                >
+                  {assigningDriver ? 'Assigning...' : 'Confirm Driver Assignment'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>,
+        document.body
+      )}
 
       {/* 4. PERFECT PIXEL-ACCURATE VEHICLE DETAIL MODAL (Portaled directly to document.body for true center) */}
       {selectedVehicle && typeof document !== 'undefined' && createPortal(

@@ -7,11 +7,291 @@ const router = express.Router();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const fleetDataPath = path.join(__dirname, '../data/fleet.json');
+const driversDataPath = path.join(__dirname, '../data/drivers.json');
+const leasesDataPath = path.join(__dirname, '../data/leases.json');
+const maintenanceDataPath = path.join(__dirname, '../data/maintenance.json');
+const escalationsDataPath = path.join(__dirname, '../data/escalations.json');
+const complianceDataPath = path.join(__dirname, '../data/compliance.json');
+
+// Helper to read JSON safely
+function readJsonSafe(filePath, fallback) {
+  try {
+    if (!fs.existsSync(filePath)) return fallback;
+    return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+  } catch {
+    return fallback;
+  }
+}
 
 // Helper to read fleet data
 function getFleetData() {
   const raw = fs.readFileSync(fleetDataPath, 'utf-8');
   return JSON.parse(raw);
+}
+
+function getTodayIstYmd() {
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+}
+
+function normalizePhone10(phone) {
+  return String(phone || '').replace(/\D/g, '').slice(-10);
+}
+
+function buildLiveFleetState(rawFleetData) {
+  const rawVehicles = Array.isArray(rawFleetData.vehicles) ? rawFleetData.vehicles : [];
+  const drivers = readJsonSafe(driversDataPath, { drivers: [] }).drivers || [];
+  const leasesObj = readJsonSafe(leasesDataPath, { leases: [], leaves: [] });
+  const leases = leasesObj.leases || [];
+  const leaves = leasesObj.leaves || [];
+  const jobCards = readJsonSafe(maintenanceDataPath, { jobCards: [] }).jobCards || [];
+  const tickets = readJsonSafe(escalationsDataPath, { tickets: [] }).tickets || [];
+  const complianceDocs = readJsonSafe(complianceDataPath, { documents: [] }).documents || [];
+  const todayIst = getTodayIstYmd();
+
+  // Active approved leaves today
+  const approvedLeavesToday = leaves.filter((lv) => {
+    const st = String(lv.status || 'Approved').toLowerCase();
+    if (st === 'rejected' || st === 'cancelled') return false;
+    const d = String(lv.date || lv.leaveDate || '').slice(0, 10);
+    return d === todayIst;
+  });
+  const leaveLeaseIds = new Set(approvedLeavesToday.map((lv) => String(lv.leaseId || '')).filter(Boolean));
+  const leaveDriverNames = new Set(approvedLeavesToday.map((lv) => String(lv.driverName || '').trim().toLowerCase()).filter(Boolean));
+  const leaveDriverPhones = new Set(approvedLeavesToday.map((lv) => normalizePhone10(lv.driverPhone)).filter(Boolean));
+
+  // Index active leases, drivers, swaps, open maintenance, and open escalations by normalized plate
+  const leaseByPlate = new Map();
+  for (const l of leases) {
+    const st = String(l.status || '').toLowerCase();
+    if (!['active', 'pending activation'].includes(st)) continue;
+    const p = normalizePlate(l.vehicleRegistration);
+    if (p && !leaseByPlate.has(p)) leaseByPlate.set(p, l);
+  }
+
+  const regDriverByPlate = new Map();
+  const swapDriverByPlate = new Map();
+  for (const d of drivers) {
+    const regP = normalizePlate(d.vehicle?.registration);
+    if (regP && !regDriverByPlate.has(regP)) regDriverByPlate.set(regP, d);
+    const swapP = normalizePlate(d.todayVehicle?.registration || d.temporaryAssignment?.assignedVehicle?.registration);
+    if (swapP && !swapDriverByPlate.has(swapP)) swapDriverByPlate.set(swapP, d);
+  }
+
+  const openJobByPlate = new Map();
+  for (const jc of jobCards) {
+    if (Number(jc.stageIndex || 0) >= 1 && Number(jc.stageIndex || 0) < 10) {
+      const p = normalizePlate(jc.vehicle);
+      if (p && !openJobByPlate.has(p)) openJobByPlate.set(p, jc);
+    }
+  }
+
+  const openEscByPlate = new Map();
+  for (const t of tickets) {
+    if (t.status === 'Resolved' || t.status === 'Closed') continue;
+    const p = normalizePlate(t.vehicle);
+    if (p && !openEscByPlate.has(p)) openEscByPlate.set(p, t);
+  }
+
+  // Enrich each vehicle with live driver, status, location, and next action
+  const enrichedVehicles = rawVehicles.map((v) => {
+    const reg = normalizePlate(v.registration);
+    const lease = leaseByPlate.get(reg);
+    const swapDriver = swapDriverByPlate.get(reg);
+    const regDriver = regDriverByPlate.get(reg);
+    const jobCard = openJobByPlate.get(reg);
+    const esc = openEscByPlate.get(reg);
+
+    let assignedDriverName = v.driver && v.driver !== 'Unassigned' ? v.driver : '';
+    let assignedDriverPhone = v.driverPhone || '';
+    if (swapDriver) {
+      assignedDriverName = swapDriver.name;
+      assignedDriverPhone = swapDriver.phone || assignedDriverPhone;
+    } else if (regDriver) {
+      assignedDriverName = regDriver.name;
+      assignedDriverPhone = regDriver.phone || assignedDriverPhone;
+    } else if (lease && (!assignedDriverName || assignedDriverName === 'Unassigned')) {
+      assignedDriverName = lease.driverName || lease.customerName || assignedDriverName;
+      assignedDriverPhone = lease.driverPhone || lease.customerPhone || assignedDriverPhone;
+    }
+    if (!assignedDriverName) assignedDriverName = 'Unassigned';
+
+    const driverLower = assignedDriverName.trim().toLowerCase();
+    const driverPhone10 = normalizePhone10(assignedDriverPhone);
+    const isOnLeaveToday =
+      (lease && leaveLeaseIds.has(String(lease.id || ''))) ||
+      (driverLower !== 'unassigned' && leaveDriverNames.has(driverLower)) ||
+      (driverPhone10 && leaveDriverPhones.has(driverPhone10)) ||
+      String(regDriver?.status || '').toLowerCase() === 'on leave' ||
+      String(v.status || '').toLowerCase().includes('leave');
+
+    const rawStatus = String(v.status || '').trim();
+    const rawStatusLower = rawStatus.toLowerCase();
+    const isMaintEsc = Boolean(esc?.maintenanceState?.active);
+    const isBreakdownEsc = Boolean(esc && String(esc.category || '').toLowerCase().includes('breakdown'));
+
+    let effectiveStatus = rawStatus;
+    if (rawStatusLower === 'breakdown' || isBreakdownEsc) {
+      effectiveStatus = 'Breakdown';
+    } else if (
+      rawStatusLower === 'at workshop' ||
+      rawStatusLower === 'in maintenance' ||
+      isMaintEsc ||
+      (jobCard && Number(jobCard.stageIndex || 0) >= 3)
+    ) {
+      effectiveStatus = 'At Workshop';
+    } else if (isOnLeaveToday) {
+      effectiveStatus = 'Driver On Leave';
+    } else if (
+      rawStatusLower === 'on road' ||
+      rawStatusLower === 'allocated' ||
+      Boolean(swapDriver) ||
+      (assignedDriverName !== 'Unassigned' && Boolean(regDriver || lease))
+    ) {
+      effectiveStatus = 'On Road';
+    } else if (rawStatusLower === 'ready to deploy') {
+      effectiveStatus = 'Ready to Deploy';
+    } else if (!rawStatus) {
+      effectiveStatus = 'Idle';
+    }
+
+    let nextAction = v.nextAction || '—';
+    if (swapDriver?.todayVehicle?.endDate) {
+      nextAction = `Temp Swap (${swapDriver.todayVehicle.endDate})`;
+    } else if (effectiveStatus === 'Breakdown') {
+      nextAction = 'Dispatch Recovery';
+    } else if (effectiveStatus === 'At Workshop') {
+      nextAction = jobCard ? `Job Card (${jobCard.id})` : (esc ? `${esc.id} Workshop` : 'In Maintenance');
+    } else if (jobCard && Number(jobCard.stageIndex || 0) === 1) {
+      nextAction = `Service Due (${jobCard.id})`;
+    } else if (effectiveStatus === 'Driver On Leave') {
+      nextAction = 'Driver On Leave Today';
+    } else if (effectiveStatus === 'Ready to Deploy') {
+      nextAction = 'Assign driver';
+    } else if (effectiveStatus === 'On Road') {
+      nextAction = lease?.leaseNumber ? `Active · ${lease.leaseNumber}` : (v.nextAction && v.nextAction !== 'Put on Road' ? v.nextAction : 'Operating normally');
+    } else if (effectiveStatus === 'Idle' && !v.nextAction) {
+      nextAction = '—';
+    }
+
+    return {
+      ...v,
+      type: normalizeFuelType(v.type, v.model || v.category),
+      driver: assignedDriverName,
+      driverPhone: assignedDriverPhone || '—',
+      status: effectiveStatus,
+      location: v.location || v.hub || 'Delhi NCR Hub',
+      since: v.since || 'Updated just now',
+      nextAction
+    };
+  });
+
+  const statusRank = {
+    'On Road': 0,
+    Breakdown: 1,
+    'At Workshop': 2,
+    'Driver On Leave': 3,
+    'Ready to Deploy': 4,
+    Idle: 5
+  };
+  enrichedVehicles.sort((a, b) => {
+    const rA = statusRank[a.status] ?? 6;
+    const rB = statusRank[b.status] ?? 6;
+    if (rA !== rB) return rA - rB;
+    const dA = a.driver !== 'Unassigned' ? 0 : 1;
+    const dB = b.driver !== 'Unassigned' ? 0 : 1;
+    if (dA !== dB) return dA - dB;
+    return String(a.registration || '').localeCompare(String(b.registration || ''));
+  });
+
+  const totalCount = enrichedVehicles.length;
+  const onRoadCount = enrichedVehicles.filter((v) => v.status === 'On Road').length;
+  const workshopCount = enrichedVehicles.filter((v) => v.status === 'At Workshop').length;
+  const readyCount = enrichedVehicles.filter((v) => v.status === 'Ready to Deploy').length;
+  const idleCount = enrichedVehicles.filter((v) => v.status === 'Idle').length;
+  const breakdownCount = enrichedVehicles.filter((v) => v.status === 'Breakdown').length;
+  const leaveVehCount = enrichedVehicles.filter((v) => v.status === 'Driver On Leave').length;
+
+  // Live Driver Availability breakdown
+  let drvOnDuty = 0;
+  let drvOnLeave = 0;
+  let drvSuspended = 0;
+  let drvStandby = 0;
+  for (const d of drivers) {
+    const st = String(d.status || '').toLowerCase();
+    const dPhone = normalizePhone10(d.phone);
+    const dName = String(d.name || '').trim().toLowerCase();
+    const hasLeaveToday = (dName && leaveDriverNames.has(dName)) || (dPhone && leaveDriverPhones.has(dPhone));
+    if (st === 'suspended') {
+      drvSuspended++;
+    } else if (st === 'on leave' || hasLeaveToday) {
+      drvOnLeave++;
+    } else if (st === 'on duty' || Boolean(d.vehicle?.registration) || Boolean(d.todayVehicle?.registration)) {
+      drvOnDuty++;
+    } else {
+      drvStandby++;
+    }
+  }
+
+  // Live Urgent Actions counts
+  const serviceDueCount = jobCards.filter((j) => Number(j.stageIndex || 0) === 1).length;
+  const openJobCardCount = jobCards.filter((j) => Number(j.stageIndex || 0) >= 2 && Number(j.stageIndex || 0) < 10).length;
+  const insDueCount = complianceDocs.filter(
+    (c) => String(c.type || '').toLowerCase().includes('insurance') && (c.status !== 'Valid' || (c.daysRemaining != null && Number(c.daysRemaining) <= 30))
+  ).length;
+  const otherCompDueCount = complianceDocs.filter(
+    (c) => !String(c.type || '').toLowerCase().includes('insurance') && (c.status !== 'Valid' || (c.daysRemaining != null && Number(c.daysRemaining) <= 30))
+  ).length;
+  const openEscCount = tickets.filter((t) => t.status !== 'Resolved' && t.status !== 'Closed').length;
+
+  const actionRequired = [
+    { id: 'act-service-due', type: 'service-due', label: 'Service Due', count: serviceDueCount, status: serviceDueCount > 0 ? 'bad' : 'good', targetRoute: 'maintenance' },
+    { id: 'act-job-cards', type: 'offroad', label: 'Open Job Cards', count: openJobCardCount, status: openJobCardCount > 0 ? 'warn' : 'good', targetRoute: 'maintenance' },
+    { id: 'act-insurance', type: 'compliance-ins', label: 'Insurance Due (30d)', count: insDueCount, status: insDueCount > 0 ? 'warn' : 'good', targetRoute: 'compliance' },
+    { id: 'act-permit', type: 'compliance-permit', label: 'Permit / PUC Due', count: otherCompDueCount, status: otherCompDueCount > 0 ? 'warn' : 'good', targetRoute: 'compliance' },
+    { id: 'act-escalations', type: 'escalations', label: 'Open Escalations', count: openEscCount, status: openEscCount > 0 ? 'bad' : 'good', targetRoute: 'escalations' }
+  ];
+
+  const utilizationPct = totalCount > 0 ? `${Math.round((onRoadCount / totalCount) * 1000) / 10}%` : '0%';
+  const healthyCount = Math.max(0, totalCount - breakdownCount - workshopCount);
+
+  return {
+    summary: {
+      ...(rawFleetData.summary || {}),
+      totalFleet: totalCount,
+      metrics: {
+        totalFleet: { label: 'Total Fleet', value: totalCount, subline: 'All registered vehicles' },
+        onRoad: { label: 'Active Vehicles', value: onRoadCount, subline: totalCount > 0 ? `${Math.round((onRoadCount / totalCount) * 1000) / 10}% of total` : '0% of total', status: 'good' },
+        atWorkshop: { label: 'At Workshop', value: workshopCount, subline: totalCount > 0 ? `${Math.round((workshopCount / totalCount) * 1000) / 10}% of total` : '0% of total', status: 'warn' },
+        readyToDeploy: { label: 'Ready to Deploy', value: readyCount, subline: 'Ready pool', status: 'blue' },
+        idle: { label: 'Idle', value: idleCount, subline: 'Standby pool', status: 'muted' },
+        breakdown: { label: 'Breakdown', value: breakdownCount, subline: totalCount > 0 ? `${Math.round((breakdownCount / totalCount) * 1000) / 10}% of total` : '0% of total', status: 'bad' },
+        driverOnLeave: { label: 'Drivers on Leave', value: Math.max(leaveVehCount, drvOnLeave), subline: totalCount > 0 ? `${Math.round((Math.max(leaveVehCount, drvOnLeave) / totalCount) * 1000) / 10}% of total` : '0% of total', status: 'purple' },
+        utilization: { label: 'Fleet Utilization', value: utilizationPct, subline: `${onRoadCount} of ${totalCount} deployed`, status: 'good' }
+      }
+    },
+    driverStatus: {
+      total: drivers.length,
+      onDuty: drvOnDuty,
+      onLeave: drvOnLeave,
+      suspended: drvSuspended,
+      unassigned: drvStandby
+    },
+    fleetHealth: {
+      healthy: healthyCount,
+      needsAttention: breakdownCount + workshopCount,
+      upcomingService: serviceDueCount + openJobCardCount
+    },
+    actionRequired,
+    locations: Array.from(new Set(enrichedVehicles.map((v) => v.location).filter(Boolean))).sort(),
+    availableDrivers: drivers.map((d) => ({
+      id: d.id,
+      name: d.name,
+      phone: d.phone || '',
+      status: d.status || 'Ready',
+      assignedVehicle: d.vehicle?.registration || null
+    })),
+    vehicles: enrichedVehicles
+  };
 }
 
 // Helper to write fleet data
@@ -116,13 +396,14 @@ function recalculateFleetMetrics(data) {
   setMetric('breakdown', 'Breakdown', vehicles.filter((v) => v.status === 'Breakdown').length);
 }
 
-// GET /api/fleet - Returns full Fleet Control Tower state
+// GET /api/fleet - Returns full Fleet Control Tower state (live aggregated)
 router.get('/', (req, res) => {
   try {
     const data = getFleetData();
-    const { status, search, category } = req.query;
+    const { status, search, category, vehicleType, location } = req.query;
+    const liveState = buildLiveFleetState(data);
 
-    let filteredVehicles = Array.isArray(data.vehicles) ? data.vehicles : [];
+    let filteredVehicles = liveState.vehicles;
 
     if (status && status !== 'all') {
       const normalizedStatus = status.toLowerCase();
@@ -130,15 +411,28 @@ router.get('/', (req, res) => {
         const s = String(v.status || '');
         const sLower = s.toLowerCase();
         return (
+          sLower === normalizedStatus ||
           sLower.includes(normalizedStatus) ||
           (normalizedStatus === 'onroad' && (s === 'On Road' || s === 'Allocated')) ||
           (normalizedStatus === 'allocated' && (s === 'Allocated' || v.allocatedUntil)) ||
           (normalizedStatus === 'workshop' && s === 'At Workshop') ||
           (normalizedStatus === 'ready' && s === 'Ready to Deploy') ||
+          (normalizedStatus === 'idle' && s === 'Idle') ||
           (normalizedStatus === 'breakdown' && s === 'Breakdown') ||
+          (normalizedStatus === 'leave' && s.includes('Leave')) ||
           (normalizedStatus === 'nonops' && (s.includes('Non-Ops') || s.includes('Leave')))
         );
       });
+    }
+
+    if (vehicleType && vehicleType !== 'all') {
+      const vt = String(vehicleType).trim().toUpperCase();
+      filteredVehicles = filteredVehicles.filter((v) => String(v.type || '').toUpperCase() === vt);
+    }
+
+    if (location && location !== 'all') {
+      const loc = String(location).trim().toLowerCase();
+      filteredVehicles = filteredVehicles.filter((v) => String(v.location || '').trim().toLowerCase() === loc);
     }
 
     if (category && category !== 'all') {
@@ -166,6 +460,12 @@ router.get('/', (req, res) => {
       success: true,
       data: {
         ...data,
+        summary: liveState.summary,
+        driverStatus: liveState.driverStatus,
+        fleetHealth: liveState.fleetHealth,
+        actionRequired: liveState.actionRequired,
+        locations: liveState.locations,
+        availableDrivers: liveState.availableDrivers,
         categories,
         vehicles: filteredVehicles
       }
@@ -352,7 +652,7 @@ router.get('/vehicles/:id', (req, res) => {
             status = 'On Road';
           }
         }
-      } catch (e) {}
+      } catch {}
 
       // Create fallback vehicle record and persist to fleet master
       const fallbackVehicle = {
@@ -402,7 +702,7 @@ router.get('/vehicles/:id', (req, res) => {
       if (data.summary?.metrics?.totalFleet) {
         data.summary.metrics.totalFleet.value = data.vehicles.length;
       }
-      try { saveFleetData(data); } catch (e) {}
+      try { saveFleetData(data); } catch {}
       vehicle = fallbackVehicle;
     }
 

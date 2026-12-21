@@ -6,20 +6,17 @@ import {
   CheckCircle2,
   ChevronRight,
   Car,
-  ArrowLeftRight,
   X,
   Trash2,
   Edit
 } from '../common/Icons';
-import { fetchFleetTowerApi, deleteVehicleApi } from '../../services/api';
+import { fetchFleetTowerApi, deleteVehicleApi, updateVehicleApi } from '../../services/api';
 
 const PAGE_SIZE = 12;
 
 export default function VehicleMasterPage({
   onSelectVehicle,
   onOpenAddVehicle,
-  onEditVehicle,
-  onOpenAssignment,
   onBackToDashboard
 }) {
   const [loading, setLoading] = useState(true);
@@ -30,6 +27,9 @@ export default function VehicleMasterPage({
   const [searchQuery, setSearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
   const [toastMessage, setToastMessage] = useState(null);
+  const [inlineEditKey, setInlineEditKey] = useState(null);
+  const [inlinePlateValue, setInlinePlateValue] = useState('');
+  const [inlineSaving, setInlineSaving] = useState(false);
 
   const showToast = (msg) => {
     setToastMessage(msg);
@@ -72,6 +72,44 @@ export default function VehicleMasterPage({
       loadVehicleData();
     } catch (err) {
       alert('Failed to delete vehicle: ' + (err.message || 'Unknown error'));
+    }
+  };
+
+  const handleStartInlinePlateEdit = (e, vehicle) => {
+    e.stopPropagation();
+    const rowKey = vehicle.id || vehicle.registration;
+    setInlineEditKey(rowKey);
+    setInlinePlateValue(String(vehicle.registration || '').toUpperCase());
+  };
+
+  const handleCancelInlinePlateEdit = (e) => {
+    if (e) e.stopPropagation();
+    setInlineEditKey(null);
+    setInlinePlateValue('');
+  };
+
+  const handleSaveInlinePlate = async (e, vehicle) => {
+    if (e) e.stopPropagation();
+    const cleanPlate = String(inlinePlateValue || '').toUpperCase().replace(/\s+/g, '').trim();
+    const targetId = vehicle.id || vehicle.registration;
+    try {
+      setInlineSaving(true);
+      const res = await updateVehicleApi(targetId, { registration: cleanPlate });
+      const updatedVeh = res?.vehicle;
+      setVehicles((prev) =>
+        prev.map((v) =>
+          (v.id || v.registration) === targetId
+            ? { ...v, ...(updatedVeh || {}), registration: cleanPlate }
+            : v
+        )
+      );
+      setInlineEditKey(null);
+      setInlinePlateValue('');
+      showToast(cleanPlate ? `Vehicle number saved: ${cleanPlate}` : 'Vehicle number cleared.');
+    } catch (err) {
+      alert(err.message || 'Failed to update vehicle number.');
+    } finally {
+      setInlineSaving(false);
     }
   };
 
@@ -166,24 +204,6 @@ export default function VehicleMasterPage({
         >
           <Plus size={16} />
           <span>Add Vehicles</span>
-        </button>
-      </div>
-
-      {/* Vehicles Sub-Navigation Tabs */}
-      <div className="sikhar-vehicle-subnav-bar">
-        <button type="button" className="vehicle-subnav-pill is-active">
-          <Car size={16} />
-          <span>All Vehicles</span>
-          <span className="subnav-pill-count">{vehicles.length}</span>
-        </button>
-
-        <button
-          type="button"
-          className="vehicle-subnav-pill"
-          onClick={() => onOpenAssignment && onOpenAssignment()}
-        >
-          <ArrowLeftRight size={16} />
-          <span>Driver Vehicle Allocation</span>
         </button>
       </div>
 
@@ -368,10 +388,12 @@ export default function VehicleMasterPage({
                 {paginatedVehicles.map((vehicle) => {
                   const isAssigned = Boolean(
                     vehicle.driver &&
-                      vehicle.driver !== 'Unassigned' &&
-                      vehicle.driver !== 'Yard Inventory'
+                    vehicle.driver !== 'Unassigned' &&
+                    vehicle.driver !== 'Yard Inventory'
                   );
 
+                  const rowKey = vehicle.id || vehicle.registration;
+                  const isInlineEditing = inlineEditKey === rowKey;
                   const categoryLabel = vehicle.category || vehicle.model || 'Uncategorized';
                   const hasRegistration = Boolean(String(vehicle.registration || '').trim());
 
@@ -384,26 +406,123 @@ export default function VehicleMasterPage({
 
                   return (
                     <tr
-                      key={vehicle.id || vehicle.registration}
+                      key={rowKey}
                       className="table-row-clickable"
-                      onClick={() => onSelectVehicle && onSelectVehicle(vehicle.id || vehicle.registration)}
+                      onClick={() => {
+                        if (!isInlineEditing && onSelectVehicle) {
+                          onSelectVehicle(rowKey);
+                        }
+                      }}
                     >
                       <td>
                         <div className="table-vehicle-cell">
-                          {hasRegistration ? (
-                            <div className="table-hsrp-badge">
-                              <div className="table-hsrp-ind">
-                                <span>IND</span>
+                          {isInlineEditing ? (
+                            <div
+                              onClick={(e) => e.stopPropagation()}
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}
+                            >
+                              <input
+                                type="text"
+                                autoFocus
+                                value={inlinePlateValue}
+                                placeholder="e.g. DL52GD6605"
+                                disabled={inlineSaving}
+                                onChange={(e) => setInlinePlateValue(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleSaveInlinePlate(e, vehicle);
+                                  } else if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    handleCancelInlinePlateEdit(e);
+                                  }
+                                }}
+                                style={{
+                                  width: '148px',
+                                  padding: '5px 10px',
+                                  borderRadius: '7px',
+                                  border: '1.5px solid #2563eb',
+                                  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                                  fontSize: '12.5px',
+                                  fontWeight: 700,
+                                  color: '#0f172a',
+                                  background: '#ffffff',
+                                  outline: 'none'
+                                }}
+                              />
+                              <button
+                                type="button"
+                                disabled={inlineSaving}
+                                onClick={(e) => handleSaveInlinePlate(e, vehicle)}
+                                style={{
+                                  padding: '5px 10px',
+                                  borderRadius: '7px',
+                                  border: 'none',
+                                  background: '#2563eb',
+                                  color: '#ffffff',
+                                  fontSize: '12px',
+                                  fontWeight: 700,
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                {inlineSaving ? 'Saving...' : 'Save'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={inlineSaving}
+                                onClick={handleCancelInlinePlateEdit}
+                                title="Cancel"
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  width: '26px',
+                                  height: '26px',
+                                  borderRadius: '7px',
+                                  border: '1px solid #cbd5e1',
+                                  background: '#f8fafc',
+                                  color: '#475569',
+                                  cursor: 'pointer'
+                                }}
+                              >
+                                <X size={13} />
+                              </button>
+                            </div>
+                          ) : hasRegistration ? (
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', flexWrap: 'wrap' }}>
+                              <div className="table-hsrp-badge">
+                                <div className="table-hsrp-ind">
+                                  <span>IND</span>
+                                </div>
+                                <span className="table-hsrp-number">{vehicle.registration}</span>
                               </div>
-                              <span className="table-hsrp-number">{vehicle.registration}</span>
+                              <button
+                                type="button"
+                                title={`Edit ${vehicle.registration}`}
+                                aria-label={`Edit ${vehicle.registration}`}
+                                onClick={(e) => handleStartInlinePlateEdit(e, vehicle)}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  justifyContent: 'center',
+                                  width: '26px',
+                                  height: '26px',
+                                  borderRadius: '7px',
+                                  border: '1px solid #bfdbfe',
+                                  background: '#eff6ff',
+                                  color: '#1d4ed8',
+                                  cursor: 'pointer',
+                                  flexShrink: 0
+                                }}
+                              >
+                                <Edit size={13} />
+                              </button>
                             </div>
                           ) : (
                             <button
                               type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (onEditVehicle) onEditVehicle(vehicle);
-                              }}
+                              title="Add Vehicle No."
+                              onClick={(e) => handleStartInlinePlateEdit(e, vehicle)}
                               style={{
                                 display: 'inline-flex',
                                 alignItems: 'center',
@@ -465,21 +584,6 @@ export default function VehicleMasterPage({
 
                       <td style={{ textAlign: 'right' }}>
                         <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
-                          <button
-                            type="button"
-                            className="table-action-btn"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (onEditVehicle) {
-                                onEditVehicle(vehicle);
-                              }
-                            }}
-                            style={{ background: '#eff6ff', color: '#1d4ed8', borderColor: '#bfdbfe' }}
-                          >
-                            <Edit size={12} />
-                            <span>Edit</span>
-                          </button>
-
                           <button
                             type="button"
                             className="table-action-btn"

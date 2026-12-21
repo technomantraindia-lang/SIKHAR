@@ -14,11 +14,13 @@ import {
   payInvoiceRazorpayDemoApi
 } from '../../services/api';
 import { getInvoiceChargeInfo } from '../../utils/invoiceChargeLabel';
+import { useDriverLang } from './driverI18n';
 
 const formatInr = (val) => `₹${(Number(val) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }) {
   const driver = driverUser || {};
+  const { t } = useDriverLang();
   const [invoices, setInvoices] = useState(() => driver.invoices || []);
   const [rentalSummary, setRentalSummary] = useState(null);
   const [loadingInvoices, setLoadingInvoices] = useState(false);
@@ -279,7 +281,9 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
             <span>${formatInr(total)}</span>
           </div>
           <div class="row" style="color:#15803d;"><span>Amount Paid</span><span>${formatInr(paid)}</span></div>
-          <div class="row" style="color:${due > 0 ? '#dc2626' : '#15803d'};font-weight:700;"><span>Balance Payable to Sikhar</span><span>${formatInr(due)}</span></div>
+          ${due > 0 && !isPaid
+            ? `<div class="row" style="color:#dc2626;font-weight:700;"><span>Balance Payable to Sikhar</span><span>${formatInr(due)}</span></div>`
+            : `<div class="row" style="color:#15803d;font-weight:700;"><span>Total Paid &amp; Settled</span><span>${formatInr(paid || total)}</span></div>`}
         </div>
       </div>
 
@@ -1146,29 +1150,75 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
                       </div>
                     );
                   })()}
-                  <div style={{ textAlign: 'right' }}>
-                    <strong style={{ color: '#0f172a', display: 'block' }}>{formatInr(total)}</strong>
-                    <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>
-                      {selectedInvoice.source === 'rapido-sharing' || selectedInvoice.rapidoMeta ? 'As per Slab · No Extra GST' : 'GST Added'}
-                    </span>
-                  </div>
+                  {(() => {
+                    const isRap = selectedInvoice.source === 'rapido-sharing' || Boolean(selectedInvoice.rapidoMeta);
+                    const gstPct = Number(selectedInvoice.gstPercent ?? 0);
+                    const gstAmt = isRap
+                      ? 0
+                      : selectedInvoice.gstAmount !== undefined && selectedInvoice.gstAmount !== null
+                        ? Number(selectedInvoice.gstAmount)
+                        : (gstPct > 0 ? Math.round((total - total / (1 + gstPct / 100)) * 100) / 100 : 0);
+                    const baseAmt = isRap
+                      ? total
+                      : selectedInvoice.baseAmount !== undefined && selectedInvoice.baseAmount !== null
+                        ? Number(selectedInvoice.baseAmount)
+                        : Math.round((total - gstAmt) * 100) / 100;
+                    return (
+                      <>
+                        <div style={{ textAlign: 'right' }}>
+                          <strong style={{ color: '#0f172a', display: 'block' }}>{formatInr(total)}</strong>
+                          <span style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>
+                            {isRap
+                              ? 'As per Slab · No Extra GST'
+                              : `Base ${formatInr(baseAmt)} + GST (${gstPct}%) ${formatInr(gstAmt)}`}
+                          </span>
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
+                {(() => {
+                  const isRap = selectedInvoice.source === 'rapido-sharing' || Boolean(selectedInvoice.rapidoMeta);
+                  const gstPct = Number(selectedInvoice.gstPercent ?? 0);
+                  const gstAmt = isRap
+                    ? 0
+                    : selectedInvoice.gstAmount !== undefined && selectedInvoice.gstAmount !== null
+                      ? Number(selectedInvoice.gstAmount)
+                      : (gstPct > 0 ? Math.round((total - total / (1 + gstPct / 100)) * 100) / 100 : 0);
+                  const baseAmt = isRap
+                    ? total
+                    : selectedInvoice.baseAmount !== undefined && selectedInvoice.baseAmount !== null
+                      ? Number(selectedInvoice.baseAmount)
+                      : Math.round((total - gstAmt) * 100) / 100;
+                  return !isRap ? (
+                    <>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 14px', fontSize: '12.5px', color: '#334155', background: '#ffffff', borderBottom: '1px solid #f1f5f9' }}>
+                        <span>Rental Price (Base)</span>
+                        <strong>{formatInr(baseAmt)}</strong>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 14px', fontSize: '12.5px', color: '#334155', background: '#ffffff', borderBottom: '1px solid #f1f5f9' }}>
+                        <span>GST ({gstPct}% Added)</span>
+                        <strong>+ {formatInr(gstAmt)}</strong>
+                      </div>
+                    </>
+                  ) : null;
+                })()}
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', padding: '11px 14px', fontSize: '14px', fontWeight: 850, background: '#f8fafc' }}>
                   <div>
-                    <span>Total Payable to Sikhar</span>
+                    <span>{t('totalPayableSikhar')}</span>
                     <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600 }}>
-                      {selectedInvoice.source === 'rapido-sharing' || selectedInvoice.rapidoMeta ? 'As per Slab · No Extra GST' : 'GST Added'}
+                      {selectedInvoice.source === 'rapido-sharing' || selectedInvoice.rapidoMeta ? 'As per Slab · No Extra GST' : 'Total (Incl. GST Added)'}
                     </div>
                   </div>
                   <span>{formatInr(total)}</span>
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 14px', fontSize: '13px', fontWeight: 750, color: '#16a34a', background: '#f0fdf4' }}>
-                  <span>Amount Paid</span>
+                  <span>{t('amountPaid')}</span>
                   <span>{formatInr(paid)}</span>
                 </div>
                 {due > 0 && !isPaid && (
                   <div style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 14px', fontSize: '13px', fontWeight: 750, color: '#dc2626', background: '#fef2f2' }}>
-                    <span>Balance Payable to Sikhar</span>
+                    <span>{t('balancePayable')}</span>
                     <span>{formatInr(due)}</span>
                   </div>
                 )}

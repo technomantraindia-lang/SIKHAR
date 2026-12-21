@@ -106,10 +106,10 @@ export default function AllDriversListPage({ onBack, onSelectDriver, onAddDriver
 
   const filterTabs = [
     { id: 'all', label: 'All Drivers', count: summary.totalDrivers || drivers.length },
-    { id: 'duty', label: 'On Duty', count: summary.onDuty || 0, color: 'green' },
+    { id: 'duty', label: 'On Road', count: summary.onDuty || 0, color: 'green' },
     { id: 'leave', label: 'On Leave', count: summary.onLeave || 0, color: 'orange' },
     { id: 'suspended', label: 'Suspended', count: summary.suspended || 0, color: 'red' },
-    { id: 'unassigned', label: 'Standby / Unassigned', count: summary.unassigned || 0, color: 'purple' },
+    { id: 'unassigned', label: 'Not Assigned', count: summary.unassigned || 0, color: 'purple' },
     { id: 'wallet', label: 'Wallet Alerts', count: summary.walletBreached || 0, color: 'red' }
   ];
 
@@ -190,7 +190,7 @@ export default function AllDriversListPage({ onBack, onSelectDriver, onAddDriver
           </div>
           <div className="hero-stat-cap on-duty">
             <span className="stat-cap-num text-green">{summary.onDuty ?? 0}</span>
-            <span className="stat-cap-lbl">Not Available</span>
+            <span className="stat-cap-lbl">On Road</span>
           </div>
           <div className="hero-stat-cap wallet-alert">
             <span className="stat-cap-num text-red">{summary.walletBreached ?? 0}</span>
@@ -347,9 +347,14 @@ export default function AllDriversListPage({ onBack, onSelectDriver, onAddDriver
                     ? drv.name.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase()
                     : 'DR';
 
-                  const isDuty = drv.status === 'On Duty';
+                  const hasAssignedVehicle = Boolean(
+                    (drv.vehicle?.registration && drv.vehicle.registration !== 'Unassigned') ||
+                    (drv.todayVehicle?.registration && drv.todayVehicle.registration !== 'Unassigned')
+                  );
                   const isLeave = drv.status === 'On Leave';
                   const isSuspended = drv.status === 'Suspended';
+                  const isDuty = !isLeave && !isSuspended && (hasAssignedVehicle || drv.status === 'On Duty');
+                  const statusLabel = isLeave ? 'On Leave' : isSuspended ? 'Suspended' : isDuty ? 'On Road' : 'Not Assigned';
 
                   return (
                     <tr
@@ -414,7 +419,7 @@ export default function AllDriversListPage({ onBack, onSelectDriver, onAddDriver
                           }`}
                         >
                           <span className="status-pulsing-bullet"></span>
-                          <span>{drv.status}</span>
+                          <span>{statusLabel}</span>
                         </span>
                       </td>
 
@@ -595,9 +600,14 @@ export default function AllDriversListPage({ onBack, onSelectDriver, onAddDriver
               ? drv.name.split(' ').map((n) => n[0]).join('').slice(0, 2).toUpperCase()
               : 'DR';
 
-            const isDuty = drv.status === 'On Duty';
+            const hasAssignedVehicle = Boolean(
+              (drv.vehicle?.registration && drv.vehicle.registration !== 'Unassigned') ||
+              (drv.todayVehicle?.registration && drv.todayVehicle.registration !== 'Unassigned')
+            );
             const isLeave = drv.status === 'On Leave';
             const isSuspended = drv.status === 'Suspended';
+            const isDuty = !isLeave && !isSuspended && (hasAssignedVehicle || drv.status === 'On Duty');
+            const statusLabel = isLeave ? 'On Leave' : isSuspended ? 'Suspended' : isDuty ? 'On Road' : 'Not Assigned';
 
             return (
               <div
@@ -630,7 +640,7 @@ export default function AllDriversListPage({ onBack, onSelectDriver, onAddDriver
                       isDuty ? 'green' : isLeave ? 'orange' : isSuspended ? 'red' : 'blue'
                     }`}
                   >
-                    {drv.status}
+                    {statusLabel}
                   </span>
                 </div>
 

@@ -49,11 +49,12 @@ export async function loginAdminApi(email, password, rememberMe = true) {
 // DRIVER AUTHENTICATION & PORTAL API CLIENT
 // =========================================================================
 
-export async function checkDriverEmailApi(email) {
+export async function checkDriverEmailApi(identifier) {
+  const clean = String(identifier || '').trim();
   const response = await fetch(`${API_BASE}/auth/driver/check-email`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: email.trim().toLowerCase() })
+    body: JSON.stringify({ identifier: clean, email: clean.toLowerCase() })
   });
   const data = await response.json();
   if (!response.ok) {
@@ -62,19 +63,31 @@ export async function checkDriverEmailApi(email) {
   return data;
 }
 
-export async function registerDriverApi(email, pin, rememberMe = true) {
+export async function registerDriverApi(identifier, pin, rememberMe = true, allowReset = false) {
+  const clean = String(identifier || '').trim();
   const response = await fetch(`${API_BASE}/auth/driver/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: email.trim().toLowerCase(), pin: String(pin).trim() })
+    body: JSON.stringify({
+      identifier: clean,
+      email: clean.toLowerCase(),
+      pin: String(pin).trim(),
+      allowReset
+    })
   });
   const data = await response.json();
   if (!response.ok) {
-    throw new Error(data.message || 'Driver registration could not be completed.');
+    const err = new Error(data.message || 'Driver registration could not be completed.');
+    err.alreadyActivated = Boolean(data.alreadyActivated);
+    throw err;
   }
-  if (data.token && rememberMe) {
-    localStorage.setItem('sikhar_driver_token', data.token);
-    localStorage.setItem('sikhar_driver_user', JSON.stringify(data.user));
+  if (data.token) {
+    sessionStorage.setItem('sikhar_driver_token', data.token);
+    sessionStorage.setItem('sikhar_driver_user', JSON.stringify(data.user));
+    if (rememberMe) {
+      localStorage.setItem('sikhar_driver_token', data.token);
+      localStorage.setItem('sikhar_driver_user', JSON.stringify(data.user));
+    }
   }
   return data;
 }
@@ -91,15 +104,19 @@ export async function loginDriverApi({ identifier, pin, otp, loginType = 'pin', 
     err.needsRegistration = data.needsRegistration;
     throw err;
   }
-  if (data.token && rememberMe) {
-    localStorage.setItem('sikhar_driver_token', data.token);
-    localStorage.setItem('sikhar_driver_user', JSON.stringify(data.user));
+  if (data.token) {
+    sessionStorage.setItem('sikhar_driver_token', data.token);
+    sessionStorage.setItem('sikhar_driver_user', JSON.stringify(data.user));
+    if (rememberMe) {
+      localStorage.setItem('sikhar_driver_token', data.token);
+      localStorage.setItem('sikhar_driver_user', JSON.stringify(data.user));
+    }
   }
   return data;
 }
 
 export function getCachedDriverUser() {
-  const stored = localStorage.getItem('sikhar_driver_user');
+  const stored = localStorage.getItem('sikhar_driver_user') || sessionStorage.getItem('sikhar_driver_user');
   if (stored) {
     try {
       return JSON.parse(stored);
@@ -111,10 +128,12 @@ export function getCachedDriverUser() {
 export function logoutDriverApi() {
   localStorage.removeItem('sikhar_driver_token');
   localStorage.removeItem('sikhar_driver_user');
+  sessionStorage.removeItem('sikhar_driver_token');
+  sessionStorage.removeItem('sikhar_driver_user');
 }
 
 export async function fetchDriverProfileApi() {
-  const token = localStorage.getItem('sikhar_driver_token');
+  const token = localStorage.getItem('sikhar_driver_token') || sessionStorage.getItem('sikhar_driver_token');
   const cached = getCachedDriverUser();
   const url = new URL(`${window.location.origin}${API_BASE}/auth/driver/me`);
   if (token) url.searchParams.set('token', token);
@@ -126,7 +145,10 @@ export async function fetchDriverProfileApi() {
   const data = await response.json();
   if (!response.ok) throw new Error(data.message || 'Failed to fetch driver profile.');
   if (data.user) {
-    localStorage.setItem('sikhar_driver_user', JSON.stringify(data.user));
+    sessionStorage.setItem('sikhar_driver_user', JSON.stringify(data.user));
+    if (localStorage.getItem('sikhar_driver_token')) {
+      localStorage.setItem('sikhar_driver_user', JSON.stringify(data.user));
+    }
   }
   return data.user;
 }
@@ -222,11 +244,17 @@ export async function fetchAssetFinancingApi(period = 'month') {
   }
 }
 
-export async function fetchFleetTowerApi(filterStatus = 'all', searchQuery = '') {
+export async function fetchFleetTowerApi(filterStatus = 'all', searchQuery = '', extraFilters = {}) {
   try {
     const url = new URL(`${window.location.origin}${API_BASE}/fleet`);
     if (filterStatus && filterStatus !== 'all') url.searchParams.append('status', filterStatus);
     if (searchQuery) url.searchParams.append('search', searchQuery);
+    if (extraFilters.vehicleType && extraFilters.vehicleType !== 'all') {
+      url.searchParams.append('vehicleType', extraFilters.vehicleType);
+    }
+    if (extraFilters.location && extraFilters.location !== 'all') {
+      url.searchParams.append('location', extraFilters.location);
+    }
 
     const response = await fetch(url);
     const data = await response.json();
@@ -1262,6 +1290,10 @@ export async function fetchEscalationsApi(filters = {}) {
     if (filters.priority && filters.priority !== 'all') url.searchParams.append('priority', filters.priority);
     if (filters.category && filters.category !== 'all') url.searchParams.append('category', filters.category);
     if (filters.search) url.searchParams.append('search', filters.search);
+    if (filters.driver) url.searchParams.append('driver', filters.driver);
+    if (filters.driverId) url.searchParams.append('driverId', filters.driverId);
+    if (filters.phone) url.searchParams.append('phone', filters.phone);
+    if (filters.slaBreached) url.searchParams.append('slaBreached', 'true');
 
     const response = await fetch(url);
     const data = await response.json();
@@ -1343,12 +1375,17 @@ export async function addEscalationNoteApi(id, note, user = 'Admin') {
   }
 }
 
-export async function resolveEscalationApi(id, resolutionNote = '', driverConfirmed = true) {
+export async function resolveEscalationApi(id, resolutionNote = '', driverConfirmed = true, options = {}) {
   try {
     const response = await fetch(`${API_BASE}/escalations/${encodeURIComponent(id)}/resolve`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ resolutionNote, driverConfirmed })
+      body: JSON.stringify({
+        resolutionNote,
+        driverConfirmed,
+        releaseMaintenanceVehicle: options.releaseMaintenanceVehicle !== false,
+        releaseSwapVehicle: options.releaseSwapVehicle !== false
+      })
     });
     const data = await response.json();
     if (!response.ok) {
@@ -1357,6 +1394,56 @@ export async function resolveEscalationApi(id, resolutionNote = '', driverConfir
     return data;
   } catch (err) {
     console.error('Resolve escalation error:', err);
+    throw err;
+  }
+}
+
+export async function fetchAvailableSwapVehiclesApi() {
+  try {
+    const response = await fetch(`${API_BASE}/escalations/available-swap-vehicles`);
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.message || 'Failed to fetch available swap vehicles.');
+    }
+    return data.vehicles || [];
+  } catch (err) {
+    console.error('Fetch swap vehicles error:', err);
+    throw err;
+  }
+}
+
+export async function sendEscalationToMaintenanceApi(id, payload = {}) {
+  try {
+    const response = await fetch(`${API_BASE}/escalations/${encodeURIComponent(id)}/send-maintenance`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.message || 'Failed to send vehicle to maintenance.');
+    }
+    return data;
+  } catch (err) {
+    console.error('Send escalation to maintenance error:', err);
+    throw err;
+  }
+}
+
+export async function swapEscalationVehicleApi(id, payload = {}) {
+  try {
+    const response = await fetch(`${API_BASE}/escalations/${encodeURIComponent(id)}/swap-vehicle`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.message || 'Failed to swap replacement vehicle.');
+    }
+    return data;
+  } catch (err) {
+    console.error('Swap escalation vehicle error:', err);
     throw err;
   }
 }

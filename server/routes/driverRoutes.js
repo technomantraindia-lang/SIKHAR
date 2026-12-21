@@ -141,8 +141,10 @@ function syncVehicleAssignmentInFleet(driver, previousRegistration = '') {
       if (current && registration === current) {
         vehicle.driver = driver.name;
         vehicle.driverPhone = driver.phone;
-        vehicle.driverStatus = 'On Duty';
-        vehicle.status = 'On Road';
+        vehicle.driverStatus = driver.status === 'On Leave' ? 'On Leave' : 'On Duty';
+        if (vehicle.status !== 'At Workshop' && vehicle.status !== 'Breakdown') {
+          vehicle.status = 'On Road';
+        }
         changed = true;
       }
     });
@@ -662,71 +664,26 @@ router.post('/:id/wallet/topup', (req, res) => {
     status: 'Success'
   };
 
-  const outstanding = Number(driver.wallet.outstandingDues) || 0;
-  const pendingList = Array.isArray(driver.wallet.pendingLeases) ? [...driver.wallet.pendingLeases] : [];
-  const totalLeaseDues = pendingList.reduce((sum, item) => sum + (Number(item.pendingAmount) || 0), 0);
-  const effectiveOutstanding = Math.max(outstanding, totalLeaseDues);
-
-  const settlePendingLeasesFifo = (paymentAmt) => {
-    if (!pendingList.length || paymentAmt <= 0) return;
-    let remainingPay = paymentAmt;
-    const settledUpdates = new Map();
-    const nextPending = [];
-
-    for (const item of pendingList) {
-      const due = Number(item.pendingAmount) || 0;
-      if (due <= 0) continue;
-      if (remainingPay <= 0) {
-        nextPending.push(item);
-        continue;
-      }
-      const applied = Math.min(remainingPay, due);
-      remainingPay = Math.round((remainingPay - applied) * 100) / 100;
-      const newPending = Math.round((due - applied) * 100) / 100;
-      const newPaid = Math.round(((Number(item.paidAmount) || 0) + applied) * 100) / 100;
-      settledUpdates.set(item.leaseId || item.leaseNumber, { newPaid, newPending });
-      if (newPending > 0) {
-        nextPending.push({ ...item, paidAmount: newPaid, pendingAmount: newPending });
-      }
+  const balFormat = (val) => {
+    const rounded = Math.round((Number(val) || 0) * 100) / 100;
+    const sign = rounded > 0 ? '+ ' : rounded < 0 ? '- ' : '';
+    return `${sign}₹${Math.abs(rounded).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  };
+  const fmtDispDate = (raw) => {
+    const s = String(raw || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+      const [y, m, d] = s.split('-').map(Number);
+      return new Date(y, m - 1, d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
     }
-
-    driver.wallet.pendingLeases = nextPending;
-    driver.wallet.pendingLeaseDues = nextPending.reduce((sum, item) => sum + (Number(item.pendingAmount) || 0), 0);
-
-    try {
-      if (settledUpdates.size > 0 && fs.existsSync(LEASES_FILE)) {
-        const leasesJson = JSON.parse(fs.readFileSync(LEASES_FILE, 'utf8'));
-        let changed = false;
-        (leasesJson.leases || []).forEach((lease) => {
-          const upd = settledUpdates.get(lease.id) || settledUpdates.get(lease.leaseNumber);
-          if (upd) {
-            lease.walletDeducted = upd.newPaid;
-            lease.walletPending = upd.newPending;
-            lease.walletChargeStatus = upd.newPending <= 0 ? 'Paid from Wallet' : 'Pending Lease';
-            changed = true;
-          }
-        });
-        if (changed) {
-          fs.writeFileSync(LEASES_FILE, JSON.stringify(leasesJson, null, 2), 'utf8');
-        }
-      }
-    } catch (syncErr) {
-      console.error('Failed syncing settled pending leases:', syncErr);
-    }
+    return new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
   };
 
   driver.wallet.postedBalance = Math.round(((Number(driver.wallet.postedBalance) || 0) + numAmount) * 100) / 100;
   driver.wallet.spendableBalance = Math.round(((Number(driver.wallet.spendableBalance) || 0) + numAmount) * 100) / 100;
 
-  if (effectiveOutstanding > 0) {
-    driver.wallet.status = (driver.wallet.pendingLeases || []).length > 0 ? 'Pending Lease' : 'Pending Payment';
-  } else if (driver.wallet.spendableBalance > 500) {
-    driver.wallet.status = 'Healthy';
-  } else if (driver.wallet.spendableBalance > 0) {
-    driver.wallet.status = 'Low Balance';
-  } else {
-    driver.wallet.status = 'Zero Balance';
-  }
+  const balAfterTopup = Math.round((Number(driver.wallet.spendableBalance) || 0) * 100) / 100;
+  newTopupTxn.forDate = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  newTopupTxn.balanceAfter = balFormat(balAfterTopup);
 
   driver.wallet.recentTransactions = [newTopupTxn, ...(driver.wallet.recentTransactions || [])];
   if (Array.isArray(driver.wallet.transactionHistory)) {
@@ -734,11 +691,264 @@ router.post('/:id/wallet/topup', (req, res) => {
   }
   driver.wallet.lastTopup = `${dateStr} · ₹${numAmount.toLocaleString('en-IN')}`;
 
+  // FIFO Auto-Settlement: automatically cut oldest pending/partial invoices (Security Deposit & Lease)
+  const pendingList = Array.isArray(driver.wallet.pendingLeases) ? driver.wallet.pendingLeases.map((p) => ({ ...p })) : [];
+  const fifoEvents = [];
+  let totalFifoCut = 0;
+  let remainingUnpaidInvTotal = 0;
+  let remainingPendingLeaseInvTotal = 0;
+
+  try {
+    const invoicesData = readJsonSafe(INVOICES_FILE, { summary: {}, invoices: [] });
+    const leasesData = readJsonSafe(LEASES_FILE, { summary: {}, leases: [] });
+    let invoicesModified = false;
+    let leasesModified = false;
+
+    const driverPendingInvoices = (invoicesData.invoices || [])
+      .filter((inv) => {
+        if (!matchesDriverRecord(driver, inv)) return false;
+        if (inv.status === 'Paid' || inv.status === 'Waived') return false;
+        const due = Number(
+          inv.balanceDue !== undefined && inv.balanceDue !== null
+            ? inv.balanceDue
+            : (Number(inv.totalAmount) || 0) - (Number(inv.amountPaid) || 0)
+        );
+        return due > 0;
+      })
+      .sort((a, b) => {
+        const da = String(a.invoiceDate || a.startDate || '').slice(0, 10);
+        const db = String(b.invoiceDate || b.startDate || '').slice(0, 10);
+        if (da !== db) return da.localeCompare(db);
+        const ca = String(a.createdAt || a.paidDate || '');
+        const cb = String(b.createdAt || b.paidDate || '');
+        if (ca !== cb) return ca.localeCompare(cb);
+        return String(a.invoiceNumber || a.id || '').localeCompare(String(b.invoiceNumber || b.id || ''));
+      });
+
+    let availFifo = Math.max(0, Number(driver.wallet.spendableBalance || 0));
+
+    driverPendingInvoices.forEach((inv, idx) => {
+      const due = Math.max(
+        0,
+        Math.round(
+          (inv.balanceDue !== undefined && inv.balanceDue !== null
+            ? Number(inv.balanceDue)
+            : (Number(inv.totalAmount) || 0) - (Number(inv.amountPaid) || 0)) * 100
+        ) / 100
+      );
+      if (due <= 0) return;
+
+      const applied = availFifo > 0 ? Math.round(Math.min(availFifo, due) * 100) / 100 : 0;
+      const newBalDue = Math.max(0, Math.round((due - applied) * 100) / 100);
+
+      if (applied > 0) {
+        availFifo = Math.round((availFifo - applied) * 100) / 100;
+        driver.wallet.spendableBalance = Math.round((Number(driver.wallet.spendableBalance || 0) - applied) * 100) / 100;
+        driver.wallet.postedBalance = Math.round((Number(driver.wallet.postedBalance || 0) - applied) * 100) / 100;
+        totalFifoCut = Math.round((totalFifoCut + applied) * 100) / 100;
+
+        inv.amountPaid = Math.round(((Number(inv.amountPaid) || 0) + applied) * 100) / 100;
+        inv.balanceDue = newBalDue;
+        inv.status = newBalDue <= 0 ? 'Paid' : 'Partially Paid';
+        inv.paymentMethod = 'Driver Spendable Wallet';
+        if (newBalDue <= 0) {
+          inv.paidDate = new Date().toISOString();
+        }
+        const txId = `WTX-FIFO-${Date.now().toString().slice(-4)}${idx}`;
+        const receiptId = `RCP-FIFO-${Date.now().toString().slice(-4)}${idx}`;
+        inv.paymentHistory = Array.isArray(inv.paymentHistory) ? inv.paymentHistory : [];
+        inv.paymentHistory.push({
+          id: `PMT-FIFO-${Date.now().toString().slice(-4)}${idx}`,
+          receiptNumber: receiptId,
+          date: new Date().toISOString(),
+          amount: applied,
+          method: 'Driver Spendable Wallet (FIFO Auto-Debit)',
+          reference: txId,
+          balanceRemaining: newBalDue,
+          collectedBy: 'Wallet Top-up FIFO'
+        });
+        invoicesModified = true;
+
+        const isDepositInv = inv.source === 'escrow-deposit' || /security deposit/i.test(String(inv.notes || ''));
+        const invNo = inv.invoiceNumber || inv.id;
+
+        if (isDepositInv) {
+          const lease = (leasesData.leases || []).find(
+            (l) => (inv.leaseId && l.id === inv.leaseId) || (inv.leaseNumber && l.leaseNumber === inv.leaseNumber)
+          );
+          if (lease) {
+            lease.depositPaid = inv.amountPaid;
+            lease.depositPending = newBalDue;
+            lease.depositStatus = newBalDue <= 0 ? 'Held in Escrow' : 'Pending';
+            const canAutoActivate =
+              newBalDue <= 0 &&
+              lease.agreementSigned !== false &&
+              (lease.status === 'Pending Activation' || (lease.status !== 'Ended' && lease.status !== 'Terminated' && lease.status !== 'Expired'));
+            if (canAutoActivate && lease.status !== 'Active') {
+              lease.status = 'Active';
+              lease.activatedAt = new Date().toISOString();
+            }
+            if (driver.deal && (driver.deal.leaseNumber === lease.leaseNumber || driver.deal.leaseId === lease.id)) {
+              driver.deal.depositStatus = lease.depositStatus;
+              if (lease.status === 'Active') {
+                driver.deal.leaseStatus = 'Active';
+              }
+            }
+            if (lease.status === 'Active' && lease.vehicleRegistration) {
+              driver.vehicle = {
+                registration: lease.vehicleRegistration,
+                model: lease.vehicleModel || driver.vehicle?.model || '',
+                type: lease.vehicleType || driver.vehicle?.type || 'CNG',
+                status: 'Assigned 1:1'
+              };
+              if (driver.status !== 'On Leave' && driver.status !== 'Suspended') {
+                driver.status = 'On Duty';
+              }
+              syncVehicleAssignmentInFleet(driver);
+            }
+            leasesModified = true;
+          }
+        } else {
+          // Reduce matching pendingLease entry so FIFO stays synchronized
+          const pMatch = pendingList.find(
+            (p) =>
+              (p.invoiceNumber && p.invoiceNumber === invNo) ||
+              (inv.leaseId && p.leaseId === inv.leaseId) ||
+              (inv.leaseNumber && p.leaseNumber === inv.leaseNumber)
+          );
+          if (pMatch) {
+            const pDue = Number(pMatch.pendingAmount) || 0;
+            const pApplied = Math.min(applied, pDue);
+            pMatch.paidAmount = Math.round(((Number(pMatch.paidAmount) || 0) + pApplied) * 100) / 100;
+            pMatch.pendingAmount = Math.max(0, Math.round((pDue - pApplied) * 100) / 100);
+          }
+
+          const lease = (leasesData.leases || []).find(
+            (l) => (inv.leaseId && l.id === inv.leaseId) || (inv.leaseNumber && l.leaseNumber === inv.leaseNumber)
+          );
+          if (lease) {
+            lease.walletDeducted = Math.round(((Number(lease.walletDeducted) || 0) + applied) * 100) / 100;
+            lease.walletPending = newBalDue;
+            lease.walletChargeApplied = lease.walletDeducted > 0;
+            lease.walletChargeStatus = newBalDue <= 0 ? 'Paid from Wallet' : 'Partially Paid';
+            leasesModified = true;
+          }
+        }
+
+        const fifoTxn = {
+          id: txId,
+          date: `${dateStr} · Auto-FIFO`,
+          forDate: fmtDispDate(inv.invoiceDate || inv.startDate),
+          type: isDepositInv
+            ? `Security Deposit FIFO Auto-Debit (${invNo})`
+            : `Lease Invoice FIFO Auto-Debit (${invNo})`,
+          amount: `-₹${applied.toLocaleString('en-IN')}`,
+          category: 'debit',
+          method:
+            `${inv.vehicleRegistration || 'Fleet'} · ${invNo}` +
+            (newBalDue > 0 ? ` (₹${applied.toLocaleString('en-IN')} cut · ₹${newBalDue.toLocaleString('en-IN')} remaining)` : ' (Settled in full)'),
+          balanceAfter: balFormat(driver.wallet.spendableBalance),
+          status: newBalDue > 0 ? 'Partial' : 'Settled'
+        };
+
+        driver.wallet.recentTransactions = [fifoTxn, ...(driver.wallet.recentTransactions || [])];
+        if (Array.isArray(driver.wallet.transactionHistory)) {
+          driver.wallet.transactionHistory = [fifoTxn, ...driver.wallet.transactionHistory];
+        }
+        const activatedNote = isDepositInv && newBalDue <= 0 ? ' · Lease Auto-Activated' : '';
+        fifoEvents.push(`${invNo}: ₹${applied.toLocaleString('en-IN')} cut${newBalDue > 0 ? `, ₹${newBalDue.toLocaleString('en-IN')} remaining` : ' (Paid)'}${activatedNote}`);
+      }
+
+      if (newBalDue > 0) {
+        remainingUnpaidInvTotal = Math.round((remainingUnpaidInvTotal + newBalDue) * 100) / 100;
+        if (inv.source !== 'escrow-deposit') {
+          remainingPendingLeaseInvTotal = Math.round((remainingPendingLeaseInvTotal + newBalDue) * 100) / 100;
+        }
+      }
+    });
+
+    // Clear any leftover un-invoiced legacy pendingLeases items in FIFO order if wallet balance still remains
+    const nextPendingList = [];
+    for (const pItem of pendingList) {
+      const pDue = Math.max(0, Math.round((Number(pItem.pendingAmount) || 0) * 100) / 100);
+      if (pDue <= 0) continue;
+      if (!pItem.invoiceNumber && availFifo > 0) {
+        const applied = Math.round(Math.min(availFifo, pDue) * 100) / 100;
+        const pRem = Math.max(0, Math.round((pDue - applied) * 100) / 100);
+        availFifo = Math.round((availFifo - applied) * 100) / 100;
+        driver.wallet.spendableBalance = Math.round((Number(driver.wallet.spendableBalance || 0) - applied) * 100) / 100;
+        driver.wallet.postedBalance = Math.round((Number(driver.wallet.postedBalance || 0) - applied) * 100) / 100;
+        totalFifoCut = Math.round((totalFifoCut + applied) * 100) / 100;
+        pItem.paidAmount = Math.round(((Number(pItem.paidAmount) || 0) + applied) * 100) / 100;
+        pItem.pendingAmount = pRem;
+        const lease = (leasesData.leases || []).find(
+          (l) => (pItem.leaseId && l.id === pItem.leaseId) || (pItem.leaseNumber && l.leaseNumber === pItem.leaseNumber)
+        );
+        if (lease) {
+          lease.walletDeducted = pItem.paidAmount;
+          lease.walletPending = pRem;
+          lease.walletChargeStatus = pRem <= 0 ? 'Paid from Wallet' : 'Partially Paid';
+          leasesModified = true;
+        }
+      }
+      if (pItem.pendingAmount > 0) {
+        nextPendingList.push(pItem);
+      }
+    }
+
+    driver.wallet.pendingLeases = nextPendingList;
+    const legacyPendingTotal = nextPendingList.reduce((sum, p) => sum + (Number(p.pendingAmount) || 0), 0);
+    driver.wallet.pendingLeaseDues = Math.max(remainingPendingLeaseInvTotal, Math.round(legacyPendingTotal * 100) / 100);
+    driver.wallet.outstandingDues = Math.max(remainingUnpaidInvTotal, driver.wallet.pendingLeaseDues);
+
+    if (invoicesModified) {
+      recalculateInvoicesSummary(invoicesData);
+      writeJsonSafe(INVOICES_FILE, invoicesData);
+    }
+    if (leasesModified) {
+      const leaseList = leasesData.leases || [];
+      leasesData.summary = leasesData.summary || {};
+      leasesData.summary.totalLeases = leaseList.length;
+      leasesData.summary.activeLeases = leaseList.filter((l) => l.status === 'Active').length;
+      leasesData.summary.pendingActivation = leaseList.filter((l) => l.status?.toLowerCase().includes('pending')).length;
+      leasesData.summary.endedLeases = leaseList.filter((l) => l.status === 'Ended' || l.status === 'Expired').length;
+      leasesData.summary.fixedLeases = leaseList.filter((l) => l.dealType === 'Fixed Lease').length;
+      leasesData.summary.revenueShareLeases = leaseList.filter((l) => l.dealType === 'Revenue Share').length;
+      leasesData.summary.totalEscrowDeposits = leaseList
+        .filter((l) => l.depositStatus === 'Held in Escrow')
+        .reduce((sum, l) => sum + (Number(l.depositPaid || l.securityDeposit) || 0), 0);
+      leasesData.summary.pendingEscrowDeposits = leaseList
+        .filter((l) => l.depositStatus === 'Pending')
+        .reduce((sum, l) => sum + (Number(l.depositPending ?? l.securityDeposit) || 0), 0);
+      fs.writeFileSync(LEASES_FILE, JSON.stringify(leasesData, null, 2), 'utf8');
+    }
+  } catch (fifoErr) {
+    console.error('FIFO settlement warning during topup:', fifoErr);
+  }
+
+  const finalSpendable = Number(driver.wallet.spendableBalance || 0);
+  const finalOutstanding = Number(driver.wallet.outstandingDues || 0);
+  if (finalOutstanding > 0) {
+    driver.wallet.status = (driver.wallet.pendingLeases || []).length > 0 ? 'Pending Lease' : 'Pending Payment';
+  } else if (finalSpendable > 500) {
+    driver.wallet.status = 'Healthy';
+  } else if (finalSpendable > 0) {
+    driver.wallet.status = 'Low Balance';
+  } else {
+    driver.wallet.status = 'Zero Balance';
+  }
+
+  if (totalFifoCut > 0) {
+    driver.wallet.lastTopup = `${dateStr} · +₹${numAmount.toLocaleString('en-IN')} (${fifoEvents.join('; ')})`;
+  }
+
   writeDriversData(data);
 
   res.json({
     success: true,
-    message: `₹${numAmount.toLocaleString('en-IN')} successfully credited to ${driver.name}'s wallet.`,
+    message: totalFifoCut > 0
+      ? `₹${numAmount.toLocaleString('en-IN')} credited & ₹${totalFifoCut.toLocaleString('en-IN')} auto-deducted via FIFO (${fifoEvents.join('; ')}).`
+      : `₹${numAmount.toLocaleString('en-IN')} successfully credited to ${driver.name}'s wallet.`,
     data: driver
   });
 });
