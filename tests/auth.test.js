@@ -34,17 +34,34 @@ test('admin sign-in stores hashes only and /me returns no secrets', async () => 
   assert.equal((await server.request('POST', '/api/auth/login', { body: { email: { $ne: 1 }, password: 1 } })).status, 400);
 });
 
-test('driver activation, PIN sign-in and old plain-text PINs', async () => {
-  const created = await server.request('POST', '/api/auth/driver/register', { body: { identifier: '9000000001', pin: '1111' } });
+test('a listed driver sets a password once; older PINs still work', async () => {
+  const register = (identifier, password, extra = {}) => server.request('POST', '/api/auth/driver/register', { body: { identifier, password, ...extra } });
+  const login = body => server.request('POST', '/api/auth/driver/login', { body });
+  const check = identifier => server.request('POST', '/api/auth/driver/check-email', { body: { identifier } });
+
+  assert.equal((await check('stranger@example.com')).status, 404);
+  assert.equal((await register('stranger@example.com', 'secret-1')).status, 404);
+  const found = await check('DRV-1@example.com');
+  assert.equal(found.body.alreadyActivated, false);
+  assert.deepEqual(found.body.driver, { name: 'Ravi' });
+  assert.equal((await login({ identifier: 'drv-1@example.com', password: 'x' })).body.needsRegistration, true);
+  assert.equal((await register('drv-1@example.com', '12345')).status, 400);
+
+  const created = await register('drv-1@example.com', 'ravi-pass');
   assert.equal(created.status, 200, created.text);
   ravi = created.body.token;
-  assert.equal((await server.request('POST', '/api/auth/driver/register', { body: { identifier: '9000000001', pin: '2222' } })).status, 409);
-  asha = (await server.request('POST', '/api/auth/driver/register', { body: { identifier: 'drv-2@example.com', pin: '2222' } })).body.token;
+  assert.equal((await check('drv-1@example.com')).body.alreadyActivated, true);
+  assert.equal((await register('drv-1@example.com', 'other-pass', { allowReset: true })).status, 409);
+  asha = (await register('drv-2@example.com', 'asha-pass')).body.token;
 
-  assert.equal((await server.request('POST', '/api/auth/driver/login', { body: { identifier: '9000000001', pin: '9999' } })).status, 401);
-  assert.equal((await server.request('POST', '/api/auth/driver/login', { body: { identifier: '9000000003', pin: '4321' } })).status, 200);
-  assert.match(server.read('drivers').drivers[2].pin, /^scrypt\$/);
-  assert.equal((await server.request('POST', '/api/auth/driver/login', { body: { identifier: '9000000001', loginType: 'other' } })).status, 400);
+  assert.equal((await login({ identifier: 'drv-1@example.com', password: 'wrong' })).status, 401);
+  assert.equal((await login({ identifier: '9000000001', password: 'ravi-pass' })).status, 200);
+  assert.equal((await login({ identifier: 'drv-1@example.com', otp: '123456', loginType: 'otp' })).status, 401);
+  assert.equal((await login({ identifier: '9000000003', password: '4321' })).status, 200);
+  const imran = server.read('drivers').drivers[2];
+  assert.match(imran.password, /^scrypt\$/);
+  assert.equal(imran.pin, undefined);
+  assert.equal((await login({ identifier: '9000000003', password: '4321' })).status, 200);
 });
 
 test('a driver only reaches their own records', async () => {
@@ -57,10 +74,10 @@ test('a driver only reaches their own records', async () => {
     assert.equal((await drive(ravi, method, url, method === 'POST' ? { amount: 1 } : undefined)).status, 403, `${method} ${url}`);
   }
   const mine = await drive(ravi, 'GET', '/api/rentals/invoices');
-  assert.ok(mine.body.data.length > 0);
+  assert.ok(mine.body.data.invoices.length > 0);
   const hers = await drive(asha, 'GET', '/api/rentals/invoices?driverId=drv-1&driverPhone=9000000001');
   assert.equal(hers.status, 200);
-  assert.equal(hers.body.data.length, 0);
+  assert.equal(hers.body.data.invoices.length, 0);
   assert.equal((await drive(asha, 'POST', `/api/rentals/invoices/${invoice.id}/pay-wallet`, {})).status, 403);
   assert.equal((await drive(asha, 'POST', '/api/rentals/leaves', { leaseId: lease.body.data.id, startDate: lease.body.data.startDate })).status, 403);
   const profile = await drive(ravi, 'GET', '/api/auth/driver/me');
@@ -77,19 +94,21 @@ test('admin responses contain no driver secrets', async () => {
 });
 
 test('signing out ends that session only', async () => {
-  const second = (await server.request('POST', '/api/auth/driver/login', { body: { identifier: '9000000001', pin: '1111' } })).body.token;
+  const second = (await server.request('POST', '/api/auth/driver/login', { body: { identifier: '9000000001', password: 'ravi-pass' } })).body.token;
   assert.equal((await drive(second, 'POST', '/api/auth/logout')).status, 200);
   assert.equal((await drive(second, 'GET', '/api/auth/driver/me')).status, 401);
   assert.equal((await drive(ravi, 'GET', '/api/auth/driver/me')).status, 200);
 });
 
-test('a new PIN ends older sessions', async () => {
-  await server.request('POST', '/api/auth/driver/register', { body: { identifier: 'drv-2@example.com', pin: '3333', allowReset: true } });
+test('only the office can reset a password, and that ends older sessions', async () => {
+  assert.equal((await drive(ravi, 'POST', '/api/drivers/drv-2/reset-login')).status, 403);
+  assert.equal((await admin.post('/api/drivers/drv-2/reset-login')).status, 200);
   assert.equal((await drive(asha, 'GET', '/api/auth/driver/me')).status, 401);
+  assert.equal((await server.request('POST', '/api/auth/driver/register', { body: { identifier: 'drv-2@example.com', password: 'asha-new' } })).status, 200);
 });
 
-test('repeated wrong PINs are blocked', async () => {
+test('repeated wrong passwords are blocked', async () => {
   let last;
-  for (let i = 0; i < 11; i++) last = await server.request('POST', '/api/auth/driver/login', { body: { identifier: 'drv-3@example.com', pin: '0001' } });
+  for (let i = 0; i < 11; i++) last = await server.request('POST', '/api/auth/driver/login', { body: { identifier: 'drv-3@example.com', password: '0001' } });
   assert.equal(last.status, 429);
 });

@@ -115,13 +115,13 @@ function DriverAvailabilityDonut({ total, onDuty, onLeave, suspended, standby })
   );
 }
 
-export default function FleetControlTower({ onNavigate }) {
+export default function FleetControlTower({ onNavigate, initialSearch = '' }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [activeFilter, setActiveFilter] = useState('all');
   const [vehicleTypeFilter, setVehicleTypeFilter] = useState('all');
   const [locationFilter, setLocationFilter] = useState('all');
-  const [searchTerm, setSearchTerm] = useState('');
+  const [searchTerm, setSearchTerm] = useState(initialSearch);
   const [currentPage, setCurrentPage] = useState(1);
   const [openMenuId, setOpenMenuId] = useState(null);
   const [assignModalVehicle, setAssignModalVehicle] = useState(null);

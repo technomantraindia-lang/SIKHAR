@@ -610,6 +610,25 @@ router.put('/:id/status', (req, res) => {
   });
 });
 
+// POST /api/drivers/:id/reset-login - Clear a forgotten portal password. The driver then sets a new one.
+router.post('/:id/reset-login', (req, res) => {
+  const data = readDriversData();
+  const driver = (data.drivers || []).find(d => d.id === req.params.id);
+  if (!driver) {
+    return res.status(404).json({ success: false, message: 'Driver not found.' });
+  }
+  delete driver.password;
+  delete driver.pin;
+  driver.sessions = [];
+  driver.isRegistered = false;
+  writeDriversData(data);
+  return res.json({
+    success: true,
+    message: `${driver.name} can now set a new password from the driver sign-in page.`,
+    data: withoutSecrets(driver)
+  });
+});
+
 // POST /api/drivers/:id/wallet/topup - Instant Wallet Credit / Top-Up & Outstanding Clearance
 router.post('/:id/wallet/topup', (req, res) => {
   const { id } = req.params;

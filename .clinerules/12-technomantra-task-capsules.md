@@ -18,10 +18,10 @@ The extension refreshes this file automatically. Prefer its concise state over o
 - Workspace ID: tm-ws-804b969c581b33fe4b55bb1b
 - Window ID: tm-win-49f3f0570b37d942b412a8f2
 - Project: SIKHAR Nodejs app
-- Framework: 
+- Framework: react
 - Developer mode: smart
 - Model mode: eco
-- Active file: README.md
+- Active file: docs/KNOWLEDGE_MAP.md
 - Objective: Current developer prompt in this workspace/window only.
 - Blocker: none
 - Next action: Inspect current prompt and workspace evidence before editing.
@@ -29,6 +29,7 @@ The extension refreshes this file automatically. Prefer its concise state over o
 ## Touched files in this capsule
 
 ## Recent files in this workspace/window
+- docs/KNOWLEDGE_MAP.md
 - README.md
 
 ## Hard rule

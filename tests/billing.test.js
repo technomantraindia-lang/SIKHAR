@@ -99,14 +99,15 @@ test('partial, late and staging webhooks keep a finished trip intact', async () 
 });
 
 test('dues are not added together twice', async () => {
-  await admin.post('/api/rentals/invoices', { customerName: 'Imran', customerPhone: '9000000003', driverId: 'drv-3', driverName: 'Imran', driverPhone: '9000000003', vehicleRegistration: 'DL01AA0003', baseAmount: 1000, gstPercent: 0, totalAmount: 1000 });
+  await admin.post('/api/rentals/invoices', { customerName: 'Imran', customerPhone: '9000000003', driverId: 'drv-3', driverName: 'Imran', driverPhone: '9000000003', vehicleRegistration: 'DL01AA0003', amount: 1000 });
   const open = invoicesOf('9000000003');
   assert.equal(open.length, 1);
   const health = await admin.get('/api/drivers/wallet-health');
-  const row = JSON.parse(health.text).data.drivers?.find(d => d.id === 'drv-3');
+  const row = health.body.data.drivers.find(d => d.id === 'drv-3');
   const due = open[0].balanceDue;
-  if (row) assert.equal(Number(row.outstandingDues ?? row.wallet?.outstandingDues), due);
-  const token = (await server.request('POST', '/api/auth/driver/register', { body: { identifier: '9000000003', pin: '1234' } })).body.token;
+  assert.ok(due > 0);
+  assert.equal(row.wallet.outstandingDues, due);
+  const token = (await server.request('POST', '/api/auth/driver/register', { body: { identifier: '9000000003', password: 'imran-pass' } })).body.token;
   const me = await server.request('GET', '/api/auth/driver/me', { token });
   assert.equal(me.body.user.wallet.outstandingDues, due);
 });

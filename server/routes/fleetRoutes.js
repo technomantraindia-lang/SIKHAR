@@ -246,7 +246,7 @@ function buildLiveFleetState(rawFleetData) {
     { id: 'act-job-cards', type: 'offroad', label: 'Open Job Cards', count: openJobCardCount, status: openJobCardCount > 0 ? 'warn' : 'good', targetRoute: 'maintenance' },
     { id: 'act-insurance', type: 'compliance-ins', label: 'Insurance Due (30d)', count: insDueCount, status: insDueCount > 0 ? 'warn' : 'good', targetRoute: 'compliance' },
     { id: 'act-permit', type: 'compliance-permit', label: 'Permit / PUC Due', count: otherCompDueCount, status: otherCompDueCount > 0 ? 'warn' : 'good', targetRoute: 'compliance' },
-    { id: 'act-escalations', type: 'escalations', label: 'Open Escalations', count: openEscCount, status: openEscCount > 0 ? 'bad' : 'good', targetRoute: 'escalations' }
+    { id: 'act-escalations', type: 'escalations', label: 'Open Escalations', count: openEscCount, status: openEscCount > 0 ? 'bad' : 'good', targetRoute: 'escalation-master' }
   ];
 
   const utilizationPct = totalCount > 0 ? `${Math.round((onRoadCount / totalCount) * 1000) / 10}%` : '0%';
@@ -290,6 +290,11 @@ function buildLiveFleetState(rawFleetData) {
     })),
     vehicles: enrichedVehicles
   };
+}
+
+// Live vehicle and action figures, shared with the executive dashboard
+export function getLiveFleetState() {
+  return buildLiveFleetState(getFleetData());
 }
 
 // Helper to write fleet data
@@ -439,9 +444,10 @@ router.get('/', (req, res) => {
     }
 
     if (search) {
-      const query = String(search).toLowerCase();
+      const query = String(search).trim().toLowerCase();
+      const plateQuery = normalizePlate(search);
       filteredVehicles = filteredVehicles.filter((v) =>
-        String(v.registration || '').toLowerCase().includes(query) ||
+        (plateQuery && normalizePlate(v.registration).includes(plateQuery)) ||
         String(v.driver || '').toLowerCase().includes(query) ||
         String(v.location || '').toLowerCase().includes(query) ||
         String(v.model || '').toLowerCase().includes(query) ||

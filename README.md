@@ -2,7 +2,7 @@
 
 Sikhar Fleet is a web application for managing a vehicle rental and fleet business. It brings operations, drivers, vehicles, rentals, collections, finance, maintenance and compliance into one admin workspace.
 
-This guide explains the pages in the same order as the left sidebar.
+This guide explains the pages in the same order as the left sidebar. For how the code fits together, see the [Knowledge Map](docs/KNOWLEDGE_MAP.md).
 
 ## Start the application
 
@@ -11,6 +11,8 @@ Install the packages once:
 ```bash
 npm install
 ```
+
+> **Check `.env` first.** If it points at the live database, `npm run dev` changes live records. Use a separate development database.
 
 Start the frontend and backend together:
 
@@ -34,7 +36,17 @@ npm run build
 
 ## Login
 
-The application opens with a public landing page. Use the admin login button to enter the workspace. The login page supports the demo accounts shown in the application.
+The application opens with a public landing page. Use the admin login button to enter the workspace. Choose Admin or Driver.
+
+Drivers:
+
+1. The office adds the driver with an email address.
+2. The driver opens **Driver**, then **New driver**, enters that email and sets a password.
+3. From then on the driver signs in with the email (or mobile number) and password.
+
+If a driver forgets the password, open the driver in the admin panel and press **Reset Password**. The driver then repeats step 2.
+
+Every page needs a signed-in session. Ten failed attempts in ten minutes block that account for a short time.
 
 After login, the active page is saved in the browser URL hash. This means refreshing the browser keeps the current page open.
 
@@ -44,12 +56,12 @@ After login, the active page is saved in the browser URL hash. This means refres
 
 The Dashboard is the first screen after login. It gives management a quick view of:
 
-- Total fleet and fleet utilization
-- Revenue and collections
-- Outstanding customer balances
-- Wallet health
-- Vendor payables
-- Recent alerts and reminders
+- Total fleet, vehicle status and seven-day utilization
+- Seven-day revenue and collections
+- Outstanding customer balances by age
+- Open alerts and upcoming renewals
+
+All figures come from current records.
 
 The KPI cards and action buttons open the detailed pages that need attention.
 
@@ -146,7 +158,7 @@ Trips records trip activity and revenue-share information. It provides:
 - Trip source, vehicle and driver
 - Distance, duration and revenue
 - Completed, live, cancelled and disputed states
-- Manual trip creation and trip import
+- Manual trip creation and CSV trip import (duplicate and incomplete rows are skipped)
 - Status changes and escalation actions
 
 ### 11. Maintenance
@@ -344,6 +356,14 @@ REQUIRE_LIVE_DB=true
 MIGRATE_JSON_TO_SQL=false
 ```
 
+Optional settings:
+
+| Setting | Effect |
+|---|---|
+| `DEMO_PAYMENTS_ENABLED=false` | Switches off the demo payment that marks an invoice paid without taking money |
+| `RAPIDO_ENFORCE_API_KEY=true` | Rejects Rapido calls without a valid key |
+| `GEMINI_MODEL` | Changes the model used to read documents |
+
 The health endpoint (`/api/health`) shows the current database connection and operational storage mode.
 
 Never commit real passwords or API keys to source control. Keep them in `.env` on the server.
@@ -365,5 +385,6 @@ When MySQL is connected, these values are stored in the `admin_dropdown_options`
 npm run dev       # Start frontend and backend for development
 npm run build     # Build the frontend for production
 npm run lint      # Run code checks
+npm test          # Run the tests on a copy, never on live data
 npm run start     # Start the production Node server
 ```

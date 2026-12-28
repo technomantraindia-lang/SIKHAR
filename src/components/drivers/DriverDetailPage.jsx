@@ -19,6 +19,7 @@ import {
   fetchDriverByIdApi,
   topupDriverWalletApi,
   deleteDriverApi,
+  resetDriverLoginApi,
   fetchDriverDocumentsApi,
   addDriverDocumentApi,
   deleteDriverDocumentApi,
@@ -230,6 +231,16 @@ export default function DriverDetailPage({ driverId, initialTab = 'overview', on
     }
   };
 
+  const handleResetLogin = async () => {
+    if (!window.confirm(`Reset the driver portal password for ${driver.name}? They will be signed out and can set a new password.`)) return;
+    try {
+      const res = await resetDriverLoginApi(driver.id);
+      showToast(res.message);
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
   const handleDeleteDriverConfirm = async () => {
     if (!driver) return;
     try {
@@ -339,6 +350,15 @@ export default function DriverDetailPage({ driverId, initialTab = 'overview', on
             <Phone size={14} />
             <span>Call Driver</span>
           </a>
+          <button
+            type="button"
+            className="btn-refresh-telemetry"
+            onClick={handleResetLogin}
+            title="Let this driver set a new portal password"
+          >
+            <Shield size={14} />
+            <span>Reset Password</span>
+          </button>
           <button
             type="button"
             className="btn-refresh-telemetry"

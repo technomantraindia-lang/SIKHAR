@@ -126,3 +126,19 @@ test('a damaged data file is reported and not replaced', async () => {
   server.write('trips', good);
   assert.equal((await admin.get('/api/trips')).status, 200);
 });
+
+test('the dashboard shows current records', async () => {
+  const { live } = (await admin.get('/api/dashboard')).body.data;
+  const { vehicles } = (await admin.get('/api/fleet')).body.data;
+  const { fleet, alerts } = (await admin.get('/api/dashboard/status')).body.data;
+  assert.equal(live.date, ist());
+  assert.equal(fleet.total, vehicles.length);
+  assert.equal(fleet.onRoad, vehicles.filter(v => v.status === 'On Road').length);
+  assert.equal(Object.values(fleet).reduce((a, b) => a + b, 0), fleet.total * 2);
+  assert.ok(alerts.every(a => a.count > 0));
+  assert.deepEqual(live.revenue.daily.map(d => d.date), [-6, -5, -4, -3, -2, -1, 0].map(ist));
+  const { invoices } = server.read('invoices');
+  const billed = invoices.filter(i => i.source !== 'escrow-deposit' && i.status !== 'Waived' && i.invoiceDate.slice(0, 10) === ist());
+  assert.ok(live.revenue.daily[6].amount >= billed.reduce((sum, i) => sum + Number(i.baseAmount || 0), 0) - 0.01);
+  assert.equal((await server.request('GET', '/api/dashboard/status')).status, 401);
+});

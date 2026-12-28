@@ -1,10 +1,52 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Search, Clock, Bell, MapPin, ChevronDown, LogOut } from '../common/Icons';
+import { fetchDashboardStatusApi } from '../../services/api';
 
-export default function TopHeader({ user, onLogout }) {
+const STATUS_REFRESH_MS = 120000;
+
+function istTimeText() {
+  return new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true }).toUpperCase();
+}
+
+export default function TopHeader({ user, onLogout, onNavigate, onSearch }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [showNotifications, setShowNotifications] = useState(false);
   const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const [status, setStatus] = useState(null);
+  const [timeText, setTimeText] = useState(istTimeText);
+  const searchRef = useRef(null);
+
+  useEffect(() => {
+    let active = true;
+    const load = () => {
+      if (document.hidden) return;
+      fetchDashboardStatusApi()
+        .then((result) => { if (active) setStatus(result); })
+        .catch((err) => console.warn('Fleet status refresh failed:', err.message));
+    };
+    load();
+    const statusTimer = setInterval(load, STATUS_REFRESH_MS);
+    const clockTimer = setInterval(() => setTimeText(istTimeText()), 1000);
+    return () => {
+      active = false;
+      clearInterval(statusTimer);
+      clearInterval(clockTimer);
+    };
+  }, []);
+
+  useEffect(() => {
+    const focusSearch = (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        searchRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', focusSearch);
+    return () => window.removeEventListener('keydown', focusSearch);
+  }, []);
+
+  const alerts = status?.alerts || [];
+  const fleet = status?.fleet;
 
   return (
     <header className="sikhar-top-header">
@@ -32,10 +74,15 @@ export default function TopHeader({ user, onLogout }) {
         <div className="search-pill-box">
           <Search size={15} className="search-icon" />
           <input
+            ref={searchRef}
             type="text"
-            placeholder="Search vehicle number (e.g. DL52GD6605), driver, job card..."
+            placeholder="Search vehicle or driver"
+            aria-label="Search fleet by vehicle number or driver"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && searchTerm.trim()) onSearch?.(searchTerm.trim());
+            }}
           />
           <span className="search-shortcut-tag">Ctrl K</span>
         </div>
@@ -46,13 +93,13 @@ export default function TopHeader({ user, onLogout }) {
         {/* Live Operational Status */}
         <div className="live-status-pill">
           <span className="status-live-dot"></span>
-          <span>Fleet Live: <strong>64/72 On-Road</strong></span>
+          <span>Fleet Live: <strong>{fleet ? `${fleet.onRoad}/${fleet.total} On-Road` : '—'}</strong></span>
         </div>
 
         {/* Operational Clock */}
         <div className="time-status-pill">
           <Clock size={13} className="time-clock-icon" />
-          <span>09:42 AM IST</span>
+          <span>{timeText} IST</span>
         </div>
 
         {/* Notifications */}
@@ -64,28 +111,35 @@ export default function TopHeader({ user, onLogout }) {
             aria-label="Alerts"
           >
             <Bell size={16} />
-            <span className="notif-counter-badge">3</span>
+            {alerts.length > 0 && <span className="notif-counter-badge">{alerts.length}</span>}
           </button>
 
           {showNotifications && (
             <div className="notif-dropdown-card">
               <div className="notif-dropdown-head">
-                <h4>Operational Alerts (3 Active)</h4>
+                <h4>Operational Alerts ({alerts.length} Active)</h4>
                 <button onClick={() => setShowNotifications(false)}>×</button>
               </div>
               <div className="notif-dropdown-list">
-                <div className="notif-item danger">
-                  <div className="notif-item-title">3 vehicles in maintenance</div>
-                  <div className="notif-item-sub">Require immediate attention</div>
-                </div>
-                <div className="notif-item warning">
-                  <div className="notif-item-title">5 challans pending</div>
-                  <div className="notif-item-sub">Action required with transport auth</div>
-                </div>
-                <div className="notif-item info">
-                  <div className="notif-item-title">Insurance due next 7 days</div>
-                  <div className="notif-item-sub">3 vehicles pending inspection</div>
-                </div>
+                {alerts.length === 0 && (
+                  <div className="notif-item info">
+                    <div className="notif-item-title">{status ? 'Nothing needs attention' : 'Alerts could not be loaded yet'}</div>
+                  </div>
+                )}
+                {alerts.map((alert) => (
+                  <div
+                    key={alert.id}
+                    className={`notif-item ${alert.status === 'bad' ? 'danger' : 'warning'}`}
+                    role="button"
+                    tabIndex={0}
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => { setShowNotifications(false); onNavigate?.(alert.targetRoute); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { setShowNotifications(false); onNavigate?.(alert.targetRoute); } }}
+                  >
+                    <div className="notif-item-title">{alert.label}: {alert.count}</div>
+                    <div className="notif-item-sub">Open to review</div>
+                  </div>
+                ))}
               </div>
             </div>
           )}

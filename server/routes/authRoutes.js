@@ -64,7 +64,7 @@ function findDriverByIdentifier(drivers = [], identifier = '', { preferredPin = 
   const emailExact = matches.find((d) => d.email && d.email.trim().toLowerCase() === cleanId);
   if (emailExact) return emailExact;
 
-  const activated = matches.find((d) => Boolean(d.isRegistered || d.pin || d.password));
+  const activated = matches.find(isActivated);
   return activated || matches[0];
 }
 
@@ -331,8 +331,11 @@ function buildDriverUser(driver) {
   };
 }
 
+const MIN_PASSWORD = 6;
+const MAX_PASSWORD = 72;
+
 function isActivated(driver) {
-  return Boolean(driver.isRegistered || driver.pin || driver.password);
+  return Boolean(driver.pin || driver.password);
 }
 
 function startDriverSession(data, driver) {
@@ -364,7 +367,7 @@ router.post('/driver/check-email', (req, res) => {
       return res.status(404).json({
         success: false,
         notFound: true,
-        message: 'This email or mobile number is not registered in the Sikhar Fleet driver list. Fleet Administrator has not added this driver yet. Please contact fleet management to get enrolled.'
+        message: 'We could not find this email or mobile number in the driver list. Please ask the fleet office to add you.'
       });
     }
 
@@ -374,20 +377,9 @@ router.post('/driver/check-email', (req, res) => {
       success: true,
       alreadyActivated,
       message: alreadyActivated
-        ? 'Your driver account is already activated! Please log in with your Quick PIN or Mobile OTP.'
-        : 'Driver profile verified in fleet records.',
-      driver: {
-        id: driver.id,
-        name: driver.name,
-        email: driver.email,
-        phone: driver.phone,
-        status: driver.status,
-        isRegistered: alreadyActivated,
-        vehicle: driver.vehicle ? {
-          registration: driver.vehicle.registration,
-          model: driver.vehicle.model
-        } : null
-      }
+        ? 'Your password is already set. Please sign in.'
+        : 'Your account was found. Please set your password.',
+      driver: { name: driver.name }
     });
   } catch (error) {
     console.error('Driver check-email error:', error);
@@ -396,18 +388,17 @@ router.post('/driver/check-email', (req, res) => {
 });
 
 // POST /api/auth/driver/register
-// Sets Quick PIN for an existing driver added by Admin
+// Sets the first password for a driver added by Admin. Only the fleet office can reset it afterwards.
 router.post('/driver/register', (req, res) => {
   try {
-    const { identifier, email, pin, password, allowReset = false } = req.body || {};
+    const { identifier, email, password } = req.body || {};
     const rawId = String(identifier || email || '').trim();
-    const userPin = String(pin || password || '').trim();
 
     if (!rawId) {
       return res.status(400).json({ success: false, message: 'Driver email or mobile number is required.' });
     }
-    if (!/^\d{4,6}$/.test(userPin)) {
-      return res.status(400).json({ success: false, message: 'Please enter a numeric Quick PIN between 4 and 6 digits.' });
+    if (typeof password !== 'string' || password.length < MIN_PASSWORD || password.length > MAX_PASSWORD) {
+      return res.status(400).json({ success: false, message: `Please choose a password of at least ${MIN_PASSWORD} characters.` });
     }
 
     const data = getDriversData();
@@ -416,30 +407,21 @@ router.post('/driver/register', (req, res) => {
     if (!driver) {
       return res.status(404).json({
         success: false,
-        message: 'This email or mobile number is not registered in the Sikhar Fleet driver list. Please contact fleet management to get enrolled.'
+        message: 'We could not find this email or mobile number in the driver list. Please ask the fleet office to add you.'
       });
     }
 
-    const alreadyActivated = isActivated(driver);
-    if (alreadyActivated && process.env.DRIVER_SELF_PIN_RESET === 'false' && allowReset) {
-      return res.status(403).json({
-        success: false,
-        alreadyActivated: true,
-        message: 'Please contact the fleet office to reset your PIN.'
-      });
-    }
-    if (alreadyActivated && !allowReset) {
+    if (isActivated(driver)) {
       return res.status(409).json({
         success: false,
         alreadyActivated: true,
-        message: 'This driver account is already activated! Please log in with your Quick PIN or Mobile OTP.'
+        message: 'Your password is already set. Please sign in, or ask the fleet office to reset it.'
       });
     }
 
-    // Set PIN and mark registered. A new PIN ends the older sessions.
     if (driver.email) driver.email = String(driver.email).trim().toLowerCase();
-    driver.pin = hashSecret(userPin);
-    delete driver.password;
+    driver.password = hashSecret(password);
+    delete driver.pin;
     driver.sessions = [];
     driver.isRegistered = true;
     driver.registeredAt = driver.registeredAt || new Date().toISOString();
@@ -447,7 +429,7 @@ router.post('/driver/register', (req, res) => {
 
     return res.json({
       success: true,
-      message: 'Driver account activated and Quick PIN created successfully!',
+      message: 'Your password is set.',
       user: buildDriverUser(driver),
       token
     });
@@ -458,10 +440,11 @@ router.post('/driver/register', (req, res) => {
 });
 
 // POST /api/auth/driver/login
-// Supports Quick PIN and Mobile OTP
+// Email or mobile number with a password. PINs set before passwords were introduced still work.
 router.post('/driver/login', (req, res) => {
   try {
-    const { identifier, pin, otp, loginType = 'pin' } = req.body || {};
+    const { identifier, password, pin } = req.body || {};
+    const secret = String(password ?? pin ?? '');
     const cleanId = String(identifier || '').trim();
 
     if (!cleanId) {
@@ -471,50 +454,28 @@ router.post('/driver/login', (req, res) => {
     if (isSignInBlocked(account)) return res.status(429).json(TOO_MANY_ATTEMPTS);
 
     const data = getDriversData();
-    const driver = findDriverByIdentifier(data.drivers || [], cleanId, { preferredPin: loginType === 'pin' ? pin : '' });
+    const driver = findDriverByIdentifier(data.drivers || [], cleanId, { preferredPin: secret });
 
     if (!driver) {
       return res.status(404).json({
         success: false,
-        message: 'This account was not found in the Sikhar Fleet driver registry. Please verify your registered email or phone with your fleet administrator.'
+        message: 'We could not find this email or mobile number in the driver list. Please ask the fleet office to add you.'
       });
     }
 
-    if (loginType === 'otp') {
-      // There is no SMS service yet, so this is a demonstration code. DRIVER_DEMO_OTP=false turns it off.
-      if (process.env.DRIVER_DEMO_OTP === 'false') {
-        return res.status(403).json({ success: false, message: 'Mobile OTP is not available yet. Please sign in with your Quick PIN.' });
-      }
-      if (!['123456', '000000'].includes(String(otp || '').trim())) {
-        recordSignInFailure(account);
-        return res.status(401).json({
-          success: false,
-          message: 'Invalid Mobile OTP. Enter demo verification OTP 123456 to continue.'
-        });
-      }
-    } else if (loginType === 'pin') {
-      const cleanPin = String(pin ?? '').trim();
-
-      if (!driver.pin && !driver.password) {
-        return res.status(400).json({
-          success: false,
-          needsRegistration: true,
-          message: 'Quick PIN is not yet set for this driver account. Please switch to "Register / Activate Account" to create your PIN.'
-        });
-      }
-
-      if (!verifySecret(cleanPin, driver.pin) && !verifySecret(cleanPin, driver.password)) {
-        recordSignInFailure(account);
-        return res.status(401).json({
-          success: false,
-          message: 'Invalid Quick PIN. Please check your 4 to 6 digit PIN or use "Forgot / Set PIN?" to reset it.'
-        });
-      }
-      if (!isHashedSecret(driver.pin)) driver.pin = hashSecret(cleanPin);
-      delete driver.password;
-    } else {
-      return res.status(400).json({ success: false, message: 'Please sign in with your Quick PIN or Mobile OTP.' });
+    if (!isActivated(driver)) {
+      return res.status(400).json({
+        success: false,
+        needsRegistration: true,
+        message: 'You have not set a password yet. Please set one to continue.'
+      });
     }
+    if (!verifySecret(secret, driver.password) && !verifySecret(secret, driver.pin)) {
+      recordSignInFailure(account);
+      return res.status(401).json({ success: false, message: 'The password is not correct. Please try again.' });
+    }
+    if (driver.pin || !isHashedSecret(driver.password)) driver.password = hashSecret(secret);
+    delete driver.pin;
     clearSignInFailures(account);
 
     const token = startDriverSession(data, driver);

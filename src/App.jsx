@@ -59,6 +59,7 @@ export default function App() {
   const [driverUser, setDriverUser] = useState(() => getCachedDriverUser());
   const [activeRoute, setActiveRoute] = useState(getInitialRoute);
   const [publicPath, setPublicPath] = useState(() => window.location.pathname);
+  const [fleetSearch, setFleetSearch] = useState({ text: '', id: 0 });
 
   useEffect(() => {
     const handlePathChange = () => setPublicPath(window.location.pathname);
@@ -216,6 +217,11 @@ export default function App() {
       <TopHeader
         user={adminUser}
         onLogout={handleLogout}
+        onNavigate={(target) => navigateTo(target)}
+        onSearch={(text) => {
+          setFleetSearch((current) => ({ text, id: current.id + 1 }));
+          navigateTo('fleet');
+        }}
       />
 
       {/* Main Split Layout */}
@@ -223,7 +229,10 @@ export default function App() {
         {/* Institutional Left Sidebar */}
         <Sidebar
           activeRoute={activeRoute}
-          onSelectRoute={(id) => navigateTo(id)}
+          onSelectRoute={(id) => {
+            setFleetSearch((current) => ({ ...current, text: '' }));
+            navigateTo(id);
+          }}
           onLogout={handleLogout}
         />
 
@@ -242,6 +251,8 @@ export default function App() {
             />
           ) : activeRoute === 'fleet' ? (
             <FleetControlTower
+              key={fleetSearch.id}
+              initialSearch={fleetSearch.text}
               onNavigate={(target) => navigateTo(target)}
             />
           ) : activeRoute === 'drivers' ? (

@@ -672,6 +672,46 @@ function buildPnl(data, period) {
   };
 }
 
+// Revenue, collections and dues for the executive dashboard: the last seven days against the seven before
+export function buildFinanceOverview(days) {
+  const data = loadFinanceData();
+  const receivables = buildReceivables(data);
+  const last = days[days.length - 1];
+  const period = { from: new Date(startOfDay(days[0]).getTime() - days.length * 86400000), to: endOfDay(last), fromKey: days[0], toKey: last };
+  const income = buildPnl(data, period).entries
+    .filter(item => item.direction === 'income')
+    .map(item => ({ date: item.date, value: item.amount }));
+  const receipts = data.invoices
+    .filter(invoice => amount(invoice.amountPaid) > 0 && !isWaived(invoice) && !isDepositInvoice(invoice))
+    .map(invoice => ({ date: dateKey(invoice.paidDate || invoice.invoiceDate), value: amount(invoice.amountPaid) }))
+    .filter(item => item.date >= dateKey(period.from) && item.date <= last);
+
+  const weekly = items => {
+    const daily = days.map(date => ({
+      date,
+      amount: Number(items.filter(item => item.date === date).reduce((sum, item) => sum + item.value, 0).toFixed(2))
+    }));
+    const total = daily.reduce((sum, day) => sum + day.amount, 0);
+    const before = items.filter(item => item.date < days[0]).reduce((sum, item) => sum + item.value, 0);
+    return {
+      total: Number(total.toFixed(2)),
+      changePct: before > 0 ? Number(((total - before) / before * 100).toFixed(1)) : null,
+      daily
+    };
+  };
+
+  return {
+    revenue: weekly(income),
+    collections: weekly(receipts),
+    outstanding: {
+      total: receivables.summary.totalOutstanding,
+      openInvoices: receivables.summary.unpaidInvoices,
+      overdueInvoices: receivables.invoices.filter(invoice => invoice.isOverdue).length,
+      ageing: Object.entries(receivables.ageing).map(([label, value]) => ({ label, amount: value }))
+    }
+  };
+}
+
 function buildCashFlow(data, period) {
   const flows = [];
   const excluded = [];

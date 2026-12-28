@@ -125,7 +125,7 @@ export async function checkDriverEmailApi(identifier) {
   return data;
 }
 
-export async function registerDriverApi(identifier, pin, rememberMe = true, allowReset = false) {
+export async function registerDriverApi(identifier, password, rememberMe = true) {
   const clean = String(identifier || '').trim();
   const response = await apiFetch(`${API_BASE}/auth/driver/register`, {
     method: 'POST',
@@ -133,8 +133,7 @@ export async function registerDriverApi(identifier, pin, rememberMe = true, allo
     body: JSON.stringify({
       identifier: clean,
       email: clean.toLowerCase(),
-      pin: String(pin).trim(),
-      allowReset
+      password
     })
   });
   const data = await response.json();
@@ -147,11 +146,11 @@ export async function registerDriverApi(identifier, pin, rememberMe = true, allo
   return data;
 }
 
-export async function loginDriverApi({ identifier, pin, otp, loginType = 'pin', rememberMe = true }) {
+export async function loginDriverApi({ identifier, password, rememberMe = true }) {
   const response = await apiFetch(`${API_BASE}/auth/driver/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ identifier: identifier.trim(), pin, otp, loginType })
+    body: JSON.stringify({ identifier: identifier.trim(), password })
   });
   const data = await response.json();
   if (!response.ok) {
@@ -194,6 +193,15 @@ export async function fetchDashboardApi() {
     if (cached) return JSON.parse(cached);
     throw err;
   }
+}
+
+export async function fetchDashboardStatusApi() {
+  const response = await apiFetch(`${API_BASE}/dashboard/status`);
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.message || 'Failed to retrieve fleet status.');
+  }
+  return data.data;
 }
 
 export async function fetchFinanceReportApi(reportType = 'pnl', period = {}) {
@@ -537,6 +545,13 @@ export async function updateDriverStatusApi(id, status, reason = '') {
     console.error('Update driver status error:', err);
     throw err;
   }
+}
+
+export async function resetDriverLoginApi(id) {
+  const response = await apiFetch(`${API_BASE}/drivers/${encodeURIComponent(id)}/reset-login`, { method: 'POST' });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.message || 'Failed to reset the driver password.');
+  return data;
 }
 
 export async function topupDriverWalletApi(id, amount, method = 'Admin Credit Voucher', reference = '') {

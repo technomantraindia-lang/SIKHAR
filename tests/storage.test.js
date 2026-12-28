@@ -3,7 +3,7 @@ import { after, before, test } from 'node:test';
 import { rapidoOrder, startServer } from './helpers.js';
 
 let server;
-before(async () => { server = await startServer(undefined, { REQUIRE_LIVE_DB: 'true', RAPIDO_ENFORCE_API_KEY: 'true' }); });
+before(async () => { server = await startServer(undefined, { REQUIRE_LIVE_DB: 'true' }); });
 after(() => server?.stop());
 
 test('without the required database nothing is saved locally', async () => {
@@ -20,5 +20,11 @@ test('health hides database details and unknown addresses answer with JSON', asy
 });
 
 test('the Rapido key can be enforced', async () => {
-  assert.equal((await rapidoOrder(server, 'RD1', 10)).status, 401);
+  const strict = await startServer(undefined, { RAPIDO_ENFORCE_API_KEY: 'true', RAPIDO_API_KEY_PROD: 'live-key' });
+  try {
+    assert.equal((await rapidoOrder(strict, 'RD1', 10)).status, 401);
+    assert.equal((await strict.request('PUT', '/api/v1/fleet/on_order_status/RD1', { headers: { apiKey: 'live-key' }, body: { status: 'accepted' } })).status, 200);
+  } finally {
+    await strict.stop();
+  }
 });

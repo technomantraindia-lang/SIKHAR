@@ -13714,127 +13714,9 @@
 }
 
 .login-subheading {
-  font-size: 13px;
-  color: #94a3b8;
-  line-height: 1.4;
-}
-
-.login-security-note {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  width: fit-content;
-  margin-top: 6px;
-  padding: 6px 9px;
-  border: 1px solid rgba(56, 189, 248, 0.2);
-  border-radius: 6px;
-  background: rgba(14, 26, 56, 0.55);
-  color: #8cccf0;
-  font-size: 11px;
-  font-weight: 650;
-}
-
-.login-security-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #22c55e;
-  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.13);
-}
-
-/* Credentials Helper Banner */
-.admin-creds-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  background: rgba(14, 26, 56, 0.7);
-  border: 1px solid rgba(56, 189, 248, 0.25);
-  border-radius: 10px;
-  padding: 10px 14px;
-}
-
-.creds-banner-info {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-
-.creds-title-row {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.creds-key-label {
-  font-size: 10.5px;
-  font-weight: 800;
-  color: #94a3b8;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
-.creds-data-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  flex-wrap: wrap;
-}
-
-.creds-pair {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.creds-dim {
-  color: #64748b;
-  font-size: 11px;
-}
-
-.creds-val {
-  color: #e2e8f0;
-  font-family: 'Inter', monospace;
-  font-size: 11.5px;
-  font-weight: 650;
-}
-
-.pass-badge {
-  color: #facc15;
-  background: rgba(250, 204, 21, 0.12);
-  padding: 1px 5px;
-  border-radius: 4px;
-}
-
-.creds-sep {
-  color: #475569;
-  font-size: 10px;
-}
-
-.btn-creds-autofill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 6px 12px;
-  background: #1868f0;
-  border: none;
-  border-radius: 6px;
-  color: #ffffff;
-  font-size: 11.5px;
-  font-weight: 750;
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-  transition: all 0.16s ease;
-  box-shadow: 0 2px 8px rgba(24, 104, 240, 0.35);
-}
-
-.btn-creds-autofill:hover {
-  background: #155bd6;
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(24, 104, 240, 0.5);
+  font-size: 14px;
+  color: #a8b6cb;
+  line-height: 1.45;
 }
 
 /* Error Banner */
@@ -13846,7 +13728,8 @@
   background: rgba(239, 68, 68, 0.15);
   border: 1px solid rgba(239, 68, 68, 0.35);
   color: #fca5a5;
-  font-size: 12px;
+  font-size: 13px;
+  line-height: 1.4;
   border-radius: 8px;
 }
 
@@ -13864,11 +13747,9 @@
 }
 
 .form-input-group label {
-  font-size: 11.5px;
-  font-weight: 700;
-  color: #94a3b8;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 13px;
+  font-weight: 650;
+  color: #cbd5e1;
 }
 
 .input-with-icon {
@@ -13886,12 +13767,12 @@
 
 .auth-text-input {
   width: 100%;
-  height: 44px;
+  height: 48px;
   background: rgba(14, 26, 56, 0.7);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 9px;
   padding: 0 42px 0 40px;
-  font-size: 13.5px;
+  font-size: 16px;
   color: #ffffff;
   font-family: inherit;
   transition: all 0.18s ease;
@@ -13905,7 +13786,12 @@
 }
 
 .auth-text-input::placeholder {
-  color: #475569;
+  color: #7486a3;
+}
+
+/* Edge adds its own show-password icon next to ours */
+.auth-text-input::-ms-reveal {
+  display: none;
 }
 
 .btn-password-visibility {
@@ -13935,8 +13821,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
-  color: #94a3b8;
+  font-size: 13px;
+  color: #cbd5e1;
   cursor: pointer;
   user-select: none;
 }
@@ -14037,6 +13923,12 @@
   .mobile-only-logo {
     display: block;
   }
+  .login-form-column {
+    height: auto;
+    min-height: 100vh;
+    padding: 28px 20px;
+    border-left: 0;
+  }
 }
 
 .uppercase {
@@ -14091,94 +13983,12 @@
   box-shadow: 0 2px 10px rgba(24, 104, 240, 0.45);
 }
 
-.login-portal-tab.active.driver-tab-active {
-  background: linear-gradient(135deg, #0284c7, #1d4ed8);
-  color: #ffffff;
-  box-shadow: 0 2px 10px rgba(2, 132, 199, 0.45);
-}
-
-/* Driver Sub-Navigation (Quick Sign In vs Register Account) */
-.driver-subnav-strip {
-  display: flex;
-  gap: 24px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-  margin-top: 14px;
-  margin-bottom: 20px;
-}
-
-.driver-subnav-btn {
-  padding: 10px 0;
-  background: none;
-  border: none;
-  border-bottom: 2px solid transparent;
-  color: #94a3b8;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  transition: all 0.18s ease;
-  font-family: inherit;
-  margin-bottom: -1px;
-}
-
-.driver-subnav-btn:hover:not(.active) {
-  color: #cbd5e1;
-}
-
-.driver-subnav-btn.active {
-  color: #38bdf8;
-  border-bottom-color: #38bdf8;
-  font-weight: 750;
-}
-
-/* Driver Method Toggle (Quick PIN vs Mobile OTP) */
-.driver-method-toggle {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  background: rgba(14, 26, 56, 0.65);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 8px;
-  padding: 3px;
-  margin-bottom: 18px;
-  gap: 4px;
-}
-
-.driver-method-btn {
-  padding: 7px 12px;
-  border-radius: 6px;
-  border: 1px solid transparent;
-  font-size: 12px;
-  font-weight: 650;
-  cursor: pointer;
-  background: transparent;
-  color: #94a3b8;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  transition: all 0.18s ease;
-  font-family: inherit;
-}
-
-.driver-method-btn:hover:not(.active) {
-  color: #e2e8f0;
-}
-
-.driver-method-btn.active {
-  background: rgba(56, 189, 248, 0.16);
-  color: #38bdf8;
-  border-color: rgba(56, 189, 248, 0.35);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
-}
-
 /* Secondary Actions inside Form Label */
 .label-action-link {
   background: none;
   border: none;
   color: #38bdf8;
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 650;
   cursor: pointer;
   padding: 0;
@@ -14186,143 +13996,88 @@
   font-family: inherit;
 }
 
+.login-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.login-field-hint {
+  font-size: 12.5px;
+  color: #94a3b8;
+}
+
+.login-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 14px;
+  background: rgba(16, 185, 129, 0.13);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
+  font-size: 13px;
+  line-height: 1.4;
+  border-radius: 8px;
+}
+
+.login-switch-row {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+  font-size: 13px;
+  color: #94a3b8;
+}
+
+.login-secondary-btn {
+  width: 100%;
+  height: 46px;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 9px;
+  color: #e2e8f0;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease;
+}
+
+.login-secondary-btn:hover {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.login-center-link {
+  align-self: center;
+  padding: 6px;
+}
+
+.login-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: #cbd5e1;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.login-secondary-btn:focus-visible,
+.label-action-link:focus-visible,
+.login-portal-tab:focus-visible,
+.btn-login-submit:focus-visible,
+.login-back-home-btn:focus-visible,
+.btn-password-visibility:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 2px;
+}
+
 .label-action-link:hover {
   color: #7dd3fc;
   text-decoration: underline;
-}
-
-/* Driver Submit Buttons */
-.btn-driver-submit {
-  width: 100%;
-  height: 46px;
-  background: linear-gradient(135deg, #0284c7, #1d4ed8);
-  border: none;
-  border-radius: 9px;
-  color: #ffffff;
-  font-size: 14px;
-  font-weight: 750;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 4px 16px rgba(2, 132, 199, 0.35);
-  margin-top: 4px;
-  font-family: inherit;
-}
-
-.btn-driver-submit:hover:not(:disabled) {
-  background: linear-gradient(135deg, #0369a1, #1e40af);
-  transform: translateY(-1px);
-  box-shadow: 0 6px 20px rgba(2, 132, 199, 0.5);
-}
-
-.btn-driver-submit:disabled {
-  opacity: 0.75;
-  cursor: not-allowed;
-}
-
-/* Test Helper Box & Chips */
-.login-test-helper-card {
-  background: rgba(14, 26, 56, 0.65);
-  border: 1px solid rgba(56, 189, 248, 0.2);
-  border-radius: 10px;
-  padding: 12px 14px;
-  margin-top: 20px;
-}
-
-.helper-card-header {
-  font-size: 11px;
-  font-weight: 750;
-  color: #94a3b8;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  margin-bottom: 8px;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-
-.helper-chips-row {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.helper-chip-btn {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 6px;
-  padding: 5px 10px;
-  font-size: 11.5px;
-  color: #e2e8f0;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-family: inherit;
-  transition: all 0.16s ease;
-}
-
-.helper-chip-btn:hover {
-  background: rgba(56, 189, 248, 0.15);
-  border-color: rgba(56, 189, 248, 0.4);
-  color: #ffffff;
-}
-
-.helper-chip-btn.danger:hover {
-  background: rgba(239, 68, 68, 0.15);
-  border-color: rgba(239, 68, 68, 0.4);
-  color: #fca5a5;
-}
-
-/* Driver Activation Gate Banner & Verification Found Box */
-.driver-gate-info-box {
-  background: rgba(14, 26, 56, 0.7);
-  border: 1px solid rgba(56, 189, 248, 0.25);
-  border-radius: 10px;
-  padding: 12px 14px;
-  margin-bottom: 18px;
-}
-
-.driver-gate-info-title {
-  font-size: 12px;
-  font-weight: 750;
-  color: #38bdf8;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 4px;
-}
-
-.driver-gate-info-desc {
-  font-size: 12px;
-  color: #94a3b8;
-  line-height: 1.45;
-}
-
-.driver-found-verified-card {
-  background: rgba(16, 185, 129, 0.12);
-  border: 1px solid rgba(16, 185, 129, 0.35);
-  border-radius: 10px;
-  padding: 12px 14px;
-  margin-bottom: 18px;
-}
-
-.driver-found-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: #34d399;
-  font-weight: 750;
-  font-size: 13px;
-}
-
-.driver-found-details {
-  font-size: 12px;
-  color: #cbd5e1;
-  margin-top: 6px;
-  line-height: 1.4;
 }
 
 /* ========================================================

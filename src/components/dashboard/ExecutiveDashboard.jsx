@@ -6,14 +6,61 @@ import {
   IndianRupee,
   ChevronRight,
   AlertTriangle,
-  Info,
   Calendar
 } from '../common/Icons';
 import { fetchDashboardApi } from '../../services/api';
 
-export default function ExecutiveDashboard({ onNavigate }) {
-  const [_data, setData] = useState(null);
-  const [_loading, setLoading] = useState(true);
+const DONUT_LENGTH = 339.29; // 2 x PI x radius 54
+
+const FLEET_STATES = [
+  { key: 'onRoad', label: 'On Road', color: '#10b981' },
+  { key: 'readyToDeploy', label: 'Ready to Deploy', color: '#3b82f6' },
+  { key: 'atWorkshop', label: 'At Workshop', color: '#f59e0b' },
+  { key: 'breakdown', label: 'Breakdown', color: '#ef4444' },
+  { key: 'driverOnLeave', label: 'Driver Leave', color: '#8b5cf6' },
+  { key: 'idle', label: 'Idle', color: '#94a3b8' }
+];
+
+const rupees = (value) => `₹${Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
+const percentOf = (part, total) => (total ? `${Math.round((part / total) * 10000) / 100}%` : '0%');
+const formatDay = (date, options) => new Date(`${date}T00:00:00Z`).toLocaleDateString('en-IN', { timeZone: 'UTC', ...options });
+const shortDay = (date) => formatDay(date, { day: '2-digit', month: 'short' });
+
+function greeting() {
+  const hour = Number(new Date().toLocaleString('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', hour12: false }));
+  if (hour < 12) return 'Good morning';
+  return hour < 17 ? 'Good afternoon' : 'Good evening';
+}
+
+function ChangePill({ value, suffix = '' }) {
+  if (value === null || value === undefined) return null;
+  const up = value >= 0;
+  return (
+    <span className={`finance-change-pill ${up ? 'growth-green' : ''}`} style={up ? undefined : { color: '#dc2626' }}>
+      {up ? '↑' : '↓'} {Math.abs(value)}%{suffix}
+    </span>
+  );
+}
+
+function MiniBars({ items, colorClass }) {
+  const max = Math.max(...items.map((item) => item.amount), 0);
+  return (
+    <div className="mini-bars-housing">
+      {items.map((item) => (
+        <div key={item.label} className="mini-bar-unit" title={`${item.label}: ${rupees(item.amount)}`}>
+          <div className="mini-bar-track">
+            <div className={`mini-bar-fill ${colorClass}`} style={{ height: `${max ? (item.amount / max) * 100 : 0}%` }}></div>
+          </div>
+          <span className="mini-bar-day">{item.label}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default function ExecutiveDashboard({ user, onNavigate }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     async function loadDashboard() {
@@ -22,69 +69,32 @@ export default function ExecutiveDashboard({ onNavigate }) {
         setData(result);
       } catch (err) {
         console.error('Error fetching dashboard data:', err);
-      } finally {
-        setLoading(false);
+        setError(err.message || 'The dashboard could not be loaded.');
       }
     }
     loadDashboard();
   }, []);
 
-  // Utilization Chart Data
-  const utilizationDays = [
-    { day: '12 Aug', pct: 78, isToday: false },
-    { day: '13 Aug', pct: 71, isToday: false },
-    { day: '14 Aug', pct: 87, isToday: false },
-    { day: '15 Aug', pct: 75, isToday: false },
-    { day: '16 Aug', pct: 83, isToday: false },
-    { day: '17 Aug', pct: 77, isToday: false },
-    { day: '18 Aug', pct: 88, isToday: true }
-  ];
+  const live = data?.live;
+  if (!live) {
+    return (
+      <div className="sikhar-dashboard-view" role="status" style={{ padding: '48px', textAlign: 'center', color: '#64748b' }}>
+        {error || (data ? 'Live figures are not available.' : 'Loading dashboard…')}
+      </div>
+    );
+  }
 
-  // Financial Bars Data
-  const revenueBars = [
-    { day: '12 Aug', val: 42 },
-    { day: '13 Aug', val: 65 },
-    { day: '14 Aug', val: 78 },
-    { day: '15 Aug', val: 54 },
-    { day: '16 Aug', val: 92 },
-    { day: '17 Aug', val: 62 },
-    { day: '18 Aug', val: 58 }
-  ];
+  const { fleet, alerts, utilization, revenue, collections, outstanding, reminders } = live;
+  const today = utilization[utilization.length - 1];
+  const revenueToday = revenue.daily[revenue.daily.length - 1].amount;
+  const revenueYesterday = revenue.daily[revenue.daily.length - 2].amount;
+  const toBars = (daily) => daily.map((day) => ({ label: shortDay(day.date), amount: day.amount }));
 
-  const collectionBars = [
-    { day: '12 Aug', val: 32 },
-    { day: '13 Aug', val: 58 },
-    { day: '14 Aug', val: 82 },
-    { day: '15 Aug', val: 72 },
-    { day: '16 Aug', val: 52 },
-    { day: '17 Aug', val: 68 },
-    { day: '18 Aug', val: 48 }
-  ];
-
-  const outstandingBars = [
-    { day: '12 Aug', val: 30 },
-    { day: '13 Aug', val: 48 },
-    { day: '14 Aug', val: 75 },
-    { day: '15 Aug', val: 88 },
-    { day: '16 Aug', val: 46 },
-    { day: '17 Aug', val: 38 },
-    { day: '18 Aug', val: 54 }
-  ];
-
-  // Donut SVG constants
-  // Circumference = 2 * PI * 54 = 339.29
-  // Proportions: Green (64/78), Orange (4/78), Red (3/78), Purple (7/78)
-  const donutC = 339.29;
-  const totalItems = 78;
-  const greenLen = (64 / totalItems) * donutC; // ~278.4
-  const orangeLen = (4 / totalItems) * donutC; // ~17.4
-  const redLen = (3 / totalItems) * donutC;    // ~13.0
-  const purpleLen = (7 / totalItems) * donutC; // ~30.4
-
-  const greenOffset = 0;
-  const orangeOffset = -greenLen;
-  const redOffset = -(greenLen + orangeLen);
-  const purpleOffset = -(greenLen + orangeLen + redLen);
+  const segments = FLEET_STATES.reduce((list, state) => {
+    const previous = list[list.length - 1];
+    const length = fleet.total ? (fleet[state.key] / fleet.total) * DONUT_LENGTH : 0;
+    return [...list, { ...state, count: fleet[state.key], length, offset: previous ? previous.offset - previous.length : 0 }];
+  }, []);
 
   return (
     <div className="sikhar-dashboard-view">
@@ -94,8 +104,8 @@ export default function ExecutiveDashboard({ onNavigate }) {
         style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px' }}
       >
         <div className="dash-hero-title-group">
-          <h1 className="dash-greeting-text">Good morning, Sanjay 👋</h1>
-          <p className="dash-date-subtext">Tuesday, 18 August 2026 • Executive Control Centre</p>
+          <h1 className="dash-greeting-text">{greeting()}, {user?.name || 'Fleet Administrator'} 👋</h1>
+          <p className="dash-date-subtext">{formatDay(live.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })} • Executive Control Centre</p>
         </div>
         <button
           type="button"
@@ -135,8 +145,8 @@ export default function ExecutiveDashboard({ onNavigate }) {
                 <ChevronRight size={14} />
               </div>
             </div>
-            <div className="kpi-card-metric">72</div>
-            <div className="kpi-card-subline">100% of fleet</div>
+            <div className="kpi-card-metric">{fleet.total}</div>
+            <div className="kpi-card-subline">Registered vehicles</div>
           </div>
         </div>
 
@@ -152,8 +162,8 @@ export default function ExecutiveDashboard({ onNavigate }) {
                 <ChevronRight size={14} />
               </div>
             </div>
-            <div className="kpi-card-metric">64</div>
-            <div className="kpi-card-subline">88.89% utilization</div>
+            <div className="kpi-card-metric">{fleet.onRoad}</div>
+            <div className="kpi-card-subline">{percentOf(fleet.onRoad, fleet.total)} of fleet</div>
           </div>
         </div>
 
@@ -169,13 +179,13 @@ export default function ExecutiveDashboard({ onNavigate }) {
                 <ChevronRight size={14} />
               </div>
             </div>
-            <div className="kpi-card-metric">3</div>
-            <div className="kpi-card-subline">4.17% of fleet</div>
+            <div className="kpi-card-metric">{fleet.atWorkshop}</div>
+            <div className="kpi-card-subline">{percentOf(fleet.atWorkshop, fleet.total)} of fleet</div>
           </div>
         </div>
 
         {/* Revenue Today */}
-        <div className="kpi-card-item" onClick={() => onNavigate && onNavigate('finance-overview')}>
+        <div className="kpi-card-item" onClick={() => onNavigate && onNavigate('finance-pnl')}>
           <div className="kpi-card-left-icon icon-bg-cyan">
             <IndianRupee size={20} className="kpi-icon-cyan" />
           </div>
@@ -186,10 +196,8 @@ export default function ExecutiveDashboard({ onNavigate }) {
                 <ChevronRight size={14} />
               </div>
             </div>
-            <div className="kpi-card-metric">₹29,050</div>
-            <div className="kpi-card-subline growth-green">
-              <span>↑ 8.3%</span> vs yesterday
-            </div>
+            <div className="kpi-card-metric">{rupees(revenueToday)}</div>
+            <div className="kpi-card-subline">{rupees(revenueYesterday)} yesterday</div>
           </div>
         </div>
       </div>
@@ -199,9 +207,9 @@ export default function ExecutiveDashboard({ onNavigate }) {
         {/* Fleet Utilization Card */}
         <div className="chart-panel-card fleet-utilization-panel">
           <div className="chart-panel-header">
-            <h2 className="chart-panel-title">Fleet Utilization</h2>
+            <h2 className="chart-panel-title" title="Registered vehicles that completed at least one trip that day">Fleet Utilization (vehicles with trips)</h2>
             <div className="util-rate-indicator">
-              <span className="rate-num">88.9%</span>
+              <span className="rate-num">{today.pct}%</span>
               <span className="rate-lbl">Today</span>
             </div>
           </div>
@@ -218,20 +226,23 @@ export default function ExecutiveDashboard({ onNavigate }) {
 
             {/* 7 Daily Bar Columns */}
             <div className="chart-bars-container">
-              {utilizationDays.map((col, idx) => (
-                <div key={idx} className="util-bar-column">
-                  <div className={`bar-pct-label ${col.isToday ? 'is-today' : ''}`}>
-                    {col.pct}%
+              {utilization.map((col) => {
+                const isToday = col.date === live.date;
+                return (
+                  <div key={col.date} className="util-bar-column" title={`${col.vehicles} of ${fleet.total} vehicles`}>
+                    <div className={`bar-pct-label ${isToday ? 'is-today' : ''}`}>
+                      {col.pct}%
+                    </div>
+                    <div className="bar-track-housing">
+                      <div
+                        className={`bar-fill-cylinder ${isToday ? 'fill-today-green' : 'fill-blue'}`}
+                        style={{ height: `${col.pct}%` }}
+                      />
+                    </div>
+                    <div className="bar-day-name">{shortDay(col.date)}</div>
                   </div>
-                  <div className="bar-track-housing">
-                    <div
-                      className={`bar-fill-cylinder ${col.isToday ? 'fill-today-green' : 'fill-blue'}`}
-                      style={{ height: `${col.pct}%` }}
-                    />
-                  </div>
-                  <div className="bar-day-name">{col.day}</div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>
@@ -250,91 +261,38 @@ export default function ExecutiveDashboard({ onNavigate }) {
             <div className="donut-svg-wrapper">
               <svg className="donut-svg-canvas" viewBox="0 0 140 140">
                 <g transform="rotate(-65 70 70)">
-                  {/* Green: On Road (64) */}
-                  <circle
-                    cx="70"
-                    cy="70"
-                    r="54"
-                    fill="transparent"
-                    stroke="#10b981"
-                    strokeWidth="18"
-                    strokeDasharray={`${greenLen} ${donutC - greenLen}`}
-                    strokeDashoffset={greenOffset}
-                  />
-                  {/* Orange: Non-ops (4) */}
-                  <circle
-                    cx="70"
-                    cy="70"
-                    r="54"
-                    fill="transparent"
-                    stroke="#f59e0b"
-                    strokeWidth="18"
-                    strokeDasharray={`${orangeLen} ${donutC - orangeLen}`}
-                    strokeDashoffset={orangeOffset}
-                  />
-                  {/* Red: Maintenance (3) */}
-                  <circle
-                    cx="70"
-                    cy="70"
-                    r="54"
-                    fill="transparent"
-                    stroke="#ef4444"
-                    strokeWidth="18"
-                    strokeDasharray={`${redLen} ${donutC - redLen}`}
-                    strokeDashoffset={redOffset}
-                  />
-                  {/* Purple: Driver Leave (7) */}
-                  <circle
-                    cx="70"
-                    cy="70"
-                    r="54"
-                    fill="transparent"
-                    stroke="#8b5cf6"
-                    strokeWidth="18"
-                    strokeDasharray={`${purpleLen} ${donutC - purpleLen}`}
-                    strokeDashoffset={purpleOffset}
-                  />
+                  {segments.filter((segment) => segment.count > 0).map((segment) => (
+                    <circle
+                      key={segment.key}
+                      cx="70"
+                      cy="70"
+                      r="54"
+                      fill="transparent"
+                      stroke={segment.color}
+                      strokeWidth="18"
+                      strokeDasharray={`${segment.length} ${DONUT_LENGTH - segment.length}`}
+                      strokeDashoffset={segment.offset}
+                    />
+                  ))}
                 </g>
               </svg>
               <div className="donut-center-badge">
-                <div className="donut-center-num">72</div>
+                <div className="donut-center-num">{fleet.total}</div>
                 <div className="donut-center-sub">Total Fleet</div>
               </div>
             </div>
 
             {/* Legend Column */}
             <div className="donut-legend-list">
-              <div className="donut-legend-item">
-                <div className="legend-label-group">
-                  <span className="legend-color-dot dot-green"></span>
-                  <span className="legend-text">On Road</span>
+              {segments.map((segment) => (
+                <div key={segment.key} className="donut-legend-item">
+                  <div className="legend-label-group">
+                    <span className="legend-color-dot" style={{ background: segment.color }}></span>
+                    <span className="legend-text">{segment.label}</span>
+                  </div>
+                  <strong className="legend-count-num">{segment.count}</strong>
                 </div>
-                <strong className="legend-count-num">64</strong>
-              </div>
-
-              <div className="donut-legend-item">
-                <div className="legend-label-group">
-                  <span className="legend-color-dot dot-orange"></span>
-                  <span className="legend-text">Non-ops</span>
-                </div>
-                <strong className="legend-count-num">4</strong>
-              </div>
-
-              <div className="donut-legend-item">
-                <div className="legend-label-group">
-                  <span className="legend-color-dot dot-red"></span>
-                  <span className="legend-text">Maintenance</span>
-                </div>
-                <strong className="legend-count-num">3</strong>
-              </div>
-
-              <div className="donut-legend-item">
-                <div className="legend-label-group">
-                  <span className="legend-color-dot dot-purple"></span>
-                  <span className="legend-text">Driver Leave</span>
-                </div>
-                <strong className="legend-count-num">7</strong>
-              </div>
+              ))}
             </div>
           </div>
         </div>
@@ -351,19 +309,10 @@ export default function ExecutiveDashboard({ onNavigate }) {
             </div>
           </div>
           <div className="finance-metric-line">
-            <span className="finance-big-amount">₹2,29,050</span>
-            <span className="finance-change-pill growth-green">↑ 12.4%</span>
+            <span className="finance-big-amount">{rupees(revenue.total)}</span>
+            <ChangePill value={revenue.changePct} />
           </div>
-          <div className="mini-bars-housing">
-            {revenueBars.map((b, i) => (
-              <div key={i} className="mini-bar-unit">
-                <div className="mini-bar-track">
-                  <div className="mini-bar-fill fill-blue" style={{ height: `${b.val}%` }}></div>
-                </div>
-                <span className="mini-bar-day">{b.day}</span>
-              </div>
-            ))}
-          </div>
+          <MiniBars items={toBars(revenue.daily)} colorClass="fill-blue" />
         </div>
 
         {/* Collections (7 days) */}
@@ -375,19 +324,10 @@ export default function ExecutiveDashboard({ onNavigate }) {
             </div>
           </div>
           <div className="finance-metric-line">
-            <span className="finance-big-amount">₹1,98,450</span>
-            <span className="finance-change-pill growth-green">↑ 9.7%</span>
+            <span className="finance-big-amount">{rupees(collections.total)}</span>
+            <ChangePill value={collections.changePct} />
           </div>
-          <div className="mini-bars-housing">
-            {collectionBars.map((b, i) => (
-              <div key={i} className="mini-bar-unit">
-                <div className="mini-bar-track">
-                  <div className="mini-bar-fill fill-green" style={{ height: `${b.val}%` }}></div>
-                </div>
-                <span className="mini-bar-day">{b.day}</span>
-              </div>
-            ))}
-          </div>
+          <MiniBars items={toBars(collections.daily)} colorClass="fill-green" />
         </div>
 
         {/* Outstanding */}
@@ -399,19 +339,10 @@ export default function ExecutiveDashboard({ onNavigate }) {
             </div>
           </div>
           <div className="finance-metric-line">
-            <span className="finance-big-amount amount-danger">₹1,64,286.99</span>
+            <span className="finance-big-amount amount-danger">{rupees(outstanding.total)}</span>
           </div>
-          <div className="finance-overdue-subtext">159 overdue invoices</div>
-          <div className="mini-bars-housing">
-            {outstandingBars.map((b, i) => (
-              <div key={i} className="mini-bar-unit">
-                <div className="mini-bar-track">
-                  <div className="mini-bar-fill fill-coral" style={{ height: `${b.val}%` }}></div>
-                </div>
-                <span className="mini-bar-day">{b.day}</span>
-              </div>
-            ))}
-          </div>
+          <div className="finance-overdue-subtext">{outstanding.overdueInvoices} overdue of {outstanding.openInvoices} open invoices</div>
+          <MiniBars items={outstanding.ageing.map((item) => ({ ...item, label: item.label.replace(' days', 'd') }))} colorClass="fill-coral" />
         </div>
       </div>
 
@@ -421,8 +352,8 @@ export default function ExecutiveDashboard({ onNavigate }) {
         <div className="chart-panel-card bottom-panel-card">
           <div className="bottom-panel-header">
             <div className="header-title-with-badge">
-              <h3 className="bottom-card-title">Recent Alerts</h3>
-              <span className="alerts-count-badge">3</span>
+              <h3 className="bottom-card-title">Open Alerts</h3>
+              <span className="alerts-count-badge">{alerts.length}</span>
             </div>
             <button 
               className="link-view-all-btn"
@@ -435,38 +366,26 @@ export default function ExecutiveDashboard({ onNavigate }) {
           </div>
 
           <div className="feed-items-list">
-            <div className="alert-row-item">
-              <div className="feed-icon-circle icon-bg-red">
-                <Wrench size={16} className="text-red" />
+            {alerts.length === 0 && <div className="feed-secondary-sub">Nothing needs attention.</div>}
+            {alerts.map((alert) => (
+              <div
+                key={alert.id}
+                className="alert-row-item"
+                style={{ cursor: 'pointer' }}
+                onClick={() => onNavigate && onNavigate(alert.targetRoute)}
+              >
+                <div className={`feed-icon-circle ${alert.status === 'bad' ? 'icon-bg-red' : 'icon-bg-amber'}`}>
+                  {alert.targetRoute === 'maintenance'
+                    ? <Wrench size={16} className={alert.status === 'bad' ? 'text-red' : 'text-amber'} />
+                    : <AlertTriangle size={16} className={alert.status === 'bad' ? 'text-red' : 'text-amber'} />}
+                </div>
+                <div className="feed-text-details">
+                  <div className="feed-primary-title">{alert.label}</div>
+                  <div className="feed-secondary-sub">Action required</div>
+                </div>
+                <strong className="legend-count-num">{alert.count}</strong>
               </div>
-              <div className="feed-text-details">
-                <div className="feed-primary-title">3 vehicles in maintenance</div>
-                <div className="feed-secondary-sub">Require attention</div>
-              </div>
-              <div className="feed-timestamp-text">2 hours ago</div>
-            </div>
-
-            <div className="alert-row-item">
-              <div className="feed-icon-circle icon-bg-amber">
-                <AlertTriangle size={16} className="text-amber" />
-              </div>
-              <div className="feed-text-details">
-                <div className="feed-primary-title">5 challans pending</div>
-                <div className="feed-secondary-sub">Action required</div>
-              </div>
-              <div className="feed-timestamp-text">4 hours ago</div>
-            </div>
-
-            <div className="alert-row-item">
-              <div className="feed-icon-circle icon-bg-blue">
-                <Info size={16} className="text-blue" />
-              </div>
-              <div className="feed-text-details">
-                <div className="feed-primary-title">Insurance due next 7 days</div>
-                <div className="feed-secondary-sub">3 vehicles</div>
-              </div>
-              <div className="feed-timestamp-text">6 hours ago</div>
-            </div>
+            ))}
           </div>
         </div>
 
@@ -474,54 +393,34 @@ export default function ExecutiveDashboard({ onNavigate }) {
         <div className="chart-panel-card bottom-panel-card">
           <div className="bottom-panel-header">
             <h3 className="bottom-card-title">Upcoming Reminders</h3>
-            <button className="link-view-all-btn">
+            <button className="link-view-all-btn" onClick={() => onNavigate && onNavigate('compliance')}>
               <span>View All</span>
               <ChevronRight size={14} />
             </button>
           </div>
 
           <div className="feed-items-list">
-            <div className="reminder-row-item">
-              <div className="feed-icon-circle icon-bg-blue-light">
-                <Calendar size={16} className="text-blue" />
+            {reminders.length === 0 && <div className="feed-secondary-sub">No upcoming renewals.</div>}
+            {reminders.map((item) => (
+              <div
+                key={item.id}
+                className="reminder-row-item"
+                style={{ cursor: 'pointer' }}
+                onClick={() => onNavigate && onNavigate('compliance')}
+              >
+                <div className="feed-icon-circle icon-bg-blue-light">
+                  <Calendar size={16} className="text-blue" />
+                </div>
+                <div className="reminder-date-col">{formatDay(item.date, { day: '2-digit', month: 'short', year: 'numeric' })}</div>
+                <div className="feed-text-details">
+                  <div className="feed-primary-title">{item.title}</div>
+                  <div className="feed-secondary-sub">{item.vehicle}</div>
+                </div>
+                <div className="reminder-action-arrow">
+                  <ChevronRight size={16} />
+                </div>
               </div>
-              <div className="reminder-date-col">24 Aug 2026</div>
-              <div className="feed-text-details">
-                <div className="feed-primary-title">Insurance renewal</div>
-                <div className="feed-secondary-sub">DL01AB1234, HR26CD5678</div>
-              </div>
-              <div className="reminder-action-arrow">
-                <ChevronRight size={16} />
-              </div>
-            </div>
-
-            <div className="reminder-row-item">
-              <div className="feed-icon-circle icon-bg-blue-light">
-                <Calendar size={16} className="text-blue" />
-              </div>
-              <div className="reminder-date-col">25 Aug 2026</div>
-              <div className="feed-text-details">
-                <div className="feed-primary-title">Permit renewal</div>
-                <div className="feed-secondary-sub">UP16EF9012</div>
-              </div>
-              <div className="reminder-action-arrow">
-                <ChevronRight size={16} />
-              </div>
-            </div>
-
-            <div className="reminder-row-item">
-              <div className="feed-icon-circle icon-bg-blue-light">
-                <Calendar size={16} className="text-blue" />
-              </div>
-              <div className="reminder-date-col">21 Aug 2026</div>
-              <div className="feed-text-details">
-                <div className="feed-primary-title">Service due</div>
-                <div className="feed-secondary-sub">GJ05KL3344</div>
-              </div>
-              <div className="reminder-action-arrow">
-                <ChevronRight size={16} />
-              </div>
-            </div>
+            ))}
           </div>
         </div>
       </div>
