@@ -2,10 +2,10 @@
 
 > Structural local index. Read current source before editing. Secrets are intentionally excluded.
 
-- Indexed source files: 101
-- Structural edges: 320
+- Indexed source files: 108
+- Structural edges: 337
 - Matched end-to-end flows: 0
-- Updated: 2026-12-11T07:22:08.252Z
+- Updated: 2026-12-28T05:50:02.962Z
 
 ## Routes
 - ROUTE GET / -> handler @ server/routes/assignmentRoutes.js
@@ -60,30 +60,32 @@
 - API PUT /${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)} <- src/services/api.js
 - API PUT /${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)}/status <- src/services/api.js
 - API DELETE /${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)} <- src/services/api.js
-- API GET /${API_BASE}/drivers/${encodeURIComponent(id)} <- src/services/api.js
-- API PUT /${API_BASE}/drivers/${encodeURIComponent(id)} <- src/services/api.js
+- API GET /${API_BASE}/fleet/categories <- src/services/api.js
+- API POST /${API_BASE}/fleet/categories <- src/services/api.js
 - API GET /api/v1/fleet/integration-status <- scripts/test-endpoints.js
 
 ## Dependency edges
 - IMPORT index.html -> src/main.jsx
-- IMPORT src/App.jsx -> src/components/layout/TopHeader.jsx, src/components/layout/Sidebar.jsx, src/components/dashboard/ExecutiveDashboard.jsx, src/components/fleet/FleetControlTower.jsx, src/components/drivers/DriverControlTower.jsx, src/components/vehicles/VehicleManager.jsx, src/components/rentals/BookingLeasePage.jsx, src/components/rentals/InvoicesPage.jsx
+- IMPORT src/App.jsx -> src/components/layout/TopHeader.jsx, src/components/layout/Sidebar.jsx, src/components/dashboard/ExecutiveDashboard.jsx, src/components/dashboard/RapidoDashboardPage.jsx, src/components/fleet/FleetControlTower.jsx, src/components/drivers/DriverControlTower.jsx, src/components/vehicles/VehicleManager.jsx, src/components/rentals/BookingLeasePage.jsx
 - IMPORT src/components/auth/AdminLogin.jsx -> src/services/api.js, src/components/common/Icons.jsx
 - IMPORT src/components/auth/AuthPage.jsx -> src/services/localStore.js
 - IMPORT src/components/common/AdminOptionSelect.jsx -> src/services/api.js
 - IMPORT src/components/common/DocumentOcrScannerModal.jsx -> src/components/common/Icons.jsx, src/services/api.js
 - IMPORT src/components/compliance/ComplianceMasterPage.jsx -> src/components/common/Icons.jsx, src/services/api.js, src/components/common/AdminOptionSelect.jsx
 - IMPORT src/components/dashboard/ExecutiveDashboard.jsx -> src/components/common/Icons.jsx, src/services/api.js
-- IMPORT src/components/driver-portal/DriverDashboardOverview.jsx -> src/components/common/Icons.jsx, src/services/api.js
-- IMPORT src/components/driver-portal/DriverInvoicesView.jsx -> src/components/common/Icons.jsx, src/services/api.js, src/utils/invoiceChargeLabel.js
+- IMPORT src/components/dashboard/RapidoDashboardPage.jsx -> src/components/common/Icons.jsx, src/services/api.js
+- IMPORT src/components/driver-portal/DriverDashboardOverview.jsx -> src/components/common/Icons.jsx, src/services/api.js, src/components/driver-portal/driverPortalUtils.js, src/components/driver-portal/driverPortal.css, src/components/driver-portal/driverI18n.jsx
+- IMPORT src/components/driver-portal/DriverInvoicesView.jsx -> src/components/common/Icons.jsx, src/services/api.js, src/utils/invoiceChargeLabel.js, src/components/driver-portal/driverI18n.jsx
 - IMPORT src/components/driver-portal/DriverKycLockerView.jsx -> src/components/common/Icons.jsx, src/services/api.js
+- IMPORT src/components/driver-portal/DriverLeavesView.jsx -> src/components/common/Icons.jsx, src/services/api.js, src/components/driver-portal/driverPortalUtils.js, src/components/driver-portal/driverPortal.css, src/components/driver-portal/driverI18n.jsx
 - IMPORT src/components/driver-portal/DriverPortalShell.jsx -> src/components/driver-portal/DriverSidebar.jsx, src/components/driver-portal/DriverTopHeader.jsx, src/components/driver-portal/DriverDashboardOverview.jsx, src/components/driver-portal/DriverKycLockerView.jsx, src/components/driver-portal/DriverWalletView.jsx, src/components/driver-portal/DriverVehicleView.jsx, src/components/driver-portal/DriverInvoicesView.jsx, src/components/driver-portal/DriverShiftsView.jsx
 - IMPORT src/components/driver-portal/DriverProfileHub.jsx -> src/components/common/Icons.jsx
 - IMPORT src/components/driver-portal/DriverShiftsView.jsx -> src/components/common/Icons.jsx
-- IMPORT src/components/driver-portal/DriverSidebar.jsx -> src/components/common/Icons.jsx
-- IMPORT src/components/driver-portal/DriverSupportView.jsx -> src/components/common/Icons.jsx
-- IMPORT src/components/driver-portal/DriverTopHeader.jsx -> src/components/common/Icons.jsx
-- IMPORT src/components/driver-portal/DriverVehicleView.jsx -> src/components/common/Icons.jsx
-- IMPORT src/components/driver-portal/DriverWalletView.jsx -> src/components/common/Icons.jsx, src/services/api.js
+- IMPORT src/components/driver-portal/DriverSidebar.jsx -> src/components/common/Icons.jsx, src/components/driver-portal/driverI18n.jsx
+- IMPORT src/components/driver-portal/DriverSupportView.jsx -> src/components/common/Icons.jsx, src/services/api.js, src/components/driver-portal/driverI18n.jsx
+- IMPORT src/components/driver-portal/DriverTopHeader.jsx -> src/components/common/Icons.jsx, src/components/driver-portal/driverI18n.jsx
+- IMPORT src/components/driver-portal/DriverVehicleView.jsx -> src/components/common/Icons.jsx, src/services/api.js, src/components/driver-portal/driverPortalUtils.js, src/components/driver-portal/driverPortal.css, src/components/driver-portal/driverI18n.jsx
+- IMPORT src/components/driver-portal/DriverWalletView.jsx -> src/components/common/Icons.jsx, src/services/api.js, src/components/driver-portal/driverPortalUtils.js, src/components/driver-portal/driverPortal.css, src/components/driver-portal/driverI18n.jsx
 - IMPORT src/components/drivers/AddDriverPage.jsx -> src/components/common/Icons.jsx, src/services/api.js, src/components/common/AdminOptionSelect.jsx
 - IMPORT src/components/drivers/AllDriversListPage.jsx -> src/components/common/Icons.jsx, src/services/api.js
 - IMPORT src/components/drivers/DriverControlTower.jsx -> src/components/common/Icons.jsx, src/services/api.js, src/components/drivers/DriverDetailPage.jsx, src/components/drivers/AddDriverPage.jsx, src/components/drivers/AllDriversListPage.jsx
@@ -92,7 +94,7 @@
 - IMPORT src/components/drivers/FleetLiveLocationMap.jsx -> src/components/common/Icons.jsx
 - IMPORT src/components/drivers/StatutoryCertificateViewerModal.jsx -> src/components/common/Icons.jsx, src/services/api.js
 - IMPORT src/components/escalations/EscalationChatSection.jsx -> src/components/common/Icons.jsx, src/services/api.js
-- IMPORT src/components/escalations/EscalationMasterPage.jsx -> src/components/common/Icons.jsx, src/components/common/DocumentOcrScannerModal.jsx, src/services/api.js, src/components/escalations/EscalationChatSection.jsx, src/components/common/AdminOptionSelect.jsx
+- IMPORT src/components/escalations/EscalationMasterPage.jsx -> src/components/common/Icons.jsx, src/components/common/DocumentOcrScannerModal.jsx, src/services/api.js, src/components/common/AdminOptionSelect.jsx
 - IMPORT src/components/finance/FinanceAssetFinancingPage.jsx -> src/components/common/Icons.jsx, src/services/api.js
 - IMPORT src/components/finance/FinanceComingSoonPage.jsx -> src/components/common/Icons.jsx
 - IMPORT src/components/finance/FinanceCustomerSoaPage.jsx -> src/components/common/Icons.jsx, src/services/api.js
@@ -105,8 +107,6 @@
 - IMPORT src/components/fuel/FuelMasterPage.jsx -> src/components/common/Icons.jsx, src/components/common/DocumentOcrScannerModal.jsx, src/services/api.js, src/components/common/AdminOptionSelect.jsx
 - IMPORT src/components/landing/LandingPage.jsx -> src/components/common/Icons.jsx, src/components/landing/LandingPage.css
 - IMPORT src/components/layout/Sidebar.jsx -> src/components/common/Icons.jsx
-- IMPORT src/components/layout/TopHeader.jsx -> src/components/common/Icons.jsx
-- IMPORT src/components/maintenance/MaintenanceMasterPage.jsx -> src/components/common/Icons.jsx, src/components/common/DocumentOcrScannerModal.jsx, src/services/api.js, src/components/common/AdminOptionSelect.jsx
 
 ## Database references
 - DB vite.config.js -> vite
@@ -119,42 +119,46 @@
 - DB src/components/compliance/ComplianceMasterPage.jsx -> react, backend, Wallet, driver, wallet, policy
 - DB src/components/dashboard/ExecutiveDashboard.jsx -> react
 - DB src/components/dashboard/ModuleViewer.jsx -> react
+- DB src/components/dashboard/RapidoDashboardPage.jsx -> react, live
 - DB src/components/driver-portal/DriverDashboardOverview.jsx -> react
-- DB src/components/driver-portal/DriverInvoicesView.jsx -> react, Sikhar, real, your
+- DB src/components/driver-portal/driverI18n.jsx -> react
+- DB src/components/driver-portal/DriverInvoicesView.jsx -> react, Spendable, real, your
 - DB src/components/driver-portal/DriverKycLockerView.jsx -> react
+- DB src/components/driver-portal/DriverLeavesView.jsx -> react, daily, Date
 - DB src/components/driver-portal/DriverPortalShell.jsx -> react, backend, the
+- DB src/components/driver-portal/driverPortalUtils.js -> strings
 - DB src/components/driver-portal/DriverProfileHub.jsx -> react
 - DB src/components/driver-portal/DriverShiftsView.jsx -> react
 - DB src/components/driver-portal/DriverSidebar.jsx -> react
-- DB src/components/driver-portal/DriverSupportView.jsx -> react
+- DB src/components/driver-portal/DriverSupportView.jsx -> react, Driver
 - DB src/components/driver-portal/DriverTopHeader.jsx -> react
 - DB src/components/driver-portal/DriverVehicleView.jsx -> react
-- DB src/components/driver-portal/DriverWalletView.jsx -> react
-- DB src/components/drivers/AddDriverPage.jsx -> react
-- DB src/components/drivers/AllDriversListPage.jsx -> react
-- DB src/components/drivers/DriverControlTower.jsx -> react
 
 ## Symbols
 - SYMBOL src/App.jsx: App, syncing, getInitialRoute, handlePathChange, openLogin, openLanding, navigateTo, handleHashChange, handleLoginSuccess, handleLogout
-- SYMBOL src/components/auth/AdminLogin.jsx: AdminLogin, clearMessages, handleSelectPortal, handleAdminSubmit, handleDriverLoginSubmit, handleRequestOtp, handleCheckEmailGate, handleCompleteRegistration, handlePrefillDriver, handlePrefillUnregistered
+- SYMBOL src/components/auth/AdminLogin.jsx: AdminLogin, clearMessages, handleSelectPortal, handleAdminSubmit, handleDriverLoginSubmit, handleRequestOtp, handleJumpToResetPin, handleCheckEmailGate, handleCompleteRegistration, handlePrefillDriver
 - SYMBOL src/components/auth/AuthPage.jsx: AuthPage, handleLoginSubmit, handleRegisterSubmit, setDemoAccount
 - SYMBOL src/components/common/AdminOptionSelect.jsx: AdminOptionSelect, handleChange
 - SYMBOL src/components/common/DocumentOcrScannerModal.jsx: preprocessImageForOcr, cleanIndianOcrAddress, parseIndianDocumentOcr, DocumentOcrScannerModal, clean, startCamera, stopCamera, handleSnapPhoto, handleFileChange, handleRotateSelectedImage
-- SYMBOL src/components/common/Icons.jsx: createIcon, Icon
+- SYMBOL src/components/common/Icons.jsx: createIcon, Icon, SikharLogoMark
 - SYMBOL src/components/compliance/ComplianceMasterPage.jsx: ComplianceMasterPage, showToast, handleDocVehicleChange, handleChallanVehicleChange, handleAddDocSubmit, openRenewModal, handleRenewSubmit, handleLogChallanSubmit, handlePayChallanSubmit, handleDeductWallet
 - SYMBOL src/components/dashboard/ExecutiveDashboard.jsx: ExecutiveDashboard, loadDashboard
 - SYMBOL src/components/dashboard/ModuleViewer.jsx: ModuleViewer
-- SYMBOL src/components/driver-portal/DriverDashboardOverview.jsx: DriverDashboardOverview, formatInr, handleRefreshAll, toggleCheck
-- SYMBOL src/components/driver-portal/DriverInvoicesView.jsx: DriverInvoicesView, formatInr, handleConfirmRazorpayDemo, handleDownloadInvoicePdf
+- SYMBOL src/components/dashboard/RapidoDashboardPage.jsx: formatInr, getTodayIso, DeltaPill, FleetUtilizationDonut, FulfillmentTrendChart, RapidoDashboardPage, getX, getY, triggerRefresh
+- SYMBOL src/components/driver-portal/DriverDashboardOverview.jsx: DriverDashboardOverview, handleRefreshAll, toggleCheck
+- SYMBOL src/components/driver-portal/driverI18n.jsx: DriverLangProvider, useDriverLang, setLang, t
+- SYMBOL src/components/driver-portal/DriverInvoicesView.jsx: DriverInvoicesView, formatInr, handleConfirmRazorpayDemo, handlePayFromWallet, handleDownloadInvoicePdf
 - SYMBOL src/components/driver-portal/DriverKycLockerView.jsx: isImageDoc, getDocUrl, DriverKycLockerView, handleSync, getDlAlert
-- SYMBOL src/components/driver-portal/DriverPortalShell.jsx: getDriverRouteStorageKey, getInitialDriverRoute, DriverPortalShell, refreshProfile, navigateDriverRoute, handleToggleDuty, handleUpdateDuty
+- SYMBOL src/components/driver-portal/DriverLeavesView.jsx: DriverLeavesView, countDaysBetween, handleSubmit, handleSync
+- SYMBOL src/components/driver-portal/DriverPortalShell.jsx: getDriverRouteStorageKey, getInitialDriverRoute, DriverPortalShell, DriverPortalShellInner, refreshProfile, handleFocusSync, navigateDriverRoute, handleToggleDuty
+- SYMBOL src/components/driver-portal/driverPortalUtils.js: cleanText, formatInr, formatShortDate, formatLedgerDate, parseNumericAmount, parseDealDailyRate, parseEscrowAmount, extractInvoiceRef, dedupeDriverTransactions
 - SYMBOL src/components/driver-portal/DriverProfileHub.jsx: DriverProfileHub, handleToggleDuty, getDlExpiryAlert, handleDownloadDoc
 - SYMBOL src/components/driver-portal/DriverShiftsView.jsx: DriverShiftsView
 - SYMBOL src/components/driver-portal/DriverSidebar.jsx: DriverSidebar
 - SYMBOL src/components/driver-portal/DriverSupportView.jsx: DriverSupportView, handleSubmitTicket
-- SYMBOL src/components/driver-portal/DriverTopHeader.jsx: DriverTopHeader, updateTime
-- SYMBOL src/components/driver-portal/DriverVehicleView.jsx: DriverVehicleView
-- SYMBOL src/components/driver-portal/DriverWalletView.jsx: DriverWalletView, cleanText, formatMoney, handleConfirmRazorpayDemo
+- SYMBOL src/components/driver-portal/DriverTopHeader.jsx: DriverTopHeader
+- SYMBOL src/components/driver-portal/DriverVehicleView.jsx: DriverVehicleView, mapLeaseDisplayStatus, handleSync, rank
+- SYMBOL src/components/driver-portal/DriverWalletView.jsx: DriverWalletView, handleConfirmRazorpayDemo
 - SYMBOL src/components/drivers/AddDriverPage.jsx: detectFileCategory, createEmptyFormData, AddDriverPage, formatFileSize, handleFilesSelected, handleUpdateFileCategory, handleRemoveUploadedFile, updateField, handleSendOtp, handleSubmit
 - SYMBOL src/components/drivers/AllDriversListPage.jsx: AllDriversListPage, showToast, handleDeleteDriver
 - SYMBOL src/components/drivers/DriverControlTower.jsx: DriverControlTower, triggerToast, handleSelectDriver, handleBackToTower, handleDeleteDriver, handleOpenAddDriver, handleOpenEditDriver, selectFilter, getDriverStatusDisplay
@@ -163,14 +167,10 @@
 - SYMBOL src/components/drivers/FleetLiveLocationMap.jsx: FleetLiveLocationMap, handleZoomIn, handleZoomOut
 - SYMBOL src/components/drivers/StatutoryCertificateViewerModal.jsx: AshokEmblem, SmartCardChip, SpecimenQrCode, StatutoryCertificateViewerModal, handleKeyDown, showNotice, handleCopy, handlePrint, handleDownloadSpecimen, handleUploadPhotoClick
 - SYMBOL src/components/escalations/EscalationChatSection.jsx: EscalationChatSection, handleTogglePlayVoice, handleStartRecording, handleStopRecording, handleCancelRecording, sendVoiceMessage, handleSendTextMessage
-- SYMBOL src/components/escalations/EscalationMasterPage.jsx: EscalationMasterPage, showToast, handleOcrExtracted, handleVehicleChange, handleOpenCreateModal, handleCreateSubmit, handleAddNote, handleResolveTicket, handleStatusChange, handleExport
+- SYMBOL src/components/escalations/EscalationMasterPage.jsx: EscalationMasterPage, showToast, handleOcrExtracted, handleVehicleChange, handleOpenCreateModal, handleCreateSubmit, handleResolveTicket, handleSendToMaintenance, handleAssignSwapVehicle, handleStatusChange
 - SYMBOL src/components/finance/FinanceAssetFinancingPage.jsx: money, exportAssets, Stat, FinanceAssetFinancingPage, loadData, selectPeriod
 - SYMBOL src/components/finance/FinanceComingSoonPage.jsx: FinanceComingSoonPage
 - SYMBOL src/components/finance/FinanceCustomerSoaPage.jsx: money, dateLabel, exportLedger, Stat, FinanceCustomerSoaPage, loadStatement, loadPage, handleCustomerChange, sendEmail
-- SYMBOL src/components/finance/FinancePayablesPage.jsx: money, dateLabel, exportBills, Stat, FinancePayablesPage, loadData
-- SYMBOL src/components/finance/FinanceReceivablesPage.jsx: money, shortDate, exportCustomers, Stat, FinanceReceivablesPage, loadData, openSoa
-- SYMBOL src/components/finance/FinanceStatementPage.jsx: formatMoney, formatDate, percentageChange, changeValue, StatCard, EmptyState, buildCsv, StatementTable, FinanceStatementPage, applyPeriod
-- SYMBOL src/components/finance/ManagementReportsPage.jsx: money, percent, dateLabel, csvCell, exportManagementPack, KpiCard, ReportCard, ManagementReportsPage, numberValue, applyPeriod
 
 ## Safe configuration variable names
 - CONFIG server/config/db.js: DB_HOST, DB_USER, DB_PASSWORD, DB_NAME, DB_PORT
@@ -179,5 +179,6 @@
 
 ## UI/style selectors
 - UI index.html: #root
+- UI src/components/driver-portal/driverPortal.css: .dp-page, .dp-tabular, .dp-hero, #ffffff, .dp-hero-meta, .dp-hero-eyebrow, .dp-hero-chip, #e2e8f0, .dp-hero-title, .dp-hero-sub, #cbd5e1, .dp-hero-actions, .dp-btn-duty, #f59e0b
 - UI src/components/landing/LandingPage.css: #f59e0b, #e2e8f0, #f1f5f9, #f8fafc, .landing-clean-page, #ffffff, .landing-brand, .landing-brand-mark, .landing-brand-wordmark, .clean-nav-header, .clean-nav-inner, .clean-logo-btn, .clean-nav-menu, #cbd5e1
 - UI src/index.css: #eaf2ff, #cfe0ff, #eaf9f0, #bbf0cf, #f59a23, #fff4e5, #ffe1b8, #ef3340, #fff0f1, #ffd1d4, #f3edff, #dfd0fc, #f5f8fc, #ffffff

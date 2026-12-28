@@ -2,6 +2,12 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { uniqueSuffix } from '../utils/ids.js';
+import { readJsonFile, writeJsonFile } from '../utils/jsonStore.js';
+import { getTodayDateOnly, toDateOnly } from '../utils/dates.js';
+import { matchesDriver as matchesDriverRecord, normalizePhone10 } from '../utils/driverMatch.js';
+import { withoutSecrets } from '../utils/sessions.js';
+import { findPendingItem, invoiceDue, parseRupees, reduceWalletDues, postWalletDeduction, roundMoney, summarizeInvoices, totalOutstanding } from '../utils/wallet.js';
 
 const router = express.Router();
 const __filename = fileURLToPath(import.meta.url);
@@ -11,94 +17,42 @@ const LEASES_FILE = path.join(__dirname, '../data/leases.json');
 const INVOICES_FILE = path.join(__dirname, '../data/invoices.json');
 
 function readJsonSafe(filePath, fallback) {
-  try {
-    if (!fs.existsSync(filePath)) return fallback;
-    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
-  } catch (err) {
-    console.warn(`Failed reading ${filePath}:`, err.message);
-    return fallback;
-  }
+  return readJsonFile(filePath, fallback);
 }
 
 function writeJsonSafe(filePath, data) {
-  try {
-    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf8');
-    return true;
-  } catch (err) {
-    console.error(`Failed writing ${filePath}:`, err);
-    return false;
-  }
+  return writeJsonFile(filePath, data);
 }
 
-function normalizePhone10(phone) {
-  const digits = String(phone || '').replace(/\D/g, '');
-  return digits.length >= 10 ? digits.slice(-10) : digits;
-}
 
-function matchesDriverRecord(driver, rec) {
-  if (!driver || !rec) return false;
-  const dPhone = normalizePhone10(driver.phone);
-  const rPhone = normalizePhone10(rec.driverPhone || rec.customerPhone || rec.phone);
-  if (dPhone && rPhone) {
-    return dPhone === rPhone;
-  }
-  if (rec.driverId && driver.id && rec.driverId === driver.id) {
-    return true;
-  }
-  const dName = String(driver.name || '').trim().toLowerCase();
-  const rName = String(rec.driverName || rec.customerName || rec.name || '').trim().toLowerCase();
-  return Boolean(dName && rName && dName === rName);
-}
 
 function recalculateInvoicesSummary(invoicesData) {
-  const invs = invoicesData.invoices || [];
-  invoicesData.summary = invoicesData.summary || {};
-  invoicesData.summary.totalInvoices = invs.length;
-  invoicesData.summary.totalBilled = Math.round(invs.reduce((sum, i) => sum + (Number(i.totalAmount) || 0), 0) * 100) / 100;
-  invoicesData.summary.totalCollected = Math.round(invs.reduce((sum, i) => sum + (Number(i.amountPaid) || 0), 0) * 100) / 100;
-  invoicesData.summary.totalPending = Math.round(invs.reduce((sum, i) => {
-    if (i.status === 'Waived') return sum;
-    const due = Number(i.balanceDue !== undefined ? i.balanceDue : (i.totalAmount - (i.amountPaid || 0)));
-    return sum + Math.max(0, due);
-  }, 0) * 100) / 100;
-  invoicesData.summary.paidCount = invs.filter(i => i.status === 'Paid').length;
-  invoicesData.summary.overdueCount = invs.filter(i => i.status !== 'Paid' && i.status !== 'Waived').length;
-  invoicesData.summary.partialCount = invs.filter(i => i.status === 'Partially Paid' || (i.amountPaid > 0 && i.balanceDue > 0)).length;
+  invoicesData.summary = { ...(invoicesData.summary || {}), ...summarizeInvoices(invoicesData.invoices) };
 }
 
 // Helper to read data safely
 function readDriversData() {
-  try {
-    const raw = fs.readFileSync(DATA_FILE, 'utf8');
-    return JSON.parse(raw);
-  } catch (err) {
-    console.error('Failed to read drivers data:', err);
-    return { summary: {}, actionQueue: [], drivers: [] };
-  }
+  return readJsonFile(DATA_FILE);
 }
 
 // Helper to write data safely
 function writeDriversData(data) {
-  try {
-    fs.writeFileSync(DATA_FILE, JSON.stringify(data, null, 2), 'utf8');
-    return true;
-  } catch (err) {
-    console.error('Failed to write drivers data:', err);
-    return false;
-  }
+  return writeJsonFile(DATA_FILE, data);
 }
 
 // Helper to release assigned vehicle back to available yard fleet when driver is deleted
 const FLEET_DATA_FILE = path.join(__dirname, '../data/fleet.json');
-function unassignVehicleInFleet(driverName, reg) {
+function unassignVehicleInFleet(driverName, reg, driverPhone) {
   try {
-    if (!fs.existsSync(FLEET_DATA_FILE)) return;
-    const raw = fs.readFileSync(FLEET_DATA_FILE, 'utf8');
-    const fleetData = JSON.parse(raw);
+    const fleetData = readJsonFile(FLEET_DATA_FILE, { vehicles: [] });
+    const phone = normalizePhone10(driverPhone);
     let changed = false;
     if (Array.isArray(fleetData.vehicles)) {
       fleetData.vehicles.forEach(v => {
-        if ((reg && v.registration === reg) || (driverName && v.driver === driverName)) {
+        // Two drivers can share a name, so the name only counts when the phone does not contradict it.
+        const vehiclePhone = normalizePhone10(v.driverPhone);
+        const sameDriver = driverName && v.driver === driverName && (!phone || vehiclePhone.length < 10 || vehiclePhone === phone);
+        if ((reg && v.registration === reg) || sameDriver) {
           v.driver = 'Unassigned';
           v.driverPhone = '—';
           v.driverStatus = 'Available in Yard';
@@ -109,11 +63,11 @@ function unassignVehicleInFleet(driverName, reg) {
       });
     }
     if (changed) {
-      if (fleetData.summary?.metrics) {
+      if (fleetData.summary?.metrics?.onRoad && fleetData.summary.metrics.readyToDeploy) {
         fleetData.summary.metrics.onRoad.value = fleetData.vehicles.filter(v => v.status === 'On Road' || v.status === 'Allocated').length;
         fleetData.summary.metrics.readyToDeploy.value = fleetData.vehicles.filter(v => v.status === 'Ready to Deploy').length;
       }
-      fs.writeFileSync(FLEET_DATA_FILE, JSON.stringify(fleetData, null, 2), 'utf8');
+      writeJsonFile(FLEET_DATA_FILE, fleetData);
     }
   } catch (err) {
     console.warn('Could not unassign vehicle in fleet data:', err.message);
@@ -122,8 +76,7 @@ function unassignVehicleInFleet(driverName, reg) {
 
 function syncVehicleAssignmentInFleet(driver, previousRegistration = '') {
   try {
-    if (!fs.existsSync(FLEET_DATA_FILE)) return;
-    const fleetData = JSON.parse(fs.readFileSync(FLEET_DATA_FILE, 'utf8'));
+    const fleetData = readJsonFile(FLEET_DATA_FILE, { vehicles: [] });
     const clean = value => String(value || '').toUpperCase().replace(/\s+/g, '');
     const previous = clean(previousRegistration);
     const current = clean(driver.vehicle?.registration);
@@ -149,10 +102,41 @@ function syncVehicleAssignmentInFleet(driver, previousRegistration = '') {
       }
     });
 
-    if (changed) fs.writeFileSync(FLEET_DATA_FILE, JSON.stringify(fleetData, null, 2), 'utf8');
+    if (changed) writeJsonFile(FLEET_DATA_FILE, fleetData);
   } catch (err) {
     console.warn('Could not sync vehicle assignment in fleet data:', err.message);
   }
+}
+
+function findPhoneOwner(drivers, phone, exceptDriver = null) {
+  const phone10 = normalizePhone10(phone);
+  if (phone10.length < 10) return null;
+  return (drivers || []).find(d => d !== exceptDriver && normalizePhone10(d.phone) === phone10) || null;
+}
+
+// The phone number links a driver to leases, invoices, leave, assignments and tickets.
+// When it changes, the linked records must change with it.
+function updatePhoneInLinkedRecords(oldPhone, newPhone) {
+  const old10 = normalizePhone10(oldPhone);
+  if (old10.length < 10 || old10 === normalizePhone10(newPhone)) return;
+
+  const update = (file, lists) => {
+    const data = readJsonFile(file, {});
+    let changed = false;
+    lists.forEach(list => (data[list] || []).forEach(record => {
+      ['driverPhone', 'customerPhone'].forEach(field => {
+        if (record[field] && normalizePhone10(record[field]) === old10) {
+          record[field] = newPhone;
+          changed = true;
+        }
+      });
+    }));
+    if (changed) writeJsonFile(file, data);
+  };
+  update(LEASES_FILE, ['leases', 'leaves']);
+  update(INVOICES_FILE, ['invoices']);
+  update(path.join(__dirname, '../data/assignments.json'), ['activeAssignments', 'history']);
+  update(path.join(__dirname, '../data/escalations.json'), ['tickets']);
 }
 
 // GET /api/drivers - List all drivers with query filters
@@ -234,7 +218,7 @@ router.get('/', (req, res) => {
     data: {
       summary: computedSummary,
       actionQueue: data.actionQueue,
-      drivers: list,
+      drivers: list.map(withoutSecrets),
       totalCount: allDrivers.length,
       filteredCount: list.length
     }
@@ -273,16 +257,7 @@ router.get('/wallet-health', (req, res) => {
 
   function isTransactionToday(dateStr) {
     if (!dateStr) return false;
-    const s = String(dateStr).trim().toLowerCase();
-    if (s.startsWith('today')) return true;
-    const today = new Date();
-    const day = String(today.getDate()).padStart(2, '0');
-    const monthNames = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-    const monthShort = monthNames[today.getMonth()];
-    const year = today.getFullYear();
-    if (s.includes(`${day} ${monthShort} ${year}`) || s.includes(`${today.getDate()} ${monthShort} ${year}`)) return true;
-    if (s.includes(`${year}-${String(today.getMonth() + 1).padStart(2, '0')}-${day}`)) return true;
-    return false;
+    return String(dateStr).trim().toLowerCase().startsWith('today') || toDateOnly(dateStr) === getTodayDateOnly();
   }
 
   const list = drivers.map(d => {
@@ -297,12 +272,6 @@ router.get('/wallet-health', (req, res) => {
     };
 
     const spendable = Number(w.spendableBalance !== undefined ? w.spendableBalance : (w.postedBalance || 0) - (w.activeHolds || 0));
-    const pendingLeaseIdsInWallet = new Set(
-      (Array.isArray(w.pendingLeases) ? w.pendingLeases : [])
-        .map(item => item.leaseId || item.leaseNumber)
-        .filter(Boolean)
-    );
-
     const matchingPendingInvoices = allInvoices
       .filter(inv => {
         if (inv.status === 'Paid' || inv.status === 'Waived') return false;
@@ -320,10 +289,6 @@ router.get('/wallet-health', (req, res) => {
         balanceDue: Math.round(Number(inv.balanceDue !== undefined ? inv.balanceDue : (inv.totalAmount - (inv.amountPaid || 0))) * 100) / 100,
         status: inv.status
       }));
-
-    const uncountedInvoiceDues = matchingPendingInvoices
-      .filter(inv => !(inv.leaseId && pendingLeaseIdsInWallet.has(inv.leaseId)) && !(inv.leaseNumber && pendingLeaseIdsInWallet.has(inv.leaseNumber)))
-      .reduce((sum, inv) => sum + inv.balanceDue, 0);
 
     const driverLeasesAll = allLeases.filter(l => matchesDriverRecord(d, l));
     const pendingDepositLeases = driverLeasesAll
@@ -345,7 +310,7 @@ router.get('/wallet-health', (req, res) => {
       Number(w.pendingLeaseDues || 0),
       spendable < 0 ? Math.abs(spendable) : 0
     );
-    const outstanding = Math.round((walletDues + uncountedInvoiceDues) * 100) / 100;
+    const outstanding = totalOutstanding(w, matchingPendingInvoices);
     const threshold = Number(w.lowBalanceThreshold || (outstanding > 5000 ? 2000 : outstanding > 1000 ? 1000 : 500));
 
     let statusComputed = 'Healthy';
@@ -470,7 +435,7 @@ router.get('/:id', (req, res) => {
 
   res.json({
     success: true,
-    data: driver
+    data: withoutSecrets(driver)
   });
 });
 
@@ -489,6 +454,17 @@ router.put('/:id', (req, res) => {
   const previousRegistration = driver.vehicle?.registration || '';
   const has = (field) => Object.prototype.hasOwnProperty.call(input, field);
   const clean = (value) => String(value ?? '').trim();
+  const previousPhone = driver.phone;
+
+  if (has('phone') && normalizePhone10(input.phone) !== normalizePhone10(previousPhone)) {
+    if (normalizePhone10(input.phone).length < 10) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid 10-digit mobile number.' });
+    }
+    const owner = findPhoneOwner(data.drivers, input.phone, driver);
+    if (owner) {
+      return res.status(409).json({ success: false, message: `This mobile number already belongs to ${owner.name} (${owner.id}).` });
+    }
+  }
 
   if (has('name') && clean(input.name)) driver.name = clean(input.name);
   if (has('email')) driver.email = clean(input.email).toLowerCase();
@@ -529,8 +505,8 @@ router.put('/:id', (req, res) => {
       driver.deal = {
         ...(driver.deal || {}),
         type: clean(input.rentalModel),
-        rate: agreedRate.startsWith('â‚¹') ? agreedRate : `â‚¹${agreedRate} / day`,
-        deposit: securityDeposit.startsWith('â‚¹') ? securityDeposit : `â‚¹${securityDeposit} (Secured in Escrow)`,
+        rate: agreedRate && !agreedRate.startsWith('₹') && /^[\d,.]+$/.test(agreedRate) ? `₹${agreedRate} / day` : agreedRate,
+        deposit: securityDeposit && !securityDeposit.startsWith('₹') ? `₹${securityDeposit} (Secured in Escrow)` : securityDeposit,
         frequency: clean(input.billingFrequency),
         taxRule: clean(input.taxRule),
         contractMonths: Number(input.contractMonths) || 0,
@@ -584,13 +560,14 @@ router.put('/:id', (req, res) => {
   data.summary.unassigned = data.drivers.filter(d => !d.vehicle).length;
 
   writeDriversData(data);
+  if (has('phone')) updatePhoneInLinkedRecords(previousPhone, driver.phone);
   syncVehicleAssignmentInFleet(driver, previousRegistration);
 
   return res.json({
     success: true,
     message: `Driver ${driver.name} profile updated successfully.`,
-    data: driver,
-    driver
+    data: withoutSecrets(driver),
+    driver: withoutSecrets(driver)
   });
 });
 
@@ -610,6 +587,7 @@ router.put('/:id/status', (req, res) => {
     return res.status(404).json({ success: false, message: 'Driver not found.' });
   }
 
+  data.summary = data.summary || {};
   data.drivers[index].status = status;
   if (reason) {
     data.drivers[index].shift = reason;
@@ -628,17 +606,17 @@ router.put('/:id/status', (req, res) => {
   res.json({
     success: true,
     message: `Driver status successfully updated to ${status}.`,
-    data: data.drivers[index]
+    data: withoutSecrets(data.drivers[index])
   });
 });
 
 // POST /api/drivers/:id/wallet/topup - Instant Wallet Credit / Top-Up & Outstanding Clearance
 router.post('/:id/wallet/topup', (req, res) => {
   const { id } = req.params;
-  const { amount, method = 'Admin Credit Voucher', reference = `ADM-${Date.now()}` } = req.body;
+  const { amount, method = 'Admin Credit Voucher', reference = `ADM-${Date.now()}` } = req.body || {};
 
-  const numAmount = parseFloat(amount);
-  if (!numAmount || numAmount <= 0) {
+  const numAmount = roundMoney(amount);
+  if (!Number.isFinite(numAmount) || numAmount <= 0) {
     return res.status(400).json({ success: false, message: 'Amount must be greater than zero.' });
   }
 
@@ -656,7 +634,7 @@ router.post('/:id/wallet/topup', (req, res) => {
   const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + ', ' + new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
 
   const newTopupTxn = {
-    id: `WTX-${Date.now().toString().slice(-4)}`,
+    id: `WTX-${uniqueSuffix()}`,
     date: dateStr,
     type: 'Wallet Top-up',
     amount: `+₹${numAmount.toLocaleString('en-IN')}`,
@@ -754,11 +732,11 @@ router.post('/:id/wallet/topup', (req, res) => {
         if (newBalDue <= 0) {
           inv.paidDate = new Date().toISOString();
         }
-        const txId = `WTX-FIFO-${Date.now().toString().slice(-4)}${idx}`;
-        const receiptId = `RCP-FIFO-${Date.now().toString().slice(-4)}${idx}`;
+        const txId = `WTX-FIFO-${uniqueSuffix()}${idx}`;
+        const receiptId = `RCP-FIFO-${uniqueSuffix()}${idx}`;
         inv.paymentHistory = Array.isArray(inv.paymentHistory) ? inv.paymentHistory : [];
         inv.paymentHistory.push({
-          id: `PMT-FIFO-${Date.now().toString().slice(-4)}${idx}`,
+          id: `PMT-FIFO-${uniqueSuffix()}${idx}`,
           receiptNumber: receiptId,
           date: new Date().toISOString(),
           amount: applied,
@@ -810,12 +788,7 @@ router.post('/:id/wallet/topup', (req, res) => {
           }
         } else {
           // Reduce matching pendingLease entry so FIFO stays synchronized
-          const pMatch = pendingList.find(
-            (p) =>
-              (p.invoiceNumber && p.invoiceNumber === invNo) ||
-              (inv.leaseId && p.leaseId === inv.leaseId) ||
-              (inv.leaseNumber && p.leaseNumber === inv.leaseNumber)
-          );
+          const pMatch = findPendingItem(pendingList, inv);
           if (pMatch) {
             const pDue = Number(pMatch.pendingAmount) || 0;
             const pApplied = Math.min(applied, pDue);
@@ -920,10 +893,11 @@ router.post('/:id/wallet/topup', (req, res) => {
       leasesData.summary.pendingEscrowDeposits = leaseList
         .filter((l) => l.depositStatus === 'Pending')
         .reduce((sum, l) => sum + (Number(l.depositPending ?? l.securityDeposit) || 0), 0);
-      fs.writeFileSync(LEASES_FILE, JSON.stringify(leasesData, null, 2), 'utf8');
+      writeJsonFile(LEASES_FILE, leasesData);
     }
   } catch (fifoErr) {
-    console.error('FIFO settlement warning during topup:', fifoErr);
+    // Nothing may be saved half-way: the caller gets an error and all files stay as they were.
+    throw new Error('Wallet top-up could not settle the pending invoices', { cause: fifoErr });
   }
 
   const finalSpendable = Number(driver.wallet.spendableBalance || 0);
@@ -949,9 +923,25 @@ router.post('/:id/wallet/topup', (req, res) => {
     message: totalFifoCut > 0
       ? `₹${numAmount.toLocaleString('en-IN')} credited & ₹${totalFifoCut.toLocaleString('en-IN')} auto-deducted via FIFO (${fifoEvents.join('; ')}).`
       : `₹${numAmount.toLocaleString('en-IN')} successfully credited to ${driver.name}'s wallet.`,
-    data: driver
+    data: withoutSecrets(driver)
   });
 });
+
+// A deposit invoice paid from the wallet also has to show as paid on its lease.
+function recordDepositPayments(driver, depositInvoices) {
+  const leasesData = readJsonFile(LEASES_FILE, { summary: {}, leases: [] });
+  for (const inv of depositInvoices) {
+    const lease = (leasesData.leases || []).find(
+      l => (inv.leaseId && l.id === inv.leaseId) || (inv.leaseNumber && l.leaseNumber === inv.leaseNumber)
+    );
+    if (!lease) continue;
+    lease.depositPaid = inv.amountPaid;
+    lease.depositPending = inv.balanceDue;
+    lease.depositStatus = inv.balanceDue <= 0 ? 'Held in Escrow' : 'Pending';
+    if (driver.deal && driver.deal.leaseId === lease.id) driver.deal.depositStatus = lease.depositStatus;
+  }
+  writeJsonFile(LEASES_FILE, leasesData);
+}
 
 // POST /api/drivers/:id/wallet/deduct - Deduct Money from Driver Wallet (General Charge or Pending Invoice Settlement)
 router.post('/:id/wallet/deduct', (req, res) => {
@@ -964,7 +954,7 @@ router.post('/:id/wallet/deduct', (req, res) => {
     invoiceId = ''
   } = req.body || {};
 
-  const numAmount = Math.round((parseFloat(amount) || 0) * 100) / 100;
+  const numAmount = roundMoney(amount);
   if (!numAmount || numAmount <= 0) {
     return res.status(400).json({ success: false, message: 'Deduction amount must be greater than zero.' });
   }
@@ -980,24 +970,7 @@ router.post('/:id/wallet/deduct', (req, res) => {
     driver.wallet = { postedBalance: 0, activeHolds: 0, spendableBalance: 0, outstandingDues: 0, status: 'Zero Balance', recentTransactions: [] };
   }
 
-  const prevSpendable = Number(driver.wallet.spendableBalance || 0);
-  const prevPosted = Number(driver.wallet.postedBalance !== undefined ? driver.wallet.postedBalance : prevSpendable);
-  const nextSpendable = Math.round((prevSpendable - numAmount) * 100) / 100;
-  const nextPosted = Math.round((prevPosted - numAmount) * 100) / 100;
-  const threshold = Number(driver.wallet.lowBalanceThreshold || 500);
-
-  driver.wallet.spendableBalance = nextSpendable;
-  driver.wallet.postedBalance = nextPosted;
-  if (nextSpendable < 0) {
-    driver.wallet.outstandingDues = Math.max(Number(driver.wallet.outstandingDues || 0), Math.abs(nextSpendable));
-    driver.wallet.status = 'Breached';
-  } else if (Number(driver.wallet.outstandingDues || 0) > 0) {
-    driver.wallet.status = 'Breached';
-  } else if (nextSpendable <= threshold) {
-    driver.wallet.status = 'Low Balance';
-  } else {
-    driver.wallet.status = 'Healthy';
-  }
+  const txnId = `WTX-DED-${uniqueSuffix()}`;
 
   let settledInvoiceSummary = '';
   if (invoiceId || category === 'Pending Invoice Settlement') {
@@ -1007,14 +980,18 @@ router.post('/:id/wallet/deduct', (req, res) => {
       if (inv.status === 'Paid' || inv.status === 'Waived') return false;
       const due = Number(inv.balanceDue !== undefined ? inv.balanceDue : (inv.totalAmount - (inv.amountPaid || 0)));
       if (due <= 0) return false;
-      if (invoiceId) return inv.id === invoiceId || inv.invoiceNumber === invoiceId;
-      return matchesDriverRecord(driver, inv);
+      if (!matchesDriverRecord(driver, inv)) return false;
+      return !invoiceId || inv.id === invoiceId || inv.invoiceNumber === invoiceId;
     });
+    if (invoiceId && targetInvoices.length === 0) {
+      return res.status(400).json({ success: false, message: 'This invoice has no balance due for this driver.' });
+    }
 
     const settledNums = [];
+    const paidDepositInvoices = [];
     for (const inv of targetInvoices) {
       if (remainingToApply <= 0) break;
-      const due = Number(inv.balanceDue !== undefined ? inv.balanceDue : (inv.totalAmount - (inv.amountPaid || 0)));
+      const due = invoiceDue(inv);
       const applied = Math.min(remainingToApply, due);
       const newPaid = Math.round(((Number(inv.amountPaid) || 0) + applied) * 100) / 100;
       const newDue = Math.max(0, Math.round((inv.totalAmount - newPaid) * 100) / 100);
@@ -1023,6 +1000,19 @@ router.post('/:id/wallet/deduct', (req, res) => {
       inv.status = newDue <= 0 ? 'Paid' : 'Partially Paid';
       inv.paymentMethod = 'Driver Wallet (Admin Deduct)';
       if (newDue <= 0) inv.paidDate = new Date().toISOString();
+      inv.paymentHistory = Array.isArray(inv.paymentHistory) ? inv.paymentHistory : [];
+      inv.paymentHistory.push({
+        receiptNumber: `RCP-DED-${uniqueSuffix()}`,
+        date: new Date().toISOString(),
+        amount: applied,
+        paymentMethod: 'Driver Wallet (Admin Deduct)',
+        reference: txnId,
+        balanceRemaining: newDue,
+        status: newDue <= 0 ? 'Full Settlement' : 'Partial Payment',
+        collectedBy: 'Finance / Admin Desk'
+      });
+      reduceWalletDues(driver.wallet, inv, applied);
+      if (inv.source === 'escrow-deposit') paidDepositInvoices.push(inv);
       remainingToApply = Math.round((remainingToApply - applied) * 100) / 100;
       settledNums.push(`${inv.invoiceNumber || inv.id} (₹${applied.toLocaleString('en-IN')})`);
     }
@@ -1032,25 +1022,15 @@ router.post('/:id/wallet/deduct', (req, res) => {
       writeJsonSafe(INVOICES_FILE, invoicesData);
       settledInvoiceSummary = settledNums.join(', ');
     }
+    if (paidDepositInvoices.length > 0) recordDepositPayments(driver, paidDepositInvoices);
   }
 
-  const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + ', ' + new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
   const txnType = reason.trim() || (settledInvoiceSummary ? `Wallet Deduction · ${settledInvoiceSummary}` : category);
   const methodDetail = reference.trim()
     ? `${category} (${reference.trim()})`
     : (settledInvoiceSummary ? `Applied to ${settledInvoiceSummary}` : category);
 
-  const deductTxn = {
-    id: `WTX-DED-${Date.now().toString().slice(-5)}`,
-    date: dateStr,
-    type: txnType,
-    amount: `-₹${numAmount.toLocaleString('en-IN')}.00`,
-    method: methodDetail,
-    status: 'Deducted',
-    balanceAfter: `${nextSpendable >= 0 ? '+ ' : ''}₹${nextSpendable.toLocaleString('en-IN')}.00`
-  };
-
-  driver.wallet.recentTransactions = [deductTxn, ...(driver.wallet.recentTransactions || [])];
+  postWalletDeduction(driver, { id: txnId, amount: numAmount, type: txnType, method: methodDetail });
   writeDriversData(data);
 
   res.json({
@@ -1058,7 +1038,7 @@ router.post('/:id/wallet/deduct', (req, res) => {
     message: settledInvoiceSummary
       ? `₹${numAmount.toLocaleString('en-IN')} deducted from ${driver.name}'s wallet and applied to ${settledInvoiceSummary}.`
       : `₹${numAmount.toLocaleString('en-IN')} deducted from ${driver.name}'s wallet.`,
-    data: driver
+    data: withoutSecrets(driver)
   });
 });
 
@@ -1114,6 +1094,10 @@ router.post('/', (req, res) => {
   }
 
   const data = readDriversData();
+  const phoneOwner = findPhoneOwner(data.drivers, phone);
+  if (phoneOwner) {
+    return res.status(409).json({ success: false, message: `This mobile number already belongs to ${phoneOwner.name} (${phoneOwner.id}).` });
+  }
   const maxDriverNum = (data.drivers || []).reduce((max, d) => {
     const num = parseInt(String(d.id || '').replace(/[^0-9]/g, ''), 10);
     return Number.isFinite(num) && num > max ? num : max;
@@ -1151,7 +1135,7 @@ router.post('/', (req, res) => {
     todayGross: '₹0',
     todayTrips: 0,
     wallet: (() => {
-      const parsedRate = parseInt((agreedRate || '1000').toString().replace(/[^0-9]/g, '')) || 1000;
+      const parsedRate = parseRupees(agreedRate) || 1000;
       const isCarAssigned = !!assignedVehicle && hasLease;
       const isZeroWallet = numInitial <= 0;
       const outstandingAmt = (isCarAssigned && isZeroWallet) ? parsedRate : 0;
@@ -1168,15 +1152,15 @@ router.post('/', (req, res) => {
           : (numInitial > 0 ? `Opening Balance: ₹${numInitial}` : 'Awaiting First Recharge'),
         recentTransactions: outstandingAmt > 0 ? [
           {
-            id: `WTX-DUE-${Date.now().toString().slice(-4)}`,
+            id: `WTX-DUE-${uniqueSuffix()}`,
             date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + ', 10:00 AM',
             type: 'Vehicle Rental Allocation Due',
-            amount: `-₹${outstandingAmt.toLocaleString('en-IN')}.00`,
+            amount: `-₹${outstandingAmt.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
             method: `Allocated Car: ${assignedVehicle.model} [${assignedVehicle.registration}]`,
             status: 'Outstanding Pending Payment'
           },
           {
-            id: `WTX-${Date.now().toString().slice(-4)}`,
+            id: `WTX-${uniqueSuffix()}`,
             date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + ', 10:00 AM',
             type: 'Account Created',
             amount: '₹0.00',
@@ -1185,16 +1169,16 @@ router.post('/', (req, res) => {
           }
         ] : (numInitial > 0 ? [
           {
-            id: `WTX-${Date.now().toString().slice(-4)}`,
+            id: `WTX-${uniqueSuffix()}`,
             date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + ', 10:00 AM',
             type: 'Initial Deposit',
-            amount: `+₹${numInitial.toLocaleString('en-IN')}.00`,
+            amount: `+₹${numInitial.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
             method: 'Initial Credit',
             status: 'Success'
           }
         ] : [
           {
-            id: `WTX-${Date.now().toString().slice(-4)}`,
+            id: `WTX-${uniqueSuffix()}`,
             date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + ', 10:00 AM',
             type: 'Account Created',
             amount: '₹0.00',
@@ -1302,8 +1286,8 @@ router.post('/', (req, res) => {
     })(),
     deal: hasLease ? {
       type: rentalModel,
-      rate: agreedRate.startsWith('₹') ? agreedRate : `₹${agreedRate} / day`,
-      deposit: securityDeposit.startsWith('₹') ? securityDeposit : `₹${securityDeposit} (Secured in Escrow)`,
+      rate: /^[\d,.]+$/.test(String(agreedRate)) ? `₹${agreedRate} / day` : String(agreedRate),
+      deposit: /^[\d,.]+$/.test(String(securityDeposit)) ? `₹${securityDeposit} (Secured in Escrow)` : String(securityDeposit),
       frequency: billingFrequency,
       taxRule: taxRule,
       startDate: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
@@ -1322,6 +1306,7 @@ router.post('/', (req, res) => {
     }
   };
 
+  data.summary = data.summary || {};
   data.drivers.unshift(newDriver);
   data.summary.totalDrivers = data.drivers.length;
   if (assignedVehicle) {
@@ -1333,7 +1318,7 @@ router.post('/', (req, res) => {
   res.status(201).json({
     success: true,
     message: `Driver ${newDriver.name} successfully onboarded into platform registry.`,
-    data: newDriver
+    data: withoutSecrets(newDriver)
   });
 });
 
@@ -1364,16 +1349,18 @@ router.put('/:id/vehicle', (req, res) => {
     if (!driver.wallet) {
       driver.wallet = { postedBalance: 0, spendableBalance: 0, activeHolds: 0, status: 'Zero Balance', recentTransactions: [] };
     }
-    const rentRate = parseInt((driver.deal?.rate || '').toString().replace(/[^0-9]/g, '')) || 0;
-    if (driver.deal?.type && rentRate > 0 && (driver.wallet.spendableBalance || 0) <= 0) {
+    // A driver on a lease is billed through the lease invoices, so no extra rent is charged here.
+    const rentRate = driver.deal?.leaseId ? 0 : parseRupees(driver.deal?.rate);
+    const isNewVehicle = previousRegistration !== driver.vehicle.registration;
+    if (isNewVehicle && driver.deal?.type && rentRate > 0 && (driver.wallet.spendableBalance || 0) <= 0) {
       driver.wallet.outstandingDues = (driver.wallet.outstandingDues || 0) + rentRate;
       driver.wallet.postedBalance = (driver.wallet.postedBalance || 0) - rentRate;
       driver.wallet.status = 'Pending Payment';
       const rentTxn = {
-        id: `WTX-DUE-${Date.now().toString().slice(-4)}`,
+        id: `WTX-DUE-${uniqueSuffix()}`,
         date: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + ', ' + new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
         type: 'Vehicle Rental Allocation Due',
-        amount: `-₹${rentRate.toLocaleString('en-IN')}.00`,
+        amount: `-₹${rentRate.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
         method: `Assigned Car: ${vehicleModel} [${vehicleRegistration}]`,
         status: 'Outstanding Pending Payment'
       };
@@ -1390,7 +1377,7 @@ router.put('/:id/vehicle', (req, res) => {
   res.json({
     success: true,
     message: vehicleRegistration ? `Vehicle ${vehicleRegistration} assigned to ${data.drivers[index].name}` : `Vehicle unassigned for ${data.drivers[index].name}`,
-    data: data.drivers[index]
+    data: withoutSecrets(data.drivers[index])
   });
 });
 
@@ -1420,7 +1407,7 @@ router.put('/:id/today-vehicle', (req, res) => {
     return res.json({
       success: true,
       message: `Today's vehicle reset. Driver ${driver.name} is operating regular assigned car (${driver.vehicle?.registration || 'Unassigned'}).`,
-      data: driver
+      data: withoutSecrets(driver)
     });
   }
 
@@ -1440,7 +1427,7 @@ router.put('/:id/today-vehicle', (req, res) => {
 
   driver.todayVehicle = todayObj;
   driver.temporaryAssignment = {
-    assignmentId: `ASG-TODAY-${Date.now().toString().slice(-4)}`,
+    assignmentId: `ASG-TODAY-${uniqueSuffix()}`,
     isTemporary: true,
     originalVehicle: driver.vehicle ? { ...driver.vehicle } : null,
     assignedVehicle: { registration: regUpper, model: vehicleModel, type: vehicleType },
@@ -1456,7 +1443,7 @@ router.put('/:id/today-vehicle', (req, res) => {
   res.json({
     success: true,
     message: `Vehicle ${regUpper} assigned to ${driver.name} for today!`,
-    data: driver
+    data: withoutSecrets(driver)
   });
 });
 
@@ -1478,22 +1465,16 @@ router.put('/:id/lease', (req, res) => {
     driver.coDriver = null;
     if (!driver.vehicle) driver.status = 'Ready';
 
-    try {
-      const leasesData = fs.existsSync(LEASES_FILE)
-        ? JSON.parse(fs.readFileSync(LEASES_FILE, 'utf8'))
-        : { summary: {}, leases: [] };
-      let changed = false;
-      (leasesData.leases || []).forEach(lease => {
-        if (lease.driverId === id && !['Unassigned', 'Cancelled'].includes(lease.status)) {
-          lease.status = 'Unassigned';
-          lease.unassignedAt = new Date().toISOString();
-          changed = true;
-        }
-      });
-      if (changed) fs.writeFileSync(LEASES_FILE, JSON.stringify(leasesData, null, 2), 'utf8');
-    } catch (err) {
-      console.warn('Could not update linked lease records:', err.message);
-    }
+    const leasesData = readJsonFile(LEASES_FILE, { summary: {}, leases: [] });
+    let changed = false;
+    (leasesData.leases || []).forEach(lease => {
+      if (matchesDriverRecord(driver, lease) && ['Active', 'Pending Activation'].includes(lease.status)) {
+        lease.status = 'Unassigned';
+        lease.unassignedAt = new Date().toISOString();
+        changed = true;
+      }
+    });
+    if (changed) writeJsonFile(LEASES_FILE, leasesData);
   } else {
     if (!deal || !deal.type || !deal.rate) {
       return res.status(400).json({ success: false, message: 'A lease model and rate are required when assigning a lease.' });
@@ -1510,7 +1491,7 @@ router.put('/:id/lease', (req, res) => {
   res.json({
     success: true,
     message: assigned ? `Lease assigned to ${driver.name}.` : `Lease unassigned for ${driver.name}.`,
-    data: driver
+    data: withoutSecrets(driver)
   });
 });
 
@@ -1531,6 +1512,7 @@ router.post('/:id/leave', (req, res) => {
     driver.attendance = { presentDays: 25, leaveDays: 0, punctuality: '98%' };
   }
   driver.attendance.leaveDays = (driver.attendance.leaveDays || 0) + Number(days);
+  data.summary = data.summary || {};
   data.summary.onLeave = (data.summary.onLeave || 0) + 1;
   if (data.summary.onDuty > 0) data.summary.onDuty -= 1;
 
@@ -1539,7 +1521,7 @@ router.post('/:id/leave', (req, res) => {
   res.json({
     success: true,
     message: `Leave approved for ${driver.name} (${days} day(s) - Reason: ${reason}).`,
-    data: driver
+    data: withoutSecrets(driver)
   });
 });
 
@@ -1565,30 +1547,28 @@ router.put('/:id/deal', (req, res) => {
   writeDriversData(data);
 
   // Keep the linked lease record aligned with driver-level deal edits.
-  try {
-    if (fs.existsSync(LEASES_FILE)) {
-      const leasesData = JSON.parse(fs.readFileSync(LEASES_FILE, 'utf8'));
-      const linkedLease = (leasesData.leases || []).find(lease => lease.driverId === id && lease.status !== 'Unassigned');
-      if (linkedLease) {
-        if (rate) {
-          const amount = Number(String(rate).replace(/[^0-9.]/g, '')) || linkedLease.rateAmount || 0;
-          linkedLease.rateAmount = amount;
-          linkedLease.rateDisplay = `₹${amount.toLocaleString('en-IN')} / ${linkedLease.billingFrequency || 'day'}`;
-        }
-        if (frequency) linkedLease.billingFrequency = frequency;
-        if (taxRule) linkedLease.taxPercent = Number(String(taxRule).replace(/[^0-9.]/g, '')) || linkedLease.taxPercent;
-        linkedLease.updatedAt = new Date().toISOString();
-        fs.writeFileSync(LEASES_FILE, JSON.stringify(leasesData, null, 2), 'utf8');
-      }
+  const leasesData = readJsonFile(LEASES_FILE, { leases: [] });
+  const driverLeases = (leasesData.leases || []).filter(lease => matchesDriverRecord(driver, lease));
+  const linkedLease = driverLeases.find(lease => lease.status === 'Active') || driverLeases.find(lease => lease.status === 'Pending Activation');
+  if (linkedLease) {
+    if (frequency) linkedLease.billingFrequency = frequency;
+    if (taxRule) linkedLease.taxPercent = Number(String(taxRule).replace(/[^0-9.]/g, '')) || linkedLease.taxPercent;
+    const amount = parseRupees(rate) || Number(linkedLease.rateAmount) || 0;
+    if (amount > 0) {
+      const base = roundMoney(amount / (1 + (Number(linkedLease.taxPercent) || 0) / 100));
+      linkedLease.rateAmount = amount;
+      linkedLease.baseRateAmount = base;
+      linkedLease.gstAmountPerDay = roundMoney(amount - base);
+      linkedLease.rateDisplay = `₹${amount.toLocaleString('en-IN')} / ${String(linkedLease.billingFrequency || 'day').toLowerCase()}`;
     }
-  } catch (err) {
-    console.warn('Could not sync driver deal edit to lease record:', err.message);
+    linkedLease.updatedAt = new Date().toISOString();
+    writeJsonFile(LEASES_FILE, leasesData);
   }
 
   res.json({
     success: true,
     message: `Commercial agreement terms updated for ${driver.name}.`,
-    data: driver
+    data: withoutSecrets(driver)
   });
 });
 
@@ -1739,19 +1719,19 @@ router.delete('/:id', (req, res) => {
 
   // If driver had a vehicle allocated, release vehicle back to available yard fleet
   if (deletedDriver.vehicle?.registration || deletedDriver.name) {
-    unassignVehicleInFleet(deletedDriver.name, deletedDriver.vehicle?.registration);
+    unassignVehicleInFleet(deletedDriver.name, deletedDriver.vehicle?.registration, deletedDriver.phone);
   }
 
   // Also close any active temporary or permanent assignment in assignments.json if present
   try {
     const asgPath = path.join(__dirname, '../data/assignments.json');
     if (fs.existsSync(asgPath)) {
-      const asgData = JSON.parse(fs.readFileSync(asgPath, 'utf8'));
+      const asgData = readJsonFile(asgPath);
       let asgChanged = false;
       if (Array.isArray(asgData.activeAssignments)) {
         for (let i = asgData.activeAssignments.length - 1; i >= 0; i--) {
           const asg = asgData.activeAssignments[i];
-          if (asg.driverId === id || (deletedDriver.name && asg.driverName === deletedDriver.name)) {
+          if (matchesDriverRecord(deletedDriver, asg)) {
             asg.status = 'Terminated';
             asg.returnedAt = new Date().toISOString();
             asg.returnNotes = `Driver ${deletedDriver.name} deleted by admin.`;
@@ -1763,7 +1743,7 @@ router.delete('/:id', (req, res) => {
         }
       }
       if (asgChanged) {
-        fs.writeFileSync(asgPath, JSON.stringify(asgData, null, 2), 'utf8');
+        writeJsonFile(asgPath, asgData);
       }
     }
   } catch (e) {
@@ -1785,7 +1765,7 @@ router.delete('/:id', (req, res) => {
     success: true,
     message: `Driver "${deletedDriver.name}" (${deletedDriver.id}) successfully deleted.`,
     deletedId: id,
-    driver: deletedDriver
+    driver: withoutSecrets(deletedDriver)
   });
 });
 

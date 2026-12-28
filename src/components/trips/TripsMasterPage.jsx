@@ -35,6 +35,7 @@ import {
   fetchFleetTowerApi
 } from '../../services/api';
 import AdminOptionSelect from '../common/AdminOptionSelect';
+import { parseTripStatement } from '../../utils/tripStatementCsv';
 
 function formatTripLocation(loc) {
   if (!loc) return '—';
@@ -326,62 +327,14 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
     }
   };
 
-  // Simulate Partner Batch Statement Import
-  const handleSimulateImport = async () => {
+  // Partner statement import (CSV)
+  const handleImportFile = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
     try {
-      const mockImported = [
-        {
-          partnerTripId: `RPD-${Math.floor(200000 + Math.random() * 800000)}`,
-          source: 'Rapido',
-          vehicle: 'DL01EV9988',
-          vehicleModel: 'TATA TIGOR EV XPRESS T',
-          driver: 'Raj Kumar',
-          driverPhone: '+91 98101 23456',
-          pickupLocation: 'Galleria Market, DLF Phase 4, Gurgaon',
-          dropLocation: 'DLF Cyber Park, Sector 20, Gurgaon',
-          distanceKm: 8.4,
-          grossFare: 210,
-          tollTax: 0,
-          partnerFee: 30,
-          splitType: 'Revenue Share (75/25)',
-          status: 'Completed'
-        },
-        {
-          partnerTripId: `RPD-${Math.floor(200000 + Math.random() * 800000)}`,
-          source: 'Rapido',
-          vehicle: 'HR55BC2211',
-          vehicleModel: 'TATA TIGOR EV XPRESS T',
-          driver: 'Rohit Yadav',
-          driverPhone: '+91 98103 45678',
-          pickupLocation: 'Sikanderpur Metro, MG Road, Gurgaon',
-          dropLocation: 'Ardee City, Sector 52, Gurgaon',
-          distanceKm: 7.6,
-          grossFare: 190,
-          tollTax: 0,
-          partnerFee: 25,
-          splitType: 'Revenue Share (75/25)',
-          status: 'Completed'
-        },
-        {
-          partnerTripId: `UBR-${Math.floor(200000 + Math.random() * 800000)}`,
-          source: 'Uber',
-          vehicle: 'UP16HT7788',
-          vehicleModel: 'TATA TIGOR EV XPRESS T',
-          driver: 'Vikram Singh',
-          driverPhone: '+91 98105 67890',
-          pickupLocation: 'Sector 18 Atta Market, Noida',
-          dropLocation: 'Akshardham Temple, New Delhi',
-          distanceKm: 9.8,
-          grossFare: 260,
-          tollTax: 0,
-          partnerFee: 45,
-          splitType: 'Revenue Share (75/25)',
-          status: 'Completed'
-        }
-      ];
-
-      const res = await importTripsApi(mockImported);
-      showToast(res.message || 'Statement batch reconciled and imported!');
+      const res = await importTripsApi(parseTripStatement(await file.text()));
+      showToast(res.message || 'Statement imported.');
       setIsImportModalOpen(false);
       loadTrips();
     } catch (err) {
@@ -1270,13 +1223,13 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
               <div style={{ fontSize: '12px', color: '#64748b', maxWidth: '400px', margin: '4px auto 18px', lineHeight: 1.5 }}>
                 Parses partner driver IDs, trip distance, gross revenue, deductions, and calculates 75/25 entitlements automatically.
               </div>
-              <button
-                type="button"
-                className="btn primary"
-                onClick={handleSimulateImport}
-              >
-                Load Sample Rapido Statement &amp; Reconcile (3 Trips)
-              </button>
+              <label className="btn primary" style={{ cursor: 'pointer' }}>
+                Choose CSV statement
+                <input type="file" accept=".csv,text/csv" onChange={handleImportFile} style={{ display: 'none' }} />
+              </label>
+              <div style={{ fontSize: '12px', color: '#64748b', marginTop: '10px' }}>
+                Needed columns: Vehicle, Driver, Gross Fare. Optional: Trip ID, Phone, Source, Pickup, Drop, Start Time, End Time, Distance, Toll, Partner Fee, Status.
+              </div>
             </div>
 
             <div className="modal-foot" style={{ marginTop: '20px' }}>

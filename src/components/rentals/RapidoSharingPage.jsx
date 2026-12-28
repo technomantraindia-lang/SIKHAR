@@ -4,6 +4,7 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  Download,
   Eye,
   FilePlus2,
   IndianRupee,
@@ -19,6 +20,7 @@ import {
   fetchRapidoSharingApi,
   generateRapidoSharingInvoiceApi
 } from '../../services/api';
+import { exportToExcelSheet } from '../../utils/exportExcel';
 
 const getLocalToday = () => {
   const now = new Date();
@@ -187,6 +189,50 @@ export default function RapidoSharingPage({ onNavigate }) {
     [allDrivers, selectedDriverKey]
   );
 
+  const handleExportDailyExcel = () => {
+    if (!filteredDrivers.length) {
+      setToast({ type: 'error', text: `No driver records to export for ${selectedDate}.` });
+      return;
+    }
+    const exportDate = data.date || selectedDate;
+    exportToExcelSheet({
+      fileName: `Sikhar_Rapido_Daily_Status_${exportDate}.xls`,
+      sheetName: `Rapido ${exportDate}`,
+      columns: [
+        { label: 'Date', value: () => exportDate },
+        { label: 'Driver Name', value: (r) => r.driverName || 'Unassigned' },
+        { label: 'Phone', value: (r) => r.driverPhone || '' },
+        { label: 'Vehicle Number', value: (r) => r.vehicleRegistration || '' },
+        { label: 'Agreement Type', value: (r) => (r.leaseNumber ? 'Lease' : 'Rapido Sharing') },
+        { label: 'Lease ID', value: (r) => r.leaseNumber || '-' },
+        { label: 'Completed Trips', type: 'number', value: (r) => Number(r.tripCount || 0) },
+        { label: 'Distance (km)', type: 'number', value: (r) => Number(r.totalKm || 0) },
+        { label: 'Login Hours', value: (r) => r.loginHoursLabel || '-' },
+        { label: 'Gross Fare (₹)', type: 'number', value: (r) => Number(r.grossEarnings || 0) },
+        { label: 'Driver Share (%)', type: 'number', value: (r) => Number(r.driverSharePercent ?? 20) },
+        { label: 'Driver Share (₹)', type: 'number', value: (r) => Number(r.driverShare || 0) },
+        { label: 'Sikhar Share (%)', type: 'number', value: (r) => Number(r.sikharSharePercent ?? 80) },
+        { label: 'Sikhar Share (₹)', type: 'number', value: (r) => Number(r.sikharShare || 0) },
+        { label: 'Applied Slab', value: (r) => r.appliedSlab?.label || '-' },
+        {
+          label: 'Invoice Status',
+          value: (r) =>
+            r.existingInvoice
+              ? r.existingInvoice.status || 'Pending'
+              : Number(r.sikharShare || 0) > 0
+              ? 'Ready to Bill'
+              : 'No Trips'
+        },
+        { label: 'Invoice Number', value: (r) => r.existingInvoice?.invoiceNumber || '-' }
+      ],
+      rows: filteredDrivers
+    });
+    setToast({
+      type: 'success',
+      text: `Downloaded Excel report (${filteredDrivers.length} driver rows) for ${exportDate}.`
+    });
+  };
+
   const totals = data.totals || {};
 
   const isTodaySelected = selectedDate === getLocalToday();
@@ -353,6 +399,30 @@ export default function RapidoSharingPage({ onNavigate }) {
               <span>{bulkGenerating ? 'Generating...' : `Generate All Pending (${pendingRows.length})`}</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={handleExportDailyExcel}
+            disabled={loading || filteredDrivers.length === 0}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '8px 13px',
+              borderRadius: '8px',
+              border: '1px solid #bbf7d0',
+              background: '#f0fdf4',
+              color: '#15803d',
+              fontSize: '12.5px',
+              fontWeight: 700,
+              cursor: loading || filteredDrivers.length === 0 ? 'not-allowed' : 'pointer',
+              opacity: loading || filteredDrivers.length === 0 ? 0.6 : 1
+            }}
+            title={`Download ${selectedDate} Rapido driver status as Excel (.xls)`}
+          >
+            <Download size={14} />
+            <span>Download Excel</span>
+          </button>
 
           <button
             type="button"

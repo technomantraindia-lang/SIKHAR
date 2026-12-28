@@ -1,6 +1,6 @@
-import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { readJsonCached } from './jsonStore.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -47,13 +47,8 @@ export function computeDistanceKm(estimatedDistance, existingDistanceKm) {
 }
 
 function readJsonList(filename, rootKey) {
-  try {
-    const raw = fs.readFileSync(path.join(DATA_DIR, filename), 'utf8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.[rootKey]) ? parsed[rootKey] : []);
-  } catch {
-    return [];
-  }
+  const parsed = readJsonCached(path.join(DATA_DIR, filename), {});
+  return Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.[rootKey]) ? parsed[rootKey] : []);
 }
 
 /**

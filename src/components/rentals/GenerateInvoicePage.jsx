@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Info
 } from '../common/Icons';
+import { istDateOnly } from '../../utils/istDate';
 import sikharLogo from '../../assets/image copy 4.png';
 import {
   createInvoiceApi,
@@ -42,8 +43,8 @@ export default function GenerateInvoicePage({ onBackToInvoices, onBackToDashboar
 
   // Billing & Financial Fields
   const [billingPeriodType, setBillingPeriodType] = useState('Daily'); // 'Daily' | 'Weekly' | 'Custom'
-  const [invoiceDate, setInvoiceDate] = useState(new Date().toISOString().split('T')[0]);
-  const [dueDate, setDueDate] = useState(new Date().toISOString().split('T')[0]);
+  const [invoiceDate, setInvoiceDate] = useState(() => istDateOnly());
+  const [dueDate, setDueDate] = useState(() => istDateOnly());
   const [periodLabel, setPeriodLabel] = useState(
     new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
   );

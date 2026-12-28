@@ -1,7 +1,11 @@
 import express from 'express';
-import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { getTodayDateOnly } from '../utils/dates.js';
+import { matchesDriver } from '../utils/driverMatch.js';
+import { nextSequence, uniqueSuffix } from '../utils/ids.js';
+import { readJsonFile, writeJsonFile } from '../utils/jsonStore.js';
+import { createTicket } from '../utils/tickets.js';
 import {
   calculateTripKpis,
   classifyTripStatus,
@@ -14,21 +18,21 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const tripsDataPath = path.join(__dirname, '../data/trips.json');
 const escalationsDataPath = path.join(__dirname, '../data/escalations.json');
+const driversDataPath = path.join(__dirname, '../data/drivers.json');
+
+function nextTripId(trips) {
+  const sequence = nextSequence(trips.map(t => t.id), /^TRP-\d{4}-\d{2}-(\d+)$/);
+  return `TRP-${getTodayDateOnly().slice(0, 7)}-${String(sequence).padStart(4, '0')}`;
+}
 
 // Helper to read data safely
 function getTripsData() {
-  try {
-    const raw = fs.readFileSync(tripsDataPath, 'utf-8');
-    return JSON.parse(raw);
-  } catch (err) {
-    console.error('Error reading trips.json:', err.message);
-    return { kpis: {}, trips: [] };
-  }
+  return readJsonFile(tripsDataPath, { kpis: {}, trips: [] });
 }
 
 // Helper to write data safely
 function saveTripsData(data) {
-  fs.writeFileSync(tripsDataPath, JSON.stringify(data, null, 2), 'utf-8');
+  writeJsonFile(tripsDataPath, data);
 }
 
 // Helper to recalculate KPIs
@@ -133,8 +137,7 @@ router.post('/', (req, res) => {
       return res.status(400).json({ success: false, message: 'Vehicle and Driver are required' });
     }
 
-    const nextIdx = (data.trips.length + 1).toString().padStart(4, '0');
-    const newId = `TRP-2026-08-${nextIdx}`;
+    const newId = nextTripId(data.trips);
 
     const grossFare = Number(body.grossFare) || 0;
     const tollTax = Number(body.tollTax) || 0;
@@ -155,12 +158,12 @@ router.post('/', (req, res) => {
 
     const newTrip = {
       id: newId,
-      partnerTripId: body.partnerTripId || `DIR-${Math.floor(100000 + Math.random() * 900000)}`,
+      partnerTripId: body.partnerTripId || `DIR-${uniqueSuffix()}`,
       source: body.source || 'Direct / Sikhar',
       vehicle: (body.vehicle || '').toUpperCase().trim(),
       vehicleModel: body.vehicleModel || 'TATA TIGOR EV XPRESS T',
-      driver: body.driver.trim(),
-      driverPhone: body.driverPhone || '+91 98101 00000',
+      driver: String(body.driver).trim(),
+      driverPhone: body.driverPhone || '',
       pickupLocation: body.pickupLocation || 'Sikhar Hub Central Yard, Gurgaon',
       dropLocation: body.dropLocation || 'Cyber Hub, DLF Phase 2, Gurgaon',
       startTime: body.startTime || new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }),
@@ -215,26 +218,33 @@ router.post('/import', (req, res) => {
     }
 
     let addedCount = 0;
+    let skippedCount = 0;
+    const knownPartnerIds = new Set(data.trips.map(t => t.partnerTripId).filter(Boolean));
     const nowStr = new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
 
-    importedList.forEach((item, index) => {
-      const nextIdx = (data.trips.length + index + 1).toString().padStart(4, '0');
-      const grossFare = Number(item.grossFare) || 300;
+    importedList.forEach((item) => {
+      // Rows without a vehicle, driver or fare cannot be billed, and a statement may be imported twice.
+      if (!item?.vehicle || !item.driver || !(Number(item.grossFare) > 0) || knownPartnerIds.has(item.partnerTripId)) {
+        skippedCount++;
+        return;
+      }
+      if (item.partnerTripId) knownPartnerIds.add(item.partnerTripId);
+      const grossFare = Number(item.grossFare);
       const tollTax = Number(item.tollTax) || 0;
-      const partnerFee = Number(item.partnerFee) || 50;
+      const partnerFee = Number(item.partnerFee) || 0;
       const netFare = Math.max(0, grossFare - tollTax - partnerFee);
       const splitType = item.splitType || 'Revenue Share (75/25)';
       const driverShare = splitType === 'Revenue Share (75/25)' ? Number((netFare * 0.75).toFixed(2)) : netFare;
       const sikharShare = splitType === 'Revenue Share (75/25)' ? Number((netFare * 0.25).toFixed(2)) : 0;
 
       const formatted = {
-        id: `TRP-2026-08-${nextIdx}`,
-        partnerTripId: item.partnerTripId || `RPD-${Math.floor(100000 + Math.random() * 900000)}`,
+        id: nextTripId(data.trips),
+        partnerTripId: item.partnerTripId || `RPD-${uniqueSuffix()}`,
         source: item.source || 'Rapido',
-        vehicle: (item.vehicle || 'DL01EV9988').toUpperCase(),
+        vehicle: String(item.vehicle).toUpperCase().trim(),
         vehicleModel: item.vehicleModel || 'TATA TIGOR EV XPRESS T',
-        driver: item.driver || 'Raj Kumar',
-        driverPhone: item.driverPhone || '+91 98101 23456',
+        driver: String(item.driver).trim(),
+        driverPhone: item.driverPhone || '',
         pickupLocation: item.pickupLocation || 'Cyber City, Gurgaon',
         dropLocation: item.dropLocation || 'Aerocity, New Delhi',
         startTime: item.startTime || nowStr,
@@ -271,7 +281,7 @@ router.post('/import', (req, res) => {
 
     res.json({
       success: true,
-      message: `Successfully imported and reconciled ${addedCount} partner trips.`,
+      message: `Successfully imported and reconciled ${addedCount} partner trips.${skippedCount ? ` ${skippedCount} skipped (already imported or missing vehicle, driver or fare).` : ''}`,
       kpis: data.kpis
     });
   } catch (err) {
@@ -296,7 +306,7 @@ router.patch('/:id/status', (req, res) => {
       trip.status = status;
       if (status === 'Completed' && (trip.endTime === '—' || !trip.endTime)) {
         trip.endTime = new Date().toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' });
-        trip.duration = trip.duration.replace('In Transit', '').replace(/[()]/g, '').trim() || '35m';
+        trip.duration = String(trip.duration || '').replace('In Transit', '').replace(/[()]/g, '').trim() || '35m';
       }
     }
 
@@ -334,43 +344,24 @@ router.post('/:id/escalate', (req, res) => {
 
     const { category, problem, priority } = req.body;
 
-    // Read escalations
-    let escData = { tickets: [] };
-    try {
-      escData = JSON.parse(fs.readFileSync(escalationsDataPath, 'utf-8'));
-    } catch {
-      // fallback
-    }
-
-    const newTicketId = `ESC-${1000 + escData.tickets.length + 1}`;
-    const newEscalation = {
-      id: newTicketId,
-      driver: trip.driver,
+    const escData = readJsonFile(escalationsDataPath, { categories: [], tickets: [] });
+    const drivers = readJsonFile(driversDataPath, { drivers: [] }).drivers || [];
+    const newTicketId = createTicket(escData, {
+      driver: trip.driver || 'Unknown driver',
+      driverId: drivers.find(d => matchesDriver(d, { driverPhone: trip.driverPhone, driver: trip.driver }))?.id,
       driverPhone: trip.driverPhone,
-      vehicle: trip.vehicle,
+      vehicle: trip.vehicle || trip.vehicleNumber,
       vehicleModel: trip.vehicleModel,
       category: category || 'Payment / Earnings',
       priority: priority || 'P2',
-      status: 'Open',
-      owner: 'Auto Assign',
       team: 'Driver Support',
-      slaMinutesTotal: priority === 'P1' ? 60 : 240,
-      slaRemaining: priority === 'P1' ? '58m remaining' : '3h 55m remaining',
-      slaBreached: false,
       problem: problem || `Disputed fare and settlement for Trip ${trip.id} (${trip.partnerTripId}). Pickup: ${trip.pickupLocation} → Drop: ${trip.dropLocation}.`,
       impact: 'Driver wallet settlement on hold pending dispute resolution.',
-      location: trip.pickupLocation,
-      history: [
-        {
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          author: 'System (Trips Control Tower)',
-          text: `Escalation raised directly from Trip Record ${trip.id}. Status changed to Disputed.`
-        }
-      ]
-    };
-
-    escData.tickets.unshift(newEscalation);
-    fs.writeFileSync(escalationsDataPath, JSON.stringify(escData, null, 2), 'utf-8');
+      location: String(trip.pickupLocation || ''),
+      source: 'Trips Control Tower',
+      linkedRecords: { trip: trip.id }
+    }).id;
+    writeJsonFile(escalationsDataPath, escData);
 
     // Update trip status
     trip.status = 'Disputed';

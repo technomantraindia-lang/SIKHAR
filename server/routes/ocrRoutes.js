@@ -1,6 +1,7 @@
 import express from 'express';
 
 const router = express.Router();
+const GEMINI_MODEL = process.env.GEMINI_MODEL || 'gemini-3.8-flash';
 
 /**
  * Clean and extract base64 data and mime type from data URL
@@ -101,8 +102,7 @@ Return ONLY a valid JSON object matching this exact structure:
   "policeVerification": "Verified (Clear)"
 }`;
 
-    // Call Google Gemini API (gemini-1.5-flash or gemini-2.0-flash)
-    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${apiKey.trim()}`;
+    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 
     const requestPayload = {
       contents: [
@@ -127,7 +127,8 @@ Return ONLY a valid JSON object matching this exact structure:
     const response = await fetch(geminiUrl, {
       method: 'POST',
       headers: {
-        'Content-Type': 'application/json'
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey.trim()
       },
       body: JSON.stringify(requestPayload)
     });
@@ -135,10 +136,11 @@ Return ONLY a valid JSON object matching this exact structure:
     if (!response.ok) {
       const errText = await response.text();
       console.error('Gemini API Error Response:', response.status, errText);
-      return res.status(response.status).json({
+      // Not the status itself: a 401 from Google must not sign the admin out.
+      return res.status(502).json({
         success: false,
         error: 'GEMINI_API_ERROR',
-        message: `Gemini API returned status ${response.status}: ${errText}`
+        message: `The document scanning service returned an error (${response.status}).`
       });
     }
 
@@ -198,7 +200,7 @@ Return ONLY a valid JSON object matching this exact structure:
 
     return res.json({
       success: true,
-      engine: 'Google Gemini 1.5 Flash Vision',
+      engine: `Google Gemini Vision (${GEMINI_MODEL})`,
       data: parsedResult
     });
   } catch (err) {
@@ -219,7 +221,7 @@ router.get('/status', (req, res) => {
   const isConfigured = !!(apiKey && apiKey.trim() !== '' && !apiKey.includes('YOUR_KEY'));
   res.json({
     configured: isConfigured,
-    model: 'gemini-1.5-flash',
+    model: GEMINI_MODEL,
     engine: 'Google Multimodal Vision AI'
   });
 });

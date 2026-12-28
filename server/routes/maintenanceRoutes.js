@@ -1,27 +1,45 @@
 import express from 'express';
-import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { nextSequence, uniqueSuffix } from '../utils/ids.js';
+import { findVehicle, normalizePlate } from '../utils/plates.js';
+import { readJsonFile, writeJsonFile } from '../utils/jsonStore.js';
 
 const router = express.Router();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const maintDataPath = path.join(__dirname, '../data/maintenance.json');
+const fleetDataPath = path.join(__dirname, '../data/fleet.json');
+const escalationsDataPath = path.join(__dirname, '../data/escalations.json');
+
+// Puts a repaired vehicle back into service. An open ticket keeps its vehicle locked until it is resolved.
+function returnVehicleToService(job) {
+  const plate = normalizePlate(job.vehicle);
+  const tickets = readJsonFile(escalationsDataPath, { tickets: [] }).tickets || [];
+  const locked = tickets.some(t =>
+    t.maintenanceState?.active && !['Resolved', 'Closed'].includes(t.status) && normalizePlate(t.vehicle) === plate
+  );
+  if (locked) return;
+
+  const fleetData = readJsonFile(fleetDataPath, { vehicles: [] });
+  const vehicle = findVehicle(fleetData.vehicles, plate);
+  if (!vehicle || !['at workshop', 'in maintenance', 'breakdown'].includes(String(vehicle.status || '').toLowerCase())) return;
+  const hasDriver = vehicle.driver && vehicle.driver !== 'Unassigned';
+  vehicle.status = hasDriver ? 'On Road' : 'Ready to Deploy';
+  vehicle.nextAction = hasDriver ? 'Operating normally' : 'Put on Road';
+  vehicle.actionType = hasDriver ? 'NORMAL' : 'PUT_ON_ROAD';
+  vehicle.since = 'Released from maintenance';
+  writeJsonFile(fleetDataPath, fleetData);
+}
 
 // Helper to read data safely
 function getMaintenanceData() {
-  try {
-    const raw = fs.readFileSync(maintDataPath, 'utf-8');
-    return JSON.parse(raw);
-  } catch (err) {
-    console.error('Error reading maintenance.json:', err.message);
-    return { kpis: {}, stages: [], jobCards: [] };
-  }
+  return readJsonFile(maintDataPath);
 }
 
 // Helper to write data safely
 function saveMaintenanceData(data) {
-  fs.writeFileSync(maintDataPath, JSON.stringify(data, null, 2), 'utf-8');
+  writeJsonFile(maintDataPath, data);
 }
 
 // Recalculate KPIs based on current job cards
@@ -43,7 +61,7 @@ function updateMaintKpis(data) {
     openJobCards: openJobCardsCount,
     atWorkshop: atWorkshopCount,
     billsPending: billsPendingCount,
-    paymentsDue: pendingPaymentsSum || 48650,
+    paymentsDue: pendingPaymentsSum,
     readyToDeploy: readyCount
   };
 }
@@ -126,13 +144,13 @@ router.post('/job-cards', (req, res) => {
       return res.status(400).json({ success: false, message: 'Vehicle registration is required' });
     }
 
-    const nextId = `JC-2026-${(100 + data.jobCards.length + 1).toString().padStart(5, '0')}`;
+    const nextId = `JC-${new Date().getFullYear()}-${String(nextSequence(data.jobCards.map(c => c.id), /^JC-\d{4}-(\d+)$/, 100)).padStart(5, '0')}`;
     const newJob = {
       id: nextId,
       vehicle: (body.vehicle || '').toUpperCase().trim(),
       vehicleModel: body.vehicleModel || 'TATA TIGOR EV XPRESS T',
-      driver: body.driver || 'Assigned Driver',
-      driverPhone: body.driverPhone || '+91 98101 00000',
+      driver: body.driver || 'Unassigned',
+      driverPhone: body.driverPhone || '',
       stageIndex: 2,
       stageKey: 'job-card',
       stageName: 'Job Card',
@@ -194,7 +212,10 @@ router.patch('/:id/advance-stage', (req, res) => {
     }
 
     const { targetStageIndex, notes, checklistUpdates } = req.body;
-    const stageIdx = targetStageIndex || Math.min(10, job.stageIndex + 1);
+    const stageIdx = Number(targetStageIndex) || Math.min(10, job.stageIndex + 1);
+    if (!Number.isInteger(stageIdx) || stageIdx < 1 || stageIdx > 10) {
+      return res.status(400).json({ success: false, message: 'Stage must be between 1 and 10.' });
+    }
 
     const stageObj = data.stages.find(s => s.index === stageIdx) || {
       name: `Stage ${stageIdx}`,
@@ -227,6 +248,7 @@ router.patch('/:id/advance-stage', (req, res) => {
 
     updateMaintKpis(data);
     saveMaintenanceData(data);
+    if (stageIdx === 10) returnVehicleToService(job);
 
     res.json({
       success: true,
@@ -293,6 +315,7 @@ router.post('/:id/qc', (req, res) => {
 
     const { testDrivePassed, technician, completedOdo, qcNotes } = req.body;
 
+    job.checklist = job.checklist || {};
     job.checklist.testDriveDone = true;
     job.checklist.qcPassed = testDrivePassed !== false;
     job.technician = technician || 'Lead Technician';
@@ -340,13 +363,14 @@ router.post('/:id/bill', (req, res) => {
     const variance = actualBilled - estTotal;
 
     job.bill = {
-      invoiceNo: invoiceNo || `VND/INV/${Math.floor(1000 + Math.random() * 9000)}`,
+      invoiceNo: invoiceNo || `VND/INV/${uniqueSuffix()}`,
       invoiceDate: invoiceDate || new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
       billedAmount: actualBilled,
       variance: variance,
       matched: Math.abs(variance) <= 50
     };
 
+    job.checklist = job.checklist || {};
     job.checklist.billVerified = true;
     job.stageIndex = 8; // Vendor Payment
     job.stageKey = 'payment';
@@ -379,11 +403,12 @@ router.post('/:id/payment', (req, res) => {
 
     job.payment = {
       method: method || 'Bank Transfer / NEFT',
-      utr: utr || `UTR-${Date.now().toString().slice(-8)}`,
+      utr: utr || `UTR-${uniqueSuffix()}`,
       amount: Number(amount) || (job.bill ? job.bill.billedAmount : 0),
       date: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
     };
 
+    job.checklist = job.checklist || {};
     job.checklist.paymentDone = true;
     job.stageIndex = 9; // Job Card Closure
     job.stageKey = 'closure';
@@ -423,6 +448,7 @@ router.post('/:id/release', (req, res) => {
 
     updateMaintKpis(data);
     saveMaintenanceData(data);
+    returnVehicleToService(job);
 
     res.json({
       success: true,

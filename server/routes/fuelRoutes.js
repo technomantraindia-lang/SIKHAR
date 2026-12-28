@@ -1,7 +1,8 @@
 import express from 'express';
-import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { nextSequence, uniqueSuffix } from '../utils/ids.js';
+import { readJsonFile, writeJsonFile } from '../utils/jsonStore.js';
 
 const router = express.Router();
 const __filename = fileURLToPath(import.meta.url);
@@ -10,18 +11,12 @@ const fuelDataPath = path.join(__dirname, '../data/fuel.json');
 
 // Helper to read data safely
 function getFuelData() {
-  try {
-    const raw = fs.readFileSync(fuelDataPath, 'utf-8');
-    return JSON.parse(raw);
-  } catch (err) {
-    console.error('Error reading fuel.json:', err.message);
-    return { kpis: {}, chargingSessions: [], fuelLogs: [], partnerStations: [] };
-  }
+  return readJsonFile(fuelDataPath);
 }
 
 // Helper to save data safely
 function saveFuelData(data) {
-  fs.writeFileSync(fuelDataPath, JSON.stringify(data, null, 2), 'utf-8');
+  writeJsonFile(fuelDataPath, data);
 }
 
 // Recalculate KPIs based on current charging and fuel logs
@@ -112,9 +107,10 @@ router.post('/session/start', (req, res) => {
       return res.status(400).json({ success: false, message: 'Vehicle and Driver are required to initiate charging.' });
     }
 
-    const sessionCount = (data.chargingSessions || []).length + 1;
+    data.chargingSessions = data.chargingSessions || [];
+    const sequence = nextSequence(data.chargingSessions.map(s => s.id), /^CHG-\d{4}-(\d+)$/, 410);
     const newSession = {
-      id: `CHG-2026-00${410 + sessionCount}`,
+      id: `CHG-${new Date().getFullYear()}-${String(sequence).padStart(5, '0')}`,
       vehicle,
       driver,
       stationName: stationName || 'Sikhar Fleet Central Depot',
@@ -197,14 +193,21 @@ router.post('/session/:id/settle', (req, res) => {
       return res.status(404).json({ success: false, message: 'Charging session not found.' });
     }
 
-    const actualCost = session.currentCost || 340.5;
-    const holdAmount = session.walletHold || 800;
+    if (session.status !== 'Completed') {
+      return res.status(400).json({
+        success: false,
+        message: session.status === 'Settled' ? 'This session is already settled.' : 'Stop the charging session before settling it.'
+      });
+    }
+
+    const actualCost = Number(session.currentCost) || 0;
+    const holdAmount = Number(session.walletHold) || 0;
     const released = Math.max(0, holdAmount - actualCost);
 
     session.status = 'Settled';
     session.settledAmount = actualCost;
     session.releasedReservation = Number(released.toFixed(2));
-    session.cdrReference = `CDR-${Math.floor(100000 + Math.random() * 900000)}`;
+    session.cdrReference = `CDR-${uniqueSuffix()}`;
     session.notes = (session.notes ? session.notes + ' ' : '') + `Settled: ₹${actualCost} deducted, ₹${released.toFixed(2)} released.`;
 
     updateFuelKpis(data);
@@ -234,15 +237,19 @@ router.post('/log', (req, res) => {
 
     const qty = Number(quantityKg);
     const rate = Number(ratePerKg);
+    if (!(qty > 0) || !(rate > 0)) {
+      return res.status(400).json({ success: false, message: 'Quantity and rate must be greater than zero.' });
+    }
     const total = Number((qty * rate).toFixed(2));
     const currOdo = Number(odometer) || 50000;
     const prevOdo = Number(previousOdometer) || currOdo - 220;
     const dist = Math.max(1, currOdo - prevOdo);
     const efficiency = Number((dist / qty).toFixed(2));
 
-    const logCount = (data.fuelLogs || []).length + 1;
+    data.fuelLogs = data.fuelLogs || [];
+    const sequence = nextSequence(data.fuelLogs.map(l => l.id), /^CNG-\d{4}-(\d+)$/, 890);
     const newLog = {
-      id: `CNG-2026-00${890 + logCount}`,
+      id: `CNG-${new Date().getFullYear()}-${String(sequence).padStart(5, '0')}`,
       vehicle,
       driver,
       fuelType: fuelType || 'CNG',

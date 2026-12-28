@@ -25,12 +25,18 @@ export function getDbConfig() {
 }
 
 let pool = null;
+let poolConfigKey = '';
 let isConnected = false;
 
 function initPool() {
   const cfg = getDbConfig();
+  const configKey = JSON.stringify(cfg);
+  if (pool && configKey === poolConfigKey) return pool;
+  const previousPool = pool;
   try {
     pool = mysql.createPool(cfg);
+    poolConfigKey = configKey;
+    previousPool?.end().catch(() => {});
   } catch (err) {
     console.error('⚠️ Could not initialize MySQL pool:', err.message);
   }
@@ -93,6 +99,25 @@ export async function query(sql, params = []) {
   return results;
 }
 
+/**
+ * Run several statements so that either all of them are saved or none are.
+ */
+export async function withTransaction(work) {
+  if (!pool) throw new Error('Database pool not ready');
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const result = await work(async (sql, params = []) => (await connection.execute(sql, params))[0]);
+    await connection.commit();
+    return result;
+  } catch (error) {
+    await connection.rollback().catch(() => {});
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
 export function getDbStatus() {
   const cfg = getDbConfig();
   return {
@@ -102,5 +127,3 @@ export function getDbStatus() {
     host: cfg.host
   };
 }
-
-export default pool;

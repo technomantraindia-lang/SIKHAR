@@ -599,7 +599,6 @@ export default function StatutoryCertificateViewerModal({
             ) : (
               <span style={{
                 fontSize: '11.5px',
-                color: '#64748b',
                 background: '#e0f2fe',
                 color: '#0284c7',
                 padding: '4px 10px',

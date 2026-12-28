@@ -2,6 +2,10 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { withLiveValidity } from '../utils/compliance.js';
+import { uniqueSuffix } from '../utils/ids.js';
+import { readJsonFile, writeJsonFile } from '../utils/jsonStore.js';
+import { findVehicle, normalizePlate } from '../utils/plates.js';
 
 const router = express.Router();
 const __filename = fileURLToPath(import.meta.url);
@@ -15,18 +19,12 @@ const complianceDataPath = path.join(__dirname, '../data/compliance.json');
 
 // Helper to read JSON safely
 function readJsonSafe(filePath, fallback) {
-  try {
-    if (!fs.existsSync(filePath)) return fallback;
-    return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-  } catch {
-    return fallback;
-  }
+  return readJsonFile(filePath, fallback);
 }
 
 // Helper to read fleet data
 function getFleetData() {
-  const raw = fs.readFileSync(fleetDataPath, 'utf-8');
-  return JSON.parse(raw);
+  return readJsonFile(fleetDataPath);
 }
 
 function getTodayIstYmd() {
@@ -45,7 +43,7 @@ function buildLiveFleetState(rawFleetData) {
   const leaves = leasesObj.leaves || [];
   const jobCards = readJsonSafe(maintenanceDataPath, { jobCards: [] }).jobCards || [];
   const tickets = readJsonSafe(escalationsDataPath, { tickets: [] }).tickets || [];
-  const complianceDocs = readJsonSafe(complianceDataPath, { documents: [] }).documents || [];
+  const complianceDocs = (readJsonSafe(complianceDataPath, { documents: [] }).documents || []).map(withLiveValidity);
   const todayIst = getTodayIstYmd();
 
   // Active approved leaves today
@@ -296,12 +294,9 @@ function buildLiveFleetState(rawFleetData) {
 
 // Helper to write fleet data
 function saveFleetData(data) {
-  fs.writeFileSync(fleetDataPath, JSON.stringify(data, null, 2), 'utf-8');
+  writeJsonFile(fleetDataPath, data);
 }
 
-function normalizePlate(value) {
-  return String(value || '').trim().toUpperCase().replace(/\s+/g, '');
-}
 
 function normalizeFuelType(value, modelName = '') {
   const upper = String(value || '').trim().toUpperCase();
@@ -316,7 +311,7 @@ function slugifyCategory(name) {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
-  return slug ? `cat-${slug}` : `cat-${Date.now()}`;
+  return slug ? `cat-${slug}` : `cat-${uniqueSuffix().toLowerCase()}`;
 }
 
 function getNormalizedCategories(data) {
@@ -623,87 +618,29 @@ router.put('/categories/:id', (req, res) => {
 router.get('/vehicles/:id', (req, res) => {
   try {
     const data = getFleetData();
-    const vehicleId = req.params.id.toUpperCase().replace(/\s+/g, '');
-    let vehicle = data.vehicles.find(v => 
-      (v.id || '').toUpperCase().replace(/\s+/g, '') === vehicleId || 
-      (v.registration || '').toUpperCase().replace(/\s+/g, '') === vehicleId
-    );
+    const vehicleId = normalizePlate(req.params.id);
+    const vehicle = findVehicle(data.vehicles, vehicleId);
 
     if (!vehicle) {
-      // Auto-fallback: check if this vehicle is assigned to a driver or active assignment
-      let driverName = 'Unassigned';
-      let driverPhone = '—';
-      let model = 'TATA TIAGO EV';
-      let type = 'EV';
-      let status = 'On Road';
-
-      try {
-        const driversPath = path.join(__dirname, '../data/drivers.json');
-        if (fs.existsSync(driversPath)) {
-          const dData = JSON.parse(fs.readFileSync(driversPath, 'utf8'));
-          const matchedDriver = (dData.drivers || []).find(d => 
-            (d.vehicle?.registration || '').toUpperCase().replace(/\s+/g, '') === vehicleId
-          );
-          if (matchedDriver) {
-            driverName = matchedDriver.name || 'Assigned Driver';
-            driverPhone = matchedDriver.phone || '—';
-            model = matchedDriver.vehicle?.model || model;
-            type = matchedDriver.vehicle?.type || type;
-            status = 'On Road';
-          }
+      // A driver can hold a vehicle that is not in the fleet list. Show what is known without saving it.
+      const drivers = readJsonFile(driversDataPath, { drivers: [] }).drivers || [];
+      const holder = drivers.find(d => normalizePlate(d.vehicle?.registration) === vehicleId);
+      if (!holder) return res.status(404).json({ success: false, message: 'Vehicle not found.' });
+      return res.json({
+        success: true,
+        vehicle: {
+          id: vehicleId,
+          registration: vehicleId,
+          model: holder.vehicle.model || 'Fleet Vehicle',
+          type: normalizeFuelType(holder.vehicle.type, holder.vehicle.model),
+          driver: holder.name,
+          driverPhone: holder.phone || '—',
+          driverStatus: `Assigned (${holder.name})`,
+          status: 'On Road',
+          notes: 'This vehicle is assigned to a driver but is not registered in Vehicle Master.',
+          assignmentHistory: []
         }
-      } catch {}
-
-      // Create fallback vehicle record and persist to fleet master
-      const fallbackVehicle = {
-        id: vehicleId,
-        registration: vehicleId,
-        model,
-        type,
-        connectorType: type === 'EV' ? 'CCS2 Fast Charge / Type 2' : 'Standard CNG Valve',
-        driver: driverName,
-        driverPhone,
-        driverStatus: driverName !== 'Unassigned' ? `Assigned (${driverName})` : 'Available in Yard',
-        status,
-        location: 'Vadodara Hub',
-        hub: 'Vadodara Hub',
-        since: 'Active Assignment',
-        duration: 'Dedicated Fleet',
-        nextAction: 'Monitor Telemetry',
-        actionType: 'VIEW_TELEMETRY',
-        odometer: '100 km',
-        battery: type === 'EV' ? '88%' : 'Full',
-        health: 'Healthy',
-        healthStatus: 'good',
-        service: 'Next service · 30 Dec 2026',
-        permit: 'Valid · 31 Dec 2026',
-        insurance: 'Valid · 31 Dec 2026',
-        fitness: 'Valid · 31 Dec 2027',
-        puc: type === 'EV' ? 'Exempt (EV)' : 'Valid · 30 Jun 2027',
-        chassis: 'MAT612034NJB99123',
-        lender: 'Commercial Fleet Finance',
-        monthlyEmi: '₹15000',
-        challansCount: 0,
-        challansAmount: '₹0',
-        dailyRentRate: '₹500',
-        notes: `Auto-registered fleet asset ${vehicleId} from active driver assignment.`,
-        assignmentHistory: driverName !== 'Unassigned' ? [{
-          driver: driverName,
-          shiftType: 'Dedicated Lease',
-          fromDate: '05/11/2026',
-          toDate: 'Present',
-          handoverKm: '100 km',
-          status: 'Active',
-          reason: 'Active driver assignment'
-        }] : []
-      };
-
-      data.vehicles.push(fallbackVehicle);
-      if (data.summary?.metrics?.totalFleet) {
-        data.summary.metrics.totalFleet.value = data.vehicles.length;
-      }
-      try { saveFleetData(data); } catch {}
-      vehicle = fallbackVehicle;
+      });
     }
 
     return res.json({ success: true, vehicle });
@@ -746,7 +683,6 @@ router.post('/vehicles/bulk', (req, res) => {
         .filter(Boolean)
     );
 
-    const ts = Date.now();
     const createdVehicles = [];
 
     for (let i = 0; i < rawCount; i++) {
@@ -763,7 +699,7 @@ router.post('/vehicles/bulk', (req, res) => {
       }
 
       createdVehicles.push({
-        id: `VEH-${ts}-${i + 1}`,
+        id: `VEH-${uniqueSuffix()}`,
         registration: plate,
         category: rawCategory,
         model: rawCategory,
@@ -841,7 +777,7 @@ router.post('/vehicles', (req, res) => {
 
     const cleanOdo = String(newVehicle.odometer || '').replace(/[^0-9.]/g, '');
     const vehicleRecord = {
-      id: regPlate || `VEH-${Date.now()}`,
+      id: regPlate || `VEH-${uniqueSuffix()}`,
       registration: regPlate,
       category: categoryName || resolvedModel,
       model: resolvedModel,
@@ -908,11 +844,8 @@ router.post('/vehicles', (req, res) => {
 router.put('/vehicles/:id', (req, res) => {
   try {
     const data = getFleetData();
-    const vehicleId = String(req.params.id || '').trim().toUpperCase();
-    const index = data.vehicles.findIndex(v =>
-      String(v.id || '').trim().toUpperCase() === vehicleId ||
-      String(v.registration || '').trim().toUpperCase() === vehicleId
-    );
+    const vehicleId = normalizePlate(req.params.id);
+    const index = data.vehicles.indexOf(findVehicle(data.vehicles, vehicleId));
 
     if (index === -1) {
       return res.status(404).json({ success: false, message: 'Vehicle not found.' });
@@ -965,7 +898,7 @@ router.put('/vehicles/:id', (req, res) => {
       upsertCategoryRecord(data, vehicle.category, normalizeFuelType(vehicle.type, vehicle.category));
     }
 
-    vehicle.id = vehicle.id || vehicle.registration || `VEH-${Date.now()}`;
+    vehicle.id = vehicle.id || vehicle.registration || `VEH-${uniqueSuffix()}`;
     vehicle.driver = vehicle.driver || 'Unassigned';
     vehicle.driverStatus = vehicle.driver !== 'Unassigned' ? 'Assigned' : '';
     if (Object.prototype.hasOwnProperty.call(input, 'odometer')) {
@@ -1013,14 +946,13 @@ router.put('/vehicles/:id', (req, res) => {
 // PUT /api/fleet/vehicles/:id/status - Update operational status
 router.put('/vehicles/:id/status', (req, res) => {
   try {
-    const { status, reason, driver, nextAction } = req.body;
+    const { reason, driver, nextAction } = req.body || {};
+    const status = String(req.body?.status || '').trim();
+    if (!status) return res.status(400).json({ success: false, message: 'Status is required.' });
     const vehicleId = req.params.id.toUpperCase();
     const data = getFleetData();
 
-    const vehicle = data.vehicles.find(v =>
-      String(v.id || '').toUpperCase() === vehicleId ||
-      String(v.registration || '').toUpperCase() === vehicleId
-    );
+    const vehicle = findVehicle(data.vehicles, vehicleId);
     if (!vehicle) {
       return res.status(404).json({ success: false, message: 'Vehicle not found.' });
     }
@@ -1034,12 +966,7 @@ router.put('/vehicles/:id/status', (req, res) => {
     if (driver !== undefined) vehicle.driver = driver;
     if (nextAction) vehicle.nextAction = nextAction;
 
-    // Recalculate summary metrics
-    data.summary.metrics.onRoad.value = data.vehicles.filter(v => v.status === 'On Road').length;
-    data.summary.metrics.atWorkshop.value = data.vehicles.filter(v => v.status === 'At Workshop').length;
-    data.summary.metrics.readyToDeploy.value = data.vehicles.filter(v => v.status === 'Ready to Deploy').length;
-    data.summary.metrics.breakdown.value = data.vehicles.filter(v => v.status === 'Breakdown').length;
-
+    recalculateFleetMetrics(data);
     saveFleetData(data);
 
     return res.json({
@@ -1060,15 +987,10 @@ router.post('/vehicles/:id/action', (req, res) => {
     const vehicleId = req.params.id.toUpperCase();
     const data = getFleetData();
 
-    const vehicleIndex = data.vehicles.findIndex(v =>
-      String(v.id || '').toUpperCase() === vehicleId ||
-      String(v.registration || '').toUpperCase() === vehicleId
-    );
-    if (vehicleIndex === -1) {
+    const vehicle = findVehicle(data.vehicles, vehicleId);
+    if (!vehicle) {
       return res.status(404).json({ success: false, message: 'Vehicle not found.' });
     }
-
-    const vehicle = data.vehicles[vehicleIndex];
 
     if (actionType === 'PUT_ON_ROAD') {
       vehicle.status = 'On Road';
@@ -1087,7 +1009,7 @@ router.post('/vehicles/:id/action', (req, res) => {
       vehicle.notes = `${vehicle.notes || ''} [Recovery tow-truck dispatched at ${new Date().toLocaleTimeString('en-IN')}]`;
     } else if (actionType === 'JOB_CARD' || actionType === 'SEND_TO_WORKSHOP') {
       vehicle.status = 'At Workshop';
-      vehicle.nextAction = payload?.jobCardNo ? `Job Card #${payload.jobCardNo}` : 'Job Card #JC-2026-00128';
+      vehicle.nextAction = payload?.jobCardNo ? `Job Card #${payload.jobCardNo}` : 'Create job card';
       vehicle.actionType = 'JOB_CARD';
       vehicle.notes = `${vehicle.notes || ''} [Workshop dispatch: ${payload?.reason || 'Service check'}]`;
     } else if (actionType === 'RETURN_TO_YARD') {
@@ -1098,19 +1020,11 @@ router.post('/vehicles/:id/action', (req, res) => {
     } else if (actionType === 'RESERVE') {
       vehicle.nextAction = `Reserved for ${payload?.driverName || 'Applicant'} (Expires in 2h)`;
       vehicle.notes = `${vehicle.notes || ''} [Reserved: ${payload?.driverName || 'Driver'} on ${new Date().toLocaleDateString('en-IN')}]`;
+    } else {
+      return res.status(400).json({ success: false, message: 'Unknown vehicle action.' });
     }
 
-    // Recalculate summary metrics
-    const onRoadCount = data.vehicles.filter(v => v.status === 'On Road').length;
-    const workshopCount = data.vehicles.filter(v => v.status === 'At Workshop').length;
-    const readyCount = data.vehicles.filter(v => v.status === 'Ready to Deploy').length;
-    const breakdownCount = data.vehicles.filter(v => v.status === 'Breakdown').length;
-
-    data.summary.metrics.onRoad.value = onRoadCount;
-    data.summary.metrics.atWorkshop.value = workshopCount;
-    data.summary.metrics.readyToDeploy.value = readyCount;
-    data.summary.metrics.breakdown.value = breakdownCount;
-
+    recalculateFleetMetrics(data);
     saveFleetData(data);
 
     return res.json({
@@ -1125,61 +1039,36 @@ router.post('/vehicles/:id/action', (req, res) => {
 });
 
 // Helper to unassign driver when a vehicle is deleted
-function unassignDriverInDriversData(driverName, regPlate) {
-  try {
-    const driversPath = path.join(__dirname, '../data/drivers.json');
-    if (!fs.existsSync(driversPath)) return null;
-    const raw = fs.readFileSync(driversPath, 'utf8');
-    const driversData = JSON.parse(raw);
-    let changed = false;
-    let affectedDriverName = null;
+function unassignDriverInDriversData(regPlate) {
+  const plate = normalizePlate(regPlate);
+  if (!plate) return null;
+  const driversData = readJsonFile(driversDataPath, { drivers: [] });
+  const affected = (driversData.drivers || []).filter(d => normalizePlate(d.vehicle?.registration) === plate);
+  if (affected.length === 0) return null;
 
-    if (Array.isArray(driversData.drivers)) {
-      driversData.drivers.forEach(d => {
-        const matchesReg = d.vehicle && d.vehicle.registration && 
-          d.vehicle.registration.trim().toUpperCase() === regPlate.trim().toUpperCase();
-        const matchesName = driverName && d.name && 
-          d.name.trim().toLowerCase() === driverName.trim().toLowerCase();
-
-        if (matchesReg || matchesName) {
-          affectedDriverName = d.name;
-          d.vehicle = null;
-          if (d.status === 'On Duty') {
-            d.status = 'Ready';
-          }
-          if (d.deal) {
-            d.deal.lastAmendment = new Date().toISOString();
-            d.deal.notes = `${d.deal.notes || ''} [Vehicle ${regPlate} deleted on ${new Date().toLocaleDateString('en-IN')}; Driver moved to Standby Pool]`;
-          }
-          changed = true;
-        }
-      });
+  affected.forEach(d => {
+    d.vehicle = null;
+    if (d.status === 'On Duty') d.status = 'Ready';
+    if (d.deal) {
+      d.deal.lastAmendment = new Date().toISOString();
+      d.deal.notes = `${d.deal.notes || ''} [Vehicle ${regPlate} deleted on ${new Date().toLocaleDateString('en-IN')}; Driver moved to Standby Pool]`;
     }
-
-    if (changed) {
-      if (driversData.summary) {
-        driversData.summary.totalDrivers = driversData.drivers.length;
-        driversData.summary.onDuty = driversData.drivers.filter(d => d.status === 'On Duty').length;
-        driversData.summary.unassigned = driversData.drivers.filter(d => !d.vehicle || !d.vehicle.registration || d.vehicle.registration === 'Unassigned').length;
-      }
-      fs.writeFileSync(driversPath, JSON.stringify(driversData, null, 2), 'utf8');
-    }
-    return affectedDriverName;
-  } catch (err) {
-    console.warn('Could not unassign driver in drivers data:', err.message);
-    return null;
+  });
+  if (driversData.summary) {
+    driversData.summary.totalDrivers = driversData.drivers.length;
+    driversData.summary.onDuty = driversData.drivers.filter(d => d.status === 'On Duty').length;
+    driversData.summary.unassigned = driversData.drivers.filter(d => !d.vehicle || !d.vehicle.registration || d.vehicle.registration === 'Unassigned').length;
   }
+  writeJsonFile(driversDataPath, driversData);
+  return affected.map(d => d.name).join(', ');
 }
 
 // DELETE /api/fleet/vehicles/:id - Admin permanently deletes a vehicle from Vehicle Master (unassigns driver)
 router.delete('/vehicles/:id', (req, res) => {
   try {
     const data = getFleetData();
-    const vehicleId = String(req.params.id || '').trim().toUpperCase();
-    const index = data.vehicles.findIndex(v =>
-      String(v.id || '').trim().toUpperCase() === vehicleId || 
-      String(v.registration || '').trim().toUpperCase() === vehicleId
-    );
+    const vehicleId = normalizePlate(req.params.id);
+    const index = data.vehicles.indexOf(findVehicle(data.vehicles, vehicleId));
 
     if (index === -1) {
       return res.status(404).json({ success: false, message: 'Vehicle not found.' });
@@ -1187,18 +1076,13 @@ router.delete('/vehicles/:id', (req, res) => {
 
     const [deletedVehicle] = data.vehicles.splice(index, 1);
     const regPlate = deletedVehicle.registration || vehicleId;
-    const assignedDriver = deletedVehicle.driver && deletedVehicle.driver !== 'Unassigned' && deletedVehicle.driver !== 'Yard Inventory'
-      ? deletedVehicle.driver
-      : null;
-
-    // Vice Versa: If vehicle was assigned to a driver, unassign that driver and set them to Standby
-    const affectedDriver = unassignDriverInDriversData(assignedDriver, regPlate);
+    const affectedDriver = unassignDriverInDriversData(deletedVehicle.registration);
 
     // Also close any active temporary assignment in assignments.json if present
     try {
       const asgPath = path.join(__dirname, '../data/assignments.json');
       if (fs.existsSync(asgPath)) {
-        const asgData = JSON.parse(fs.readFileSync(asgPath, 'utf8'));
+        const asgData = readJsonFile(asgPath);
         let asgChanged = false;
         if (Array.isArray(asgData.activeAssignments)) {
           for (let i = asgData.activeAssignments.length - 1; i >= 0; i--) {
@@ -1226,29 +1110,14 @@ router.delete('/vehicles/:id', (req, res) => {
           });
         }
         if (asgChanged) {
-          fs.writeFileSync(asgPath, JSON.stringify(asgData, null, 2), 'utf8');
+          writeJsonFile(asgPath, asgData);
         }
       }
     } catch (e) {
       console.warn('Assignments clean up error:', e);
     }
 
-    // Recalculate fleet summary metrics
-    const totalCount = data.vehicles.length;
-    const onRoadCount = data.vehicles.filter(v => v.status === 'On Road' || v.status === 'Allocated').length;
-    const workshopCount = data.vehicles.filter(v => v.status === 'At Workshop').length;
-    const readyCount = data.vehicles.filter(v => v.status === 'Ready to Deploy').length;
-    const breakdownCount = data.vehicles.filter(v => v.status === 'Breakdown').length;
-
-    if (data.summary?.metrics) {
-      data.summary.totalFleet = totalCount;
-      if (data.summary.metrics.totalFleet) data.summary.metrics.totalFleet.value = totalCount;
-      if (data.summary.metrics.onRoad) data.summary.metrics.onRoad.value = onRoadCount;
-      if (data.summary.metrics.atWorkshop) data.summary.metrics.atWorkshop.value = workshopCount;
-      if (data.summary.metrics.readyToDeploy) data.summary.metrics.readyToDeploy.value = readyCount;
-      if (data.summary.metrics.breakdown) data.summary.metrics.breakdown.value = breakdownCount;
-    }
-
+    recalculateFleetMetrics(data);
     saveFleetData(data);
 
     return res.json({

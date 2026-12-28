@@ -1,8 +1,12 @@
 import express from 'express';
-import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { persistOperationalDomains } from '../config/operationalStore.js';
+import { nextSequence, uniqueSuffix } from '../utils/ids.js';
+import { readJsonCached, readJsonFile, writeJsonFile } from '../utils/jsonStore.js';
+import { getTodayDateOnly, toDateOnly } from '../utils/dates.js';
+import { matchesDriver as matchesDriverSafe, normalizePhone10 } from '../utils/driverMatch.js';
+import { invoiceDue, reduceWalletDues, roundMoney, summarizeInvoices } from '../utils/wallet.js';
+import { isStoreWritable } from '../config/operationalStore.js';
 
 const router = express.Router();
 const __filename = fileURLToPath(import.meta.url);
@@ -17,75 +21,16 @@ const RAPIDO_LOGIN_HOURS_FILE = path.join(__dirname, '../data/rapido-login-hours
 
 // Helpers for safe file I/O
 function readJson(file, fallback = {}) {
-  try {
-    if (!fs.existsSync(file)) return fallback;
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch (err) {
-    console.error(`Failed to read ${file}:`, err);
-    return fallback;
-  }
+  return readJsonFile(file, fallback);
 }
 
 function writeJson(file, data) {
-  try {
-    fs.writeFileSync(file, JSON.stringify(data, null, 2), 'utf8');
-    return true;
-  } catch (err) {
-    console.error(`Failed to write ${file}:`, err);
-    return false;
-  }
+  return writeJsonFile(file, data);
 }
 
-const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
 
-function toDateOnly(value) {
-  if (!value) return '';
-  const str = String(value).trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(str)) return str;
-  if (/^\d{4}-\d{2}-\d{2}T/.test(str) && (str.endsWith('Z') || /[+-]\d{2}:\d{2}$/.test(str))) {
-    const parsed = new Date(str);
-    if (!Number.isNaN(parsed.getTime())) {
-      return new Date(parsed.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
-    }
-  }
-  const isoMatch = str.match(/^(\d{4}-\d{2}-\d{2})/);
-  if (isoMatch) return isoMatch[1];
-  const dmyMatch = str.match(/^(\d{1,2})\s+([A-Za-z]{3,9})\s+(\d{4})/);
-  if (dmyMatch) {
-    const months = { jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06', jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12' };
-    const mon = months[dmyMatch[2].slice(0, 3).toLowerCase()];
-    if (mon) {
-      return `${dmyMatch[3]}-${mon}-${String(dmyMatch[1]).padStart(2, '0')}`;
-    }
-  }
-  const parsed = new Date(str);
-  if (Number.isNaN(parsed.getTime())) return '';
-  return new Date(parsed.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
-}
 
-function getTodayDateOnly() {
-  return new Date(Date.now() + IST_OFFSET_MS).toISOString().slice(0, 10);
-}
 
-function normalizePhone10(phone) {
-  const digits = String(phone || '').replace(/\D/g, '');
-  return digits.length >= 10 ? digits.slice(-10) : digits;
-}
-
-function matchesDriverSafe(driver, rec) {
-  if (!driver || !rec) return false;
-  const dPhone = normalizePhone10(driver.phone);
-  const rPhone = normalizePhone10(rec.driverPhone || rec.customerPhone || rec.phone);
-  if (dPhone && rPhone) {
-    return dPhone === rPhone;
-  }
-  if (rec.driverId && driver.id && rec.driverId === driver.id) {
-    return true;
-  }
-  const dName = String(driver.name || '').trim().toLowerCase();
-  const rName = String(rec.driverName || rec.customerName || rec.name || '').trim().toLowerCase();
-  return Boolean(dName && rName && dName === rName);
-}
 
 function formatDisplayDate(dateStr) {
   const only = toDateOnly(dateStr);
@@ -106,22 +51,48 @@ function isCompletedTrip(trip) {
 }
 
 function getTripsForDate(dateOnly) {
-  const tripsJson = readJson(TRIPS_FILE, { trips: [] });
-  const rawList = Array.isArray(tripsJson) ? tripsJson : (tripsJson.trips || []);
-  return rawList.filter((t) => {
-    if (!isCompletedTrip(t)) return false;
-    const tDate = toDateOnly(t.createdAt || t.updatedAt || t.invoiceDate || t.startTime || t.endTime);
-    return tDate === dateOnly;
-  });
+  return getAllTripsForDate(dateOnly).filter(isCompletedTrip);
+}
+
+// The trips file holds thousands of trips, so it is grouped by date once per file version.
+let tripIndex = { source: null, all: [], byDate: new Map() };
+
+function getTripIndex() {
+  const source = readJsonCached(TRIPS_FILE, { trips: [] });
+  if (tripIndex.source === source) return tripIndex;
+  const all = Array.isArray(source) ? source : (source.trips || []);
+  const byDate = new Map();
+  for (const trip of all) {
+    const dateOnly = getTripDate(trip);
+    if (!byDate.has(dateOnly)) byDate.set(dateOnly, []);
+    byDate.get(dateOnly).push(trip);
+  }
+  tripIndex = { source, all, byDate };
+  return tripIndex;
+}
+
+function getTripDate(trip) {
+  return toDateOnly(trip.createdAt || trip.updatedAt || trip.invoiceDate || trip.startTime || trip.endTime);
 }
 
 function getAllTripsForDate(dateOnly) {
-  const tripsJson = readJson(TRIPS_FILE, { trips: [] });
-  const rawList = Array.isArray(tripsJson) ? tripsJson : (tripsJson.trips || []);
-  return rawList.filter((t) => {
-    const tDate = toDateOnly(t.createdAt || t.updatedAt || t.invoiceDate || t.startTime || t.endTime);
-    return tDate === dateOnly;
-  });
+  return getTripIndex().byDate.get(dateOnly) || [];
+}
+
+// A trip belongs to the driver whose phone is on it. The vehicle decides only when the
+// trip has no phone, or a phone that is not a registered driver. Otherwise one trip
+// would be billed to two drivers.
+function createTripMatcher(driverPhone, vehicleReg) {
+  const phone10 = normalizePhone10(driverPhone);
+  const plate = String(vehicleReg || '').trim().toUpperCase();
+  const drivers = readJsonCached(DRIVERS_FILE, { drivers: [] }).drivers || [];
+  const registeredPhones = new Set(drivers.map((d) => normalizePhone10(d.phone)).filter(Boolean));
+  return (trip) => {
+    const tripPhone = normalizePhone10(trip.driverPhone);
+    if (phone10 && tripPhone === phone10) return true;
+    if (tripPhone && registeredPhones.has(tripPhone)) return false;
+    return Boolean(plate) && String(trip.vehicleNumber || trip.vehicle || '').trim().toUpperCase() === plate;
+  };
 }
 
 function formatMinutesAsHours(totalMinutes) {
@@ -134,7 +105,7 @@ function formatMinutesAsHours(totalMinutes) {
 function getApiLoginHoursRecordsForDate(dateOnly) {
   const store = readJson(RAPIDO_LOGIN_HOURS_FILE, { records: [] });
   const records = Array.isArray(store.records) ? store.records : [];
-  return records.filter((r) => toDateOnly(r.date) === dateOnly);
+  return records.filter((r) => r.environment !== 'staging' && toDateOnly(r.date) === dateOnly);
 }
 
 // Compute login hours strictly from explicit Rapido API loginHours / loginMinutes fields.
@@ -157,13 +128,7 @@ function computeLoginHoursForDriver(allTripsOnDate, driverPhone, vehicleReg, dat
     }
   }
 
-  const matched = (allTripsOnDate || []).filter((t) => {
-    const tPhone = normalizePhone10(t.driverPhone);
-    const tVeh = String(t.vehicleNumber || t.vehicle || '').trim().toUpperCase();
-    if (p10 && tPhone && p10 === tPhone) return true;
-    if (vReg && tVeh && vReg === tVeh) return true;
-    return false;
-  });
+  const matched = (allTripsOnDate || []).filter(createTripMatcher(driverPhone, vehicleReg));
 
   for (const t of matched) {
     const lm = Number(t.loginMinutes ?? t.login_minutes ?? t.onlineMinutes ?? t.online_minutes ?? 0) || 0;
@@ -237,15 +202,7 @@ const DEFAULT_RAPIDO_REVENUE_SLABS = [
 ];
 
 function computeRapidoSummaryForDriver(tripsList, driverPhone, vehicleReg, driverSharePct = 20, sikharSharePct = 80, revenueSlabs = DEFAULT_RAPIDO_REVENUE_SLABS) {
-  const p10 = normalizePhone10(driverPhone);
-  const vReg = String(vehicleReg || '').trim().toUpperCase();
-  const matched = tripsList.filter((t) => {
-    const tPhone = normalizePhone10(t.driverPhone);
-    const tVeh = String(t.vehicleNumber || t.vehicle || '').trim().toUpperCase();
-    if (p10 && tPhone && p10 === tPhone) return true;
-    if (vReg && tVeh && vReg === tVeh) return true;
-    return false;
-  });
+  const matched = tripsList.filter(createTripMatcher(driverPhone, vehicleReg));
 
   let grossEarnings = 0;
   let totalKm = 0;
@@ -406,18 +363,19 @@ function applyLeaveExemptionToExistingInvoices(lease, leaveRecord, invoicesData,
         pendingLeases: []
       };
 
-      if (inv.status === 'Paid' && paidAmt > 0 && String(inv.paymentMethod || '').toLowerCase().includes('wallet')) {
+      if (paidAmt > 0 && String(inv.paymentMethod || '').toLowerCase().includes('wallet')) {
         const curSpendable = Number(matchedDriver.wallet.spendableBalance || 0);
         const curPosted = Number(matchedDriver.wallet.postedBalance ?? curSpendable);
         matchedDriver.wallet.spendableBalance = Math.round((curSpendable + paidAmt) * 100) / 100;
         matchedDriver.wallet.postedBalance = Math.round((curPosted + paidAmt) * 100) / 100;
 
         const txEntry = {
-          id: `WTX-LVE-${Date.now().toString().slice(-5)}${waivedCount}`,
+          id: `WTX-LVE-${uniqueSuffix()}${waivedCount}`,
           date: `${formatDisplayDate(invDate)}, Leave Exemption`,
           type: `Leave Rent Refund (${lease.leaseNumber})`,
           amount: `+₹${paidAmt.toLocaleString('en-IN')}`,
           category: 'credit',
+          balanceAfter: formatWalletBalanceAfter(matchedDriver.wallet.spendableBalance),
           method: `Approved Leave ${invDate} · ${invNumber}`,
           status: 'Refunded'
         };
@@ -425,22 +383,13 @@ function applyLeaveExemptionToExistingInvoices(lease, leaveRecord, invoicesData,
           matchedDriver.wallet.transactionHistory.unshift(txEntry);
         }
         matchedDriver.wallet.recentTransactions = [txEntry, ...(matchedDriver.wallet.recentTransactions || [])];
-        refundedAmount += paidAmt;
+        inv.refundedAmount = roundMoney((Number(inv.refundedAmount) || 0) + paidAmt);
+        inv.amountPaid = 0;
+        refundedAmount = roundMoney(refundedAmount + paidAmt);
         driversModified = true;
-      } else if (dueAmt > 0) {
-        matchedDriver.wallet.outstandingDues = Math.max(
-          0,
-          Math.round((Number(matchedDriver.wallet.outstandingDues || 0) - dueAmt) * 100) / 100
-        );
-        matchedDriver.wallet.pendingLeaseDues = Math.max(
-          0,
-          Math.round((Number(matchedDriver.wallet.pendingLeaseDues || 0) - dueAmt) * 100) / 100
-        );
-        if (Array.isArray(matchedDriver.wallet.pendingLeases)) {
-          matchedDriver.wallet.pendingLeases = matchedDriver.wallet.pendingLeases.filter(
-            (p) => p.invoiceNumber !== invNumber
-          );
-        }
+      }
+      if (dueAmt > 0) {
+        reduceWalletDues(matchedDriver.wallet, inv, dueAmt);
         driversModified = true;
       }
 
@@ -467,167 +416,81 @@ function applyLeaveExemptionToExistingInvoices(lease, leaveRecord, invoicesData,
   return { waivedCount, refundedAmount, driversModified, invoicesModified };
 }
 
+// Marks a lease deposit as fully paid. Activates the lease, and gives the driver the vehicle.
+function applyDepositPaidToLease(lease, driver, paidAmount) {
+  lease.depositPaid = Number(lease.securityDeposit || paidAmount || 0);
+  lease.depositPending = 0;
+  lease.depositStatus = 'Held in Escrow';
+  if (lease.agreementSigned !== false && !['Ended', 'Terminated', 'Expired', 'Unassigned', 'Cancelled'].includes(lease.status)) {
+    lease.status = 'Active';
+    lease.activatedAt = lease.activatedAt || new Date().toISOString();
+  }
+  if (driver?.deal && (!driver.deal.leaseId || driver.deal.leaseId === lease.id)) {
+    driver.deal.depositStatus = 'Held in Escrow';
+    driver.deal.leaseStatus = lease.status;
+  }
+  if (lease.status === 'Active') allocateLeaseVehicle(lease, driver);
+}
+
+function allocateLeaseVehicle(lease, driver) {
+  if (!lease.vehicleRegistration) return;
+  if (driver) {
+    driver.vehicle = {
+      registration: lease.vehicleRegistration,
+      model: lease.vehicleModel || driver.vehicle?.model || '',
+      type: lease.vehicleType || driver.vehicle?.type || 'CNG',
+      status: 'Assigned 1:1'
+    };
+    if (driver.status !== 'On Leave' && driver.status !== 'Suspended') driver.status = 'On Duty';
+  }
+  const fleetData = readJson(FLEET_FILE, { vehicles: [] });
+  const vehicle = (fleetData.vehicles || []).find((v) => v.registration === lease.vehicleRegistration);
+  if (!vehicle) return;
+  vehicle.driver = lease.driverName || lease.customerName || driver?.name;
+  vehicle.driverPhone = lease.driverPhone || lease.customerPhone || driver?.phone;
+  vehicle.driverStatus = driver?.status === 'On Leave' ? 'On Leave' : 'On Duty';
+  if (vehicle.status !== 'At Workshop' && vehicle.status !== 'Breakdown') vehicle.status = 'On Road';
+  writeJson(FLEET_FILE, fleetData);
+}
+
+// Takes a payment (or waiver) for an invoice off the driver's dues and updates the linked lease.
 function clearDriverPendingFromInvoice(invoice, clearedAmount) {
-  if (!invoice || clearedAmount <= 0) return;
-  try {
-    const driversData = readJson(DRIVERS_FILE, { drivers: [] });
-    const dIdx = (driversData.drivers || []).findIndex(d => matchesDriverSafe(d, invoice));
-    if (dIdx === -1) return;
+  const cleared = Number(clearedAmount) || 0;
+  if (!invoice || cleared <= 0) return;
 
-    const drv = driversData.drivers[dIdx];
-    if (!drv.wallet) return;
+  const driversData = readJson(DRIVERS_FILE, { drivers: [] });
+  const drv = (driversData.drivers || []).find(d => matchesDriverSafe(d, invoice));
+  const leasesData = readJson(LEASES_FILE, { leases: [] });
+  const lease = (leasesData.leases || []).find(
+    l => (invoice.leaseId && l.id === invoice.leaseId) || (invoice.leaseNumber && l.leaseNumber === invoice.leaseNumber)
+  );
+  let leaseChanged = false;
 
-    const prevOut = Number(drv.wallet.outstandingDues || 0);
-    drv.wallet.outstandingDues = Math.max(0, Math.round((prevOut - clearedAmount) * 100) / 100);
-
-    if (Array.isArray(drv.wallet.pendingLeases) && drv.wallet.pendingLeases.length > 0) {
-      let rem = clearedAmount;
-      const nextPending = [];
-      const settledLeaseUpdates = new Map();
-
-      for (const item of drv.wallet.pendingLeases) {
-        const matchesLease =
-          (invoice.invoiceNumber && item.invoiceNumber && item.invoiceNumber === invoice.invoiceNumber) ||
-          (invoice.leaseId && item.leaseId === invoice.leaseId) ||
-          (invoice.leaseNumber && item.leaseNumber === invoice.leaseNumber);
-        const due = Number(item.pendingAmount) || 0;
-        if (matchesLease && due > 0 && rem > 0) {
-          const applied = Math.min(rem, due);
-          rem = Math.round((rem - applied) * 100) / 100;
-          const nextDue = Math.round((due - applied) * 100) / 100;
-          const nextPaid = Math.round(((Number(item.paidAmount) || 0) + applied) * 100) / 100;
-          if (item.leaseId || item.leaseNumber) {
-            settledLeaseUpdates.set(item.leaseId || item.leaseNumber, { nextPaid, nextDue });
-          }
-          if (nextDue > 0) {
-            nextPending.push({ ...item, paidAmount: nextPaid, pendingAmount: nextDue });
-          }
-        } else {
-          nextPending.push(item);
-        }
-      }
-
-      // Fallback FIFO if invoice had no leaseId/invoiceNumber match on pendingLeases
-      if (rem > 0 && nextPending.length > 0 && !invoice.leaseId && !invoice.leaseNumber) {
-        const fifoNext = [];
-        for (const item of nextPending) {
-          const due = Number(item.pendingAmount) || 0;
-          if (due > 0 && rem > 0) {
-            const applied = Math.min(rem, due);
-            rem = Math.round((rem - applied) * 100) / 100;
-            const nextDue = Math.round((due - applied) * 100) / 100;
-            if (nextDue > 0) fifoNext.push({ ...item, pendingAmount: nextDue });
-          } else {
-            fifoNext.push(item);
-          }
-        }
-        nextPending.length = 0;
-        nextPending.push(...fifoNext);
-      }
-
-      drv.wallet.pendingLeases = nextPending;
-      drv.wallet.pendingLeaseDues = Math.round(nextPending.reduce((s, it) => s + (Number(it.pendingAmount) || 0), 0) * 100) / 100;
-
-      if (settledLeaseUpdates.size > 0 || (invoice.source === 'escrow-deposit' && invoice.status === 'Paid')) {
-        const leasesData = readJson(LEASES_FILE, { leases: [] });
-        let leaseChanged = false;
-        (leasesData.leases || []).forEach((l) => {
-          const upd = settledLeaseUpdates.get(l.id) || settledLeaseUpdates.get(l.leaseNumber);
-          if (upd) {
-            l.walletDeducted = upd.nextPaid;
-            l.walletPending = upd.nextDue;
-            l.walletChargeStatus = upd.nextDue <= 0 ? 'Paid from Wallet' : 'Pending Lease';
-            leaseChanged = true;
-          }
-          if (invoice.source === 'escrow-deposit' && invoice.status === 'Paid' && ((invoice.leaseId && l.id === invoice.leaseId) || (invoice.leaseNumber && l.leaseNumber === invoice.leaseNumber))) {
-            l.depositPaid = Number(l.securityDeposit || invoice.totalAmount || 0);
-            l.depositPending = 0;
-            l.depositStatus = 'Held in Escrow';
-            if (l.agreementSigned !== false && l.status !== 'Ended' && l.status !== 'Terminated' && l.status !== 'Expired') {
-              l.status = 'Active';
-              l.activatedAt = l.activatedAt || new Date().toISOString();
-            }
-            if (l.status === 'Active' && l.vehicleRegistration) {
-              drv.vehicle = {
-                registration: l.vehicleRegistration,
-                model: l.vehicleModel || drv.vehicle?.model || '',
-                type: l.vehicleType || drv.vehicle?.type || 'CNG',
-                status: 'Assigned 1:1'
-              };
-              if (drv.status !== 'On Leave' && drv.status !== 'Suspended') {
-                drv.status = 'On Duty';
-              }
-              const fleetData = readJson(FLEET_FILE, { vehicles: [] });
-              const matchedVeh = (fleetData.vehicles || []).find((v) => v.registration === l.vehicleRegistration);
-              if (matchedVeh) {
-                matchedVeh.driver = l.driverName || l.customerName || drv.name;
-                matchedVeh.driverPhone = l.driverPhone || l.customerPhone || drv.phone;
-                matchedVeh.driverStatus = drv.status === 'On Leave' ? 'On Leave' : 'On Duty';
-                if (matchedVeh.status !== 'At Workshop' && matchedVeh.status !== 'Breakdown') {
-                  matchedVeh.status = 'On Road';
-                }
-                writeJson(FLEET_FILE, fleetData);
-              }
-            }
-            if (drv.deal) {
-              drv.deal.depositStatus = 'Held in Escrow';
-              drv.deal.leaseStatus = l.status;
-            }
-            leaseChanged = true;
-          }
-        });
-        if (leaseChanged) {
-          recalculateLeaseSummary(leasesData);
-          writeJson(LEASES_FILE, leasesData);
-        }
-      }
-    } else if (invoice.source === 'escrow-deposit' && invoice.status === 'Paid') {
-      const leasesData = readJson(LEASES_FILE, { leases: [] });
-      let leaseChanged = false;
-      (leasesData.leases || []).forEach((l) => {
-        if ((invoice.leaseId && l.id === invoice.leaseId) || (invoice.leaseNumber && l.leaseNumber === invoice.leaseNumber)) {
-          l.depositPaid = Number(l.securityDeposit || invoice.totalAmount || 0);
-          l.depositPending = 0;
-          l.depositStatus = 'Held in Escrow';
-          if (l.agreementSigned !== false && l.status !== 'Ended' && l.status !== 'Terminated' && l.status !== 'Expired') {
-            l.status = 'Active';
-            l.activatedAt = l.activatedAt || new Date().toISOString();
-          }
-          if (l.status === 'Active' && l.vehicleRegistration) {
-            drv.vehicle = {
-              registration: l.vehicleRegistration,
-              model: l.vehicleModel || drv.vehicle?.model || '',
-              type: l.vehicleType || drv.vehicle?.type || 'CNG',
-              status: 'Assigned 1:1'
-            };
-            if (drv.status !== 'On Leave' && drv.status !== 'Suspended') {
-              drv.status = 'On Duty';
-            }
-            const fleetData = readJson(FLEET_FILE, { vehicles: [] });
-            const matchedVeh = (fleetData.vehicles || []).find((v) => v.registration === l.vehicleRegistration);
-            if (matchedVeh) {
-              matchedVeh.driver = l.driverName || l.customerName || drv.name;
-              matchedVeh.driverPhone = l.driverPhone || l.customerPhone || drv.phone;
-              matchedVeh.driverStatus = drv.status === 'On Leave' ? 'On Leave' : 'On Duty';
-              if (matchedVeh.status !== 'At Workshop' && matchedVeh.status !== 'Breakdown') {
-                matchedVeh.status = 'On Road';
-              }
-              writeJson(FLEET_FILE, fleetData);
-            }
-          }
-          if (drv.deal) {
-            drv.deal.depositStatus = 'Held in Escrow';
-            drv.deal.leaseStatus = l.status;
-          }
-          leaseChanged = true;
-        }
-      });
-      if (leaseChanged) {
-        recalculateLeaseSummary(leasesData);
-        writeJson(LEASES_FILE, leasesData);
-      }
+  if (drv?.wallet) {
+    const item = reduceWalletDues(drv.wallet, invoice, cleared);
+    if (item && lease) {
+      lease.walletDeducted = Number(item.paidAmount) || 0;
+      lease.walletPending = Number(item.pendingAmount) || 0;
+      lease.walletChargeStatus = lease.walletPending <= 0 ? 'Paid from Wallet' : 'Pending Lease';
+      leaseChanged = true;
     }
+  }
+  if (lease && invoice.source === 'escrow-deposit') {
+    if (invoice.status === 'Paid') {
+      applyDepositPaidToLease(lease, drv, invoice.totalAmount);
+      leaseChanged = true;
+    } else if (invoice.status === 'Partially Paid') {
+      lease.depositPaid = Number(invoice.amountPaid) || 0;
+      lease.depositPending = Number(invoice.balanceDue) || 0;
+      leaseChanged = true;
+    }
+  }
+  if (leaseChanged) {
+    recalculateLeaseSummary(leasesData);
+    writeJson(LEASES_FILE, leasesData);
+  }
 
+  if (drv?.wallet) {
     const spendable = Number(drv.wallet.spendableBalance || 0);
     const threshold = Number(drv.wallet.lowBalanceThreshold || 500);
     if (drv.wallet.outstandingDues > 0 || spendable < 0) {
@@ -637,11 +500,8 @@ function clearDriverPendingFromInvoice(invoice, clearedAmount) {
     } else {
       drv.wallet.status = 'Healthy';
     }
-
-    writeJson(DRIVERS_FILE, driversData);
-  } catch (err) {
-    console.warn('Could not sync driver pending dues on invoice settlement:', err.message);
   }
+  if (drv) writeJson(DRIVERS_FILE, driversData);
 }
 
 function applyWalletSettlementForInvoice(driversData, invoice, { txType = 'Daily Lease Auto-Debit', txMethodLabel = '' } = {}) {
@@ -690,7 +550,7 @@ function applyWalletSettlementForInvoice(driversData, invoice, { txType = 'Daily
     drv.wallet.spendableBalance = Math.round((avail - roundedDeduct) * 100) / 100;
     drv.wallet.postedBalance = Math.round((currentPosted - roundedDeduct) * 100) / 100;
 
-    const txId = `WTX-AUTO-${Date.now().toString().slice(-5)}`;
+    const txId = `WTX-AUTO-${uniqueSuffix()}`;
     const txEntry = {
       id: txId,
       date: `${displayDate}, Auto-Debit`,
@@ -721,8 +581,8 @@ function applyWalletSettlementForInvoice(driversData, invoice, { txType = 'Daily
     }
     invoice.paymentHistory = Array.isArray(invoice.paymentHistory) ? invoice.paymentHistory : [];
     invoice.paymentHistory.push({
-      id: `PMT-AUTO-${Date.now().toString().slice(-5)}`,
-      receiptNumber: `RCP-AUTO-${Date.now().toString().slice(-5)}`,
+      id: `PMT-AUTO-${uniqueSuffix()}`,
+      receiptNumber: `RCP-AUTO-${uniqueSuffix()}`,
       date: new Date().toISOString(),
       amount: roundedDeduct,
       method: 'Driver Spendable Wallet (Auto-Debit)',
@@ -774,12 +634,178 @@ function applyWalletSettlementForInvoice(driversData, invoice, { txType = 'Daily
   return { settled: true, deductedAmount: roundedDeduct, remainingDue: 0, driverModified: true };
 }
 
+const AUTO_BILLING_START = '2026-12-01';
+const STEP_DAYS = { weekly: 7, monthly: 30 };
+
+function billingStepDays(lease) {
+  const frequency = String(lease.billingFrequency || '').toLowerCase();
+  const key = Object.keys(STEP_DAYS).find((name) => frequency.includes(name));
+  return key ? STEP_DAYS[key] : 1;
+}
+
+// First billing date to look at. Older leases are not billed for days before the automatic
+// billing started, but they keep their own weekly or monthly rhythm.
+function firstBillingDate(startOnly, stepDays, todayStr) {
+  if (startOnly >= AUTO_BILLING_START) return startOnly;
+  const elapsed = Math.floor((Date.parse(todayStr) - Date.parse(startOnly)) / 86400000);
+  return addDaysToDateOnly(startOnly, Math.floor(elapsed / stepDays) * stepDays);
+}
+
+function buildLeaseInvoice(lease, dateOnly, fields) {
+  const invNumber = `INV-26-${uniqueSuffix()}`;
+  return {
+    id: invNumber,
+    invoiceNumber: invNumber,
+    leaseId: lease.id,
+    leaseNumber: lease.leaseNumber,
+    customerName: lease.customerName,
+    customerId: lease.customerId,
+    driverId: lease.driverId,
+    driverName: lease.driverName || lease.customerName,
+    driverPhone: lease.driverPhone || lease.customerPhone,
+    vehicleRegistration: lease.vehicleRegistration,
+    vehicleModel: lease.vehicleModel,
+    invoiceDate: dateOnly,
+    dueDate: dateOnly,
+    startDate: dateOnly,
+    endDate: dateOnly,
+    period: formatDisplayDate(dateOnly),
+    amountPaid: 0,
+    status: 'Pending',
+    paymentMethod: null,
+    paidDate: null,
+    createdAt: new Date().toISOString(),
+    autoGenerated: true,
+    ...fields
+  };
+}
+
+// Brings an existing revenue-share invoice in line with the day's new total.
+function applyInvoiceTotalChange(driversData, invoice, details) {
+  const driver = (driversData.drivers || []).find((d) => matchesDriverSafe(d, invoice));
+  const previousDue = invoiceDue(invoice);
+  const paid = Number(invoice.amountPaid) || 0;
+  const overpaid = Math.max(0, roundMoney(paid - details.totalAmount));
+
+  // The dues of the old balance come off first; the settlement below records the new balance.
+  if (driver?.wallet && previousDue > 0) reduceWalletDues(driver.wallet, invoice, previousDue);
+
+  Object.assign(invoice, details, {
+    amountPaid: roundMoney(paid - overpaid),
+    balanceDue: roundMoney(details.totalAmount - (paid - overpaid)),
+    updatedAt: new Date().toISOString()
+  });
+
+  // Sikhar's percentage falls at the higher slabs, so the total can also go down.
+  if (overpaid > 0 && driver) {
+    driver.wallet = driver.wallet || { spendableBalance: 0, postedBalance: 0, outstandingDues: 0, recentTransactions: [] };
+    const spendable = Number(driver.wallet.spendableBalance) || 0;
+    driver.wallet.postedBalance = roundMoney(Number(driver.wallet.postedBalance ?? spendable) + overpaid);
+    driver.wallet.spendableBalance = roundMoney(spendable + overpaid);
+    const credit = {
+      id: `WTX-ADJ-${uniqueSuffix()}`,
+      date: `${formatDisplayDate(getTodayDateOnly())}, Share Adjustment`,
+      forDate: formatDisplayDate(invoice.invoiceDate),
+      type: 'Rapido Share Adjustment Credit',
+      amount: `+₹${overpaid.toLocaleString('en-IN')}`,
+      category: 'credit',
+      method: `${invoice.invoiceNumber} · Higher earning slab reached`,
+      balanceAfter: formatWalletBalanceAfter(driver.wallet.spendableBalance),
+      status: 'Refunded'
+    };
+    if (Array.isArray(driver.wallet.transactionHistory)) driver.wallet.transactionHistory.unshift(credit);
+    driver.wallet.recentTransactions = [credit, ...(driver.wallet.recentTransactions || [])];
+  }
+
+  if (invoice.balanceDue <= 0) {
+    invoice.status = 'Paid';
+    invoice.paidDate = invoice.paidDate || new Date().toISOString();
+    return { driverModified: Boolean(driver) };
+  }
+  invoice.paidDate = null;
+  return applyWalletSettlementForInvoice(driversData, invoice, {
+    txType: 'Rapido Share Auto-Debit',
+    txMethodLabel: `Rapido Invoice ${invoice.invoiceNumber}`
+  });
+}
+
+function reconcileRevenueShareDay(lease, dateOnly, invoicesData, driversData, activeSwapPlate) {
+  const phone = lease.driverPhone || lease.customerPhone;
+  const vehicleReg = activeSwapPlate || lease.vehicleRegistration;
+  const summary = computeRapidoSummaryForDriver(
+    getTripsForDate(dateOnly),
+    phone,
+    vehicleReg,
+    Number(lease.driverSharePercent || 20),
+    Number(lease.sikharSharePercent || 80),
+    lease.revenueSlabs
+  );
+  if (summary.tripCount <= 0 || summary.sikharShare <= 0) return { changed: false, driversModified: false };
+
+  const phone10 = normalizePhone10(phone);
+  const existing = (invoicesData.invoices || []).find(
+    (inv) =>
+      inv.source !== 'escrow-deposit' &&
+      (inv.leaseId === lease.id || (phone10 && normalizePhone10(inv.driverPhone) === phone10)) &&
+      toDateOnly(inv.invoiceDate) === dateOnly
+  );
+  // Invoices raised by hand, and invoices that were waived, stay as the admin left them.
+  if (existing && (!existing.autoGenerated || existing.source !== 'rapido-sharing' || existing.status === 'Waived')) {
+    return { changed: false, driversModified: false };
+  }
+  const total = summary.sikharShare;
+  // A lower trip count means trips are missing from the data, not that less was earned.
+  if (existing && (total === Number(existing.totalAmount) || summary.tripCount < Number(existing.rapidoMeta?.tripCount || 0))) {
+    return { changed: false, driversModified: false };
+  }
+
+  const loginStats = computeLoginHoursForDriver(getAllTripsForDate(dateOnly), phone, vehicleReg, dateOnly);
+  const { driverSharePercent, sikharSharePercent, appliedSlab } = summary;
+  const details = {
+    baseAmount: total,
+    gstPercent: 0,
+    gstAmount: 0,
+    totalAmount: total,
+    source: 'rapido-sharing',
+    rapidoMeta: {
+      date: dateOnly,
+      tripCount: summary.tripCount,
+      grossEarnings: summary.grossEarnings,
+      netEarnings: summary.netEarnings,
+      driverShare: summary.driverShare,
+      sikharShare: summary.sikharShare,
+      driverSharePercent,
+      sikharSharePercent,
+      appliedSlab,
+      loginHours: loginStats.loginHours,
+      loginMinutes: loginStats.loginMinutes,
+      loginHoursLabel: loginStats.loginHoursLabel
+    },
+    notes: `Rapido Revenue Share (${driverSharePercent}% Driver / ${sikharSharePercent}% Sikhar${appliedSlab ? ` · Slab ${appliedSlab.label}` : ''} on ${summary.tripCount} trips).`
+  };
+
+  if (existing) {
+    return { changed: true, driversModified: applyInvoiceTotalChange(driversData, existing, details).driverModified };
+  }
+
+  const invoice = buildLeaseInvoice(lease, dateOnly, { ...details, balanceDue: total });
+  const walletRes = applyWalletSettlementForInvoice(driversData, invoice, {
+    txType: 'Rapido Share Auto-Debit',
+    txMethodLabel: `Rapido Invoice ${invoice.invoiceNumber} (${driverSharePercent}/${sikharSharePercent})`
+  });
+  invoicesData.invoices.unshift(invoice);
+  lease.lastInvoiceId = invoice.invoiceNumber;
+  return { changed: true, driversModified: walletRes.driverModified };
+}
+
+// Creates the invoices that are due. Runs at start, every 15 minutes, and when lists are opened.
 export function reconcileDailyLeaseInvoices() {
+  if (!isStoreWritable()) return { createdCount: 0 };
   const leasesData = readJson(LEASES_FILE, { summary: {}, leases: [] });
   const invoicesData = readJson(INVOICES_FILE, { summary: {}, invoices: [] });
   const driversData = readJson(DRIVERS_FILE, { drivers: [] });
   const todayStr = getTodayDateOnly();
-  const todayCompletedTrips = getTripsForDate(todayStr);
+  const yesterdayStr = addDaysToDateOnly(todayStr, -1);
 
   let createdCount = 0;
   let driversModified = false;
@@ -791,192 +817,73 @@ export function reconcileDailyLeaseInvoices() {
     if (startOnly > todayStr) continue;
     if (endOnly && todayStr > endOnly) continue;
 
-    const effectiveEnd = endOnly && endOnly < todayStr ? endOnly : todayStr;
-    const isRevShare = String(lease.dealType || '').toLowerCase().includes('revenue');
     const matchedDriver = (driversData.drivers || []).find(d => matchesDriverSafe(d, lease));
     const activeSwapPlate = matchedDriver?.todayVehicle?.isTemporary
       ? String(matchedDriver.todayVehicle.registration || '').trim().toUpperCase()
       : '';
 
-    if (!isRevShare) {
-      const rate = Number(lease.rateAmount || 0);
-      if (rate <= 0) continue;
-
-      const stepDays = String(lease.billingFrequency || '').toLowerCase().includes('weekly')
-        ? 7
-        : String(lease.billingFrequency || '').toLowerCase().includes('monthly')
-        ? 30
-        : 1;
-
-      const backfillFloor = '2026-12-01';
-      let cursor = startOnly < backfillFloor ? todayStr : startOnly;
-      let guard = 0;
-
-      while (cursor <= effectiveEnd && guard < 45) {
-        guard++;
-        if (isLeaseDateOnLeave(lease, cursor, leasesData.leaves || [])) {
-          cursor = addDaysToDateOnly(cursor, stepDays);
-          continue;
-        }
-        const alreadyExists = (invoicesData.invoices || []).some(
-          inv =>
-            inv.source !== 'escrow-deposit' &&
-            (inv.leaseId === lease.id || inv.leaseNumber === lease.leaseNumber) &&
-            (toDateOnly(inv.invoiceDate) === cursor ||
-              (cursor === todayStr && toDateOnly(inv.createdAt || inv.paidDate) === todayStr))
-        );
-        const alreadyChargedOnCreation =
-          lease.openingChargedDate === cursor ||
-          (cursor === todayStr && lease.openingChargedDate === todayStr);
-
-        if (!alreadyExists && !alreadyChargedOnCreation) {
-          const gstPct = lease.taxPercent !== undefined && lease.taxPercent !== null
-            ? Math.max(0, Number(lease.taxPercent) || 0)
-            : 5;
-          const base = lease.baseRateAmount !== undefined && lease.baseRateAmount !== null
-            ? Number(lease.baseRateAmount)
-            : (gstPct > 0 ? Math.round((rate / (1 + gstPct / 100)) * 100) / 100 : rate);
-          const gst = lease.gstAmountPerDay !== undefined && lease.gstAmountPerDay !== null
-            ? Number(lease.gstAmountPerDay)
-            : Math.round((rate - base) * 100) / 100;
-          const invNumber = `INV-26-${Date.now().toString().slice(-5)}${String(createdCount + 1).padStart(2, '0')}`;
-
-          const newInv = {
-            id: invNumber,
-            invoiceNumber: invNumber,
-            leaseId: lease.id,
-            leaseNumber: lease.leaseNumber,
-            customerName: lease.customerName,
-            customerId: lease.customerId,
-            driverId: lease.driverId,
-            driverName: lease.driverName || lease.customerName,
-            driverPhone: lease.driverPhone || lease.customerPhone,
-            vehicleRegistration: lease.vehicleRegistration,
-            vehicleModel: lease.vehicleModel,
-            invoiceDate: cursor,
-            dueDate: cursor,
-            startDate: cursor,
-            endDate: cursor,
-            period: formatDisplayDate(cursor),
-            baseAmount: base,
-            gstPercent: gstPct,
-            gstAmount: gst,
-            totalAmount: rate,
-            amountPaid: 0,
-            balanceDue: rate,
-            status: 'Pending',
-            paymentMethod: null,
-            paidDate: null,
-            createdAt: new Date().toISOString(),
-            autoGenerated: true,
-            notes: activeSwapPlate
-              ? `Daily ${lease.billingFrequency || 'Daily'} lease invoice (${formatDisplayDate(cursor)}) · Swap vehicle ${activeSwapPlate} active (lease continues).`
-              : `Daily ${lease.billingFrequency || 'Daily'} lease invoice (${formatDisplayDate(cursor)}).`
-          };
-
-          const walletRes = applyWalletSettlementForInvoice(driversData, newInv, {
-            txType: `Daily Lease Auto-Debit (${lease.leaseNumber})`,
-            txMethodLabel: `${lease.vehicleRegistration} · ${invNumber}`
-          });
-          if (walletRes.driverModified) driversModified = true;
-
-          invoicesData.invoices.unshift(newInv);
-          lease.lastInvoiceId = invNumber;
-          createdCount++;
-        }
-
-        cursor = addDaysToDateOnly(cursor, stepDays);
+    if (!isFixedLeaseRecord(lease)) {
+      // Yesterday is checked as well, for trips that ended after the last run of the day.
+      for (const dateOnly of [yesterdayStr, todayStr]) {
+        if (dateOnly < startOnly) continue;
+        const result = reconcileRevenueShareDay(lease, dateOnly, invoicesData, driversData, activeSwapPlate);
+        if (result.changed) createdCount++;
+        if (result.driversModified) driversModified = true;
       }
-    } else {
-      const driverSharePct = Number(lease.driverSharePercent || 20);
-      const sikharSharePct = Number(lease.sikharSharePercent || 80);
-      const leaseSlabs = (Array.isArray(lease.revenueSlabs) && lease.revenueSlabs.length > 0)
-        ? lease.revenueSlabs
-        : DEFAULT_RAPIDO_REVENUE_SLABS;
-      const rSummary = computeRapidoSummaryForDriver(
-        todayCompletedTrips,
-        lease.driverPhone || lease.customerPhone,
-        activeSwapPlate || lease.vehicleRegistration,
-        driverSharePct,
-        sikharSharePct,
-        leaseSlabs
+      continue;
+    }
+
+    const rate = Number(lease.rateAmount || 0);
+    if (rate <= 0) continue;
+
+    const stepDays = billingStepDays(lease);
+    let cursor = firstBillingDate(startOnly, stepDays, todayStr);
+    let guard = 0;
+
+    while (cursor <= todayStr && guard < 45) {
+      guard++;
+      const billingDate = cursor;
+      cursor = addDaysToDateOnly(cursor, stepDays);
+      if (isLeaseDateOnLeave(lease, billingDate, leasesData.leaves || [])) continue;
+      if (lease.openingChargedDate === billingDate) continue;
+
+      const alreadyExists = (invoicesData.invoices || []).some(
+        inv =>
+          inv.source !== 'escrow-deposit' &&
+          (inv.leaseId ? inv.leaseId === lease.id : inv.leaseNumber === lease.leaseNumber) &&
+          toDateOnly(inv.invoiceDate) === billingDate
       );
-      if (rSummary.tripCount > 0 && rSummary.sikharShare > 0) {
-        const loginStats = computeLoginHoursForDriver(
-          getAllTripsForDate(todayStr),
-          lease.driverPhone || lease.customerPhone,
-          activeSwapPlate || lease.vehicleRegistration,
-          todayStr
-        );
-        const alreadyExists = (invoicesData.invoices || []).some(
-          inv =>
-            inv.source !== 'escrow-deposit' &&
-            ((inv.leaseId === lease.id || inv.leaseNumber === lease.leaseNumber) ||
-              (normalizePhone10(inv.driverPhone) && normalizePhone10(inv.driverPhone) === normalizePhone10(lease.driverPhone || lease.customerPhone))) &&
-            toDateOnly(inv.invoiceDate) === todayStr
-        );
-        if (!alreadyExists) {
-          const totalAmt = rSummary.sikharShare;
-          const invNumber = `INV-26-${Date.now().toString().slice(-5)}${String(createdCount + 1).padStart(2, '0')}`;
-          const effDriverPct = rSummary.driverSharePercent;
-          const effSikharPct = rSummary.sikharSharePercent;
+      if (alreadyExists) continue;
 
-          const revInv = {
-            id: invNumber,
-            invoiceNumber: invNumber,
-            leaseId: lease.id,
-            leaseNumber: lease.leaseNumber,
-            customerName: lease.customerName,
-            customerId: lease.customerId,
-            driverId: lease.driverId,
-            driverName: lease.driverName || lease.customerName,
-            driverPhone: lease.driverPhone || lease.customerPhone,
-            vehicleRegistration: lease.vehicleRegistration,
-            vehicleModel: lease.vehicleModel,
-            invoiceDate: todayStr,
-            dueDate: todayStr,
-            startDate: todayStr,
-            endDate: todayStr,
-            period: formatDisplayDate(todayStr),
-            baseAmount: totalAmt,
-            gstPercent: 0,
-            gstAmount: 0,
-            totalAmount: totalAmt,
-            amountPaid: 0,
-            balanceDue: totalAmt,
-            status: 'Pending',
-            paymentMethod: null,
-            paidDate: null,
-            autoGenerated: true,
-            source: 'rapido-sharing',
-            rapidoMeta: {
-              date: todayStr,
-              tripCount: rSummary.tripCount,
-              grossEarnings: rSummary.grossEarnings,
-              netEarnings: rSummary.netEarnings,
-              driverShare: rSummary.driverShare,
-              sikharShare: rSummary.sikharShare,
-              driverSharePercent: effDriverPct,
-              sikharSharePercent: effSikharPct,
-              appliedSlab: rSummary.appliedSlab,
-              loginHours: loginStats.loginHours,
-              loginMinutes: loginStats.loginMinutes,
-              loginHoursLabel: loginStats.loginHoursLabel
-            },
-            notes: `Rapido Revenue Share (${effDriverPct}% Driver / ${effSikharPct}% Sikhar${rSummary.appliedSlab ? ` · Slab ${rSummary.appliedSlab.label}` : ''} on ${rSummary.tripCount} trips).`
-          };
+      const gstPct = lease.taxPercent !== undefined && lease.taxPercent !== null
+        ? Math.max(0, Number(lease.taxPercent) || 0)
+        : 5;
+      const base = lease.baseRateAmount !== undefined && lease.baseRateAmount !== null
+        ? Number(lease.baseRateAmount)
+        : (gstPct > 0 ? roundMoney(rate / (1 + gstPct / 100)) : rate);
+      const gst = lease.gstAmountPerDay !== undefined && lease.gstAmountPerDay !== null
+        ? Number(lease.gstAmountPerDay)
+        : roundMoney(rate - base);
 
-          const walletRes = applyWalletSettlementForInvoice(driversData, revInv, {
-            txType: 'Rapido Share Auto-Debit',
-            txMethodLabel: `Rapido Invoice ${invNumber} (${effDriverPct}/${effSikharPct})`
-          });
-          if (walletRes.driverModified) driversModified = true;
+      const invoice = buildLeaseInvoice(lease, billingDate, {
+        baseAmount: base,
+        gstPercent: gstPct,
+        gstAmount: gst,
+        totalAmount: rate,
+        balanceDue: rate,
+        notes: activeSwapPlate
+          ? `${lease.billingFrequency || 'Daily'} lease invoice (${formatDisplayDate(billingDate)}) · Swap vehicle ${activeSwapPlate} active (lease continues).`
+          : `${lease.billingFrequency || 'Daily'} lease invoice (${formatDisplayDate(billingDate)}).`
+      });
+      const walletRes = applyWalletSettlementForInvoice(driversData, invoice, {
+        txType: `${lease.billingFrequency || 'Daily'} Lease Auto-Debit (${lease.leaseNumber})`,
+        txMethodLabel: `${lease.vehicleRegistration} · ${invoice.invoiceNumber}`
+      });
+      if (walletRes.driverModified) driversModified = true;
 
-          invoicesData.invoices.unshift(revInv);
-          lease.lastInvoiceId = invNumber;
-          createdCount++;
-        }
-      }
+      invoicesData.invoices.unshift(invoice);
+      lease.lastInvoiceId = invoice.invoiceNumber;
+      createdCount++;
     }
   }
 
@@ -985,9 +892,6 @@ export function reconcileDailyLeaseInvoices() {
     writeJson(INVOICES_FILE, invoicesData);
     writeJson(LEASES_FILE, leasesData);
     if (driversModified) writeJson(DRIVERS_FILE, driversData);
-    persistOperationalDomains(['invoices', 'leases', 'drivers']).catch((err) => {
-      console.warn('Could not persist daily generated invoices to DB:', err?.message || err);
-    });
   }
 
   return { createdCount };
@@ -1013,23 +917,18 @@ function recalculateLeaseSummary(leasesData) {
 function releaseDriverAndVehicleForLease(lease, allLeases, driversData, fleetData) {
   const leaseReg = String(lease.vehicleRegistration || '').trim().toUpperCase();
 
+  const leaseDriver = {
+    id: lease.driverId,
+    phone: lease.driverPhone || lease.customerPhone,
+    name: lease.driverName || lease.customerName
+  };
   const otherActiveDriverLease = (allLeases || []).some(l =>
     l.id !== lease.id &&
     l.status === 'Active' &&
-    (
-      (lease.driverId && l.driverId === lease.driverId) ||
-      (lease.driverName && l.driverName?.toLowerCase() === lease.driverName.toLowerCase()) ||
-      (lease.customerPhone && l.customerPhone === lease.customerPhone)
-    )
+    matchesDriverSafe(leaseDriver, l)
   );
 
-  const matchedDriver = lease.driverId
-    ? (driversData.drivers || []).find(d => d.id === lease.driverId)
-    : (driversData.drivers || []).find(
-        d =>
-          (lease.driverName && d.name?.toLowerCase() === lease.driverName.toLowerCase()) ||
-          (lease.customerPhone && d.phone === lease.customerPhone)
-      );
+  const matchedDriver = (driversData.drivers || []).find(d => matchesDriverSafe(d, lease));
 
   if (matchedDriver) {
     if (matchedDriver.deal && (!matchedDriver.deal.leaseId || matchedDriver.deal.leaseId === lease.id)) {
@@ -1057,8 +956,13 @@ function releaseDriverAndVehicleForLease(lease, allLeases, driversData, fleetDat
         v => String(v.registration || '').trim().toUpperCase() === leaseReg
       );
       if (matchedVehicle) {
-        matchedVehicle.status = 'Ready to Deploy';
+        // A vehicle under repair stays in the workshop when its lease ends.
+        if (matchedVehicle.status !== 'At Workshop' && matchedVehicle.status !== 'Breakdown') {
+          matchedVehicle.status = 'Ready to Deploy';
+        }
         matchedVehicle.driver = 'Unassigned';
+        matchedVehicle.driverPhone = '—';
+        matchedVehicle.driverStatus = 'Available in Yard';
         if ('assignedDriver' in matchedVehicle) matchedVehicle.assignedDriver = null;
         if ('currentDriver' in matchedVehicle) matchedVehicle.currentDriver = null;
       }
@@ -1067,6 +971,7 @@ function releaseDriverAndVehicleForLease(lease, allLeases, driversData, fleetDat
 }
 
 export function reconcileExpiredLeases() {
+  if (!isStoreWritable()) return { updatedCount: 0 };
   const leasesData = readJson(LEASES_FILE, { summary: {}, leases: [] });
   const list = leasesData.leases || [];
   const todayStr = getTodayDateOnly();
@@ -1098,17 +1003,14 @@ export function reconcileExpiredLeases() {
   writeJson(LEASES_FILE, leasesData);
   writeJson(DRIVERS_FILE, driversData);
   writeJson(FLEET_FILE, fleetData);
-  persistOperationalDomains(['leases', 'drivers', 'fleet']).catch((err) => {
-    console.warn('Could not persist expired lease reconciliation to DB:', err?.message || err);
-  });
 
   return { updatedCount: expiredNow.length };
 }
 
 function syncDriverFromLease(lease) {
-  if (!lease?.driverId) return;
+  if (!lease) return;
   const driversData = readJson(DRIVERS_FILE, { drivers: [] });
-  const driver = (driversData.drivers || []).find(d => d.id === lease.driverId);
+  const driver = (driversData.drivers || []).find(d => matchesDriverSafe(d, lease));
   if (!driver) return;
   driver.deal = {
     ...(driver.deal || {}),
@@ -1363,8 +1265,8 @@ router.post('/leases', (req, res) => {
       }
     });
   }
-  const orderId = `ORD-26-${Date.now().toString().slice(-6)}`;
-  const leaseNumber = `LSE-2026-${(data.leases.length + 1).toString().padStart(4, '0')}`;
+  const orderId = `ORD-26-${uniqueSuffix()}`;
+  const leaseNumber = `LSE-2026-${String(nextSequence(data.leases.map(l => l.leaseNumber), /^LSE-2026-(\d+)$/)).padStart(4, '0')}`;
 
   const isRevShare = dealType.toLowerCase().includes('revenue');
   const cleanTaxPct = Math.max(0, Number(taxPercent) || 0);
@@ -1412,7 +1314,7 @@ router.post('/leases', (req, res) => {
     leaseNumber,
     customerName: customerName.trim(),
     customerPhone: customerPhone.trim(),
-    customerId: `CUST-26-${Date.now().toString().slice(-5)}`,
+    customerId: `CUST-26-${uniqueSuffix()}`,
     driverId: driverId || null,
     driverName: driverName ? driverName.trim() : null,
     driverPhone: driverPhone ? driverPhone.trim() : null,
@@ -1442,7 +1344,7 @@ router.post('/leases', (req, res) => {
     depositStatus: depStatus,
     depositPaid: paidAmt,
     depositPending: pendAmt,
-    depositReceipt: isConfirmed ? (depositReceiptRef || `UTR-ESC-${Date.now().toString().slice(-4)}`) : null,
+    depositReceipt: isConfirmed ? (depositReceiptRef || `UTR-ESC-${uniqueSuffix()}`) : null,
     agreementVersion: agreementSigned === true ? 'v1.0 (Executed)' : null,
     agreementSigned: agreementSigned === true,
     signedDate: agreementSigned === true ? new Date().toISOString() : null,
@@ -1451,7 +1353,7 @@ router.post('/leases', (req, res) => {
     status: autoActivate && agreementSigned === true && isConfirmed ? 'Active' : 'Pending Activation',
     invoiceSchedule: isRevShare ? 'Rapido API Settlement Feed Sync' : `${billingFrequency} Debit on Billing Date`,
     lastInvoiceId: null,
-    openingChargedDate: (!isRevShare && numericRate > 0) ? getTodayDateOnly() : null,
+    openingChargedDate: (!isRevShare && numericRate > 0) ? normalizedStartDate : null,
     walletChargeApplied: false,
     walletChargeStatus: isRevShare ? 'Revenue Share' : 'Not Charged',
     walletDeducted: 0,
@@ -1461,13 +1363,7 @@ router.post('/leases', (req, res) => {
 
   // Sync with Drivers & automatically deduct lease cost from Driver Wallet (or record Pending Lease)
   const driversData = readJson(DRIVERS_FILE, { drivers: [] });
-  const matchedDriver = newLease.driverId
-    ? (driversData.drivers || []).find(d => d.id === newLease.driverId)
-    : (driversData.drivers || []).find(
-        d =>
-          (newLease.driverName && d.name?.toLowerCase() === newLease.driverName.toLowerCase()) ||
-          (newLease.customerPhone && d.phone === newLease.customerPhone)
-      );
+  const matchedDriver = (driversData.drivers || []).find(d => matchesDriverSafe(d, newLease));
 
   if (matchedDriver) {
     matchedDriver.deal = {
@@ -1530,11 +1426,11 @@ router.post('/leases', (req, res) => {
 
       if (deductedNow > 0) {
         const paidTxn = {
-          id: `WTX-LSE-${Date.now().toString().slice(-4)}`,
+          id: `WTX-LSE-${uniqueSuffix()}`,
           date: dateStr,
           forDate: formatDisplayDate(normalizedStartDate),
           type: `Lease Rental Auto-Debit (${newLease.leaseNumber})`,
-          amount: `-₹${deductedNow.toLocaleString('en-IN')}.00`,
+          amount: `-₹${deductedNow.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
           method: shortfall > 0
             ? `${newLease.vehicleRegistration} · Partial Wallet Debit (₹${deductedNow.toLocaleString('en-IN')} cut · ₹${shortfall.toLocaleString('en-IN')} remaining)`
             : `${newLease.vehicleRegistration} · Deducted from Wallet`,
@@ -1615,6 +1511,8 @@ router.post('/leases', (req, res) => {
     if (matchedVehicle) {
       matchedVehicle.status = 'On Road';
       matchedVehicle.driver = newLease.driverName || newLease.customerName;
+      matchedVehicle.driverPhone = newLease.driverPhone || newLease.customerPhone;
+      matchedVehicle.driverStatus = 'On Duty';
       writeJson(FLEET_FILE, fleetData);
     }
   }
@@ -1622,7 +1520,7 @@ router.post('/leases', (req, res) => {
   // Generate initial invoice synced with wallet deduction status
   if (!isRevShare) {
     const invoicesData = readJson(INVOICES_FILE, { summary: {}, invoices: [] });
-    const invId = `INV-26-${Date.now().toString().slice(-6)}`;
+    const invId = `INV-26-${uniqueSuffix()}`;
     const gstPct = newLease.taxPercent !== undefined && newLease.taxPercent !== null
       ? Math.max(0, Number(newLease.taxPercent) || 0)
       : 5;
@@ -1665,8 +1563,8 @@ router.post('/leases', (req, res) => {
       createdAt: new Date().toISOString(),
       paymentHistory: paidFromWallet > 0
         ? [{
-            id: `PMT-LSE-${Date.now().toString().slice(-5)}`,
-            receiptNumber: `RCP-LSE-${Date.now().toString().slice(-5)}`,
+            id: `PMT-LSE-${uniqueSuffix()}`,
+            receiptNumber: `RCP-LSE-${uniqueSuffix()}`,
             date: new Date().toISOString(),
             amount: paidFromWallet,
             method: 'Driver Spendable Wallet',
@@ -1699,7 +1597,7 @@ router.post('/leases', (req, res) => {
   // Generate Escrow Security Deposit Invoice & auto-cut remaining escrow from wallet if pending
   if (numDeposit > 0) {
     const invoicesData = readJson(INVOICES_FILE, { summary: {}, invoices: [] });
-    const escrowInvId = `INV-26-${(Date.now() + 17).toString().slice(-6)}`;
+    const escrowInvId = `INV-26-${uniqueSuffix()}`;
     const escrowDate = newLease.startDate || getTodayDateOnly();
     const escrowBase = Math.round((numDeposit / 1.05) * 100) / 100;
     const escrowGst = Math.round((numDeposit - escrowBase) * 100) / 100;
@@ -1846,10 +1744,68 @@ router.post('/leases/:id/sign', (req, res) => {
   });
 });
 
+function findOpenDepositInvoice(invoicesData, lease) {
+  return (invoicesData.invoices || []).find(
+    inv =>
+      inv.source === 'escrow-deposit' &&
+      (inv.leaseId ? inv.leaseId === lease.id : inv.leaseNumber === lease.leaseNumber) &&
+      inv.status !== 'Paid' && inv.status !== 'Waived'
+  );
+}
+
+// The deposit was received outside the wallet. Its invoice has to be closed as well,
+// otherwise the next wallet top-up collects the same deposit again.
+function settleDepositInvoice(lease, depositAmount, reference) {
+  const invoicesData = readJson(INVOICES_FILE, { summary: {}, invoices: [] });
+  const invoice = findOpenDepositInvoice(invoicesData, lease);
+  if (!invoice) return;
+  const previousDue = invoiceDue(invoice);
+  const received = roundMoney(depositAmount - (Number(invoice.amountPaid) || 0));
+  if (Number(invoice.totalAmount) !== depositAmount) {
+    invoice.totalAmount = depositAmount;
+    invoice.baseAmount = roundMoney(depositAmount / (1 + (Number(invoice.gstPercent) || 0) / 100));
+    invoice.gstAmount = roundMoney(depositAmount - invoice.baseAmount);
+  }
+  invoice.amountPaid = depositAmount;
+  invoice.balanceDue = 0;
+  invoice.status = 'Paid';
+  invoice.paymentMethod = 'Security Deposit';
+  invoice.paidDate = new Date().toISOString();
+  invoice.receiptReference = reference;
+  invoice.paymentHistory = Array.isArray(invoice.paymentHistory) ? invoice.paymentHistory : [];
+  invoice.paymentHistory.push({
+    receiptNumber: `RCP-${uniqueSuffix()}`,
+    date: new Date().toISOString(),
+    amount: received,
+    paymentMethod: 'Security Deposit',
+    reference,
+    balanceRemaining: 0,
+    status: 'Full Settlement',
+    collectedBy: 'Finance / Admin Desk'
+  });
+  recalculateInvoiceSummaries(invoicesData);
+  writeJson(INVOICES_FILE, invoicesData);
+
+  const driversData = readJson(DRIVERS_FILE, { drivers: [] });
+  const driver = (driversData.drivers || []).find(d => matchesDriverSafe(d, lease));
+  if (driver?.wallet) {
+    reduceWalletDues(driver.wallet, invoice, previousDue);
+    writeJson(DRIVERS_FILE, driversData);
+  }
+}
+
+function giveVehicleToLeaseDriver(lease) {
+  if (lease.status !== 'Active' || !lease.vehicleRegistration) return;
+  const driversData = readJson(DRIVERS_FILE, { drivers: [] });
+  const driver = (driversData.drivers || []).find(d => matchesDriverSafe(d, lease));
+  allocateLeaseVehicle(lease, driver);
+  if (driver) writeJson(DRIVERS_FILE, driversData);
+}
+
 // POST /api/rentals/leases/:id/deposit - Confirm Escrow Deposit (PDF Step 05)
 router.post('/leases/:id/deposit', (req, res) => {
   const { id } = req.params;
-  const { amount, reference = `DEP-${Date.now().toString().slice(-6)}` } = req.body;
+  const { amount, reference = `DEP-${uniqueSuffix()}` } = req.body || {};
   const data = readJson(LEASES_FILE, { leases: [] });
   const index = (data.leases || []).findIndex(l => l.id === id || l.leaseNumber === id);
   if (index === -1) {
@@ -1873,34 +1829,8 @@ router.post('/leases/:id/deposit', (req, res) => {
   recalculateLeaseSummary(data);
   writeJson(LEASES_FILE, data);
   syncDriverFromLease(data.leases[index]);
-
-  if (data.leases[index].status === 'Active' && data.leases[index].vehicleRegistration) {
-    const driversData = readJson(DRIVERS_FILE, { drivers: [] });
-    const drv = (driversData.drivers || []).find((d) => d.id === data.leases[index].driverId);
-    if (drv) {
-      drv.vehicle = {
-        registration: data.leases[index].vehicleRegistration,
-        model: data.leases[index].vehicleModel || '',
-        type: data.leases[index].vehicleType || 'CNG',
-        status: 'Assigned 1:1'
-      };
-      if (drv.status !== 'On Leave' && drv.status !== 'Suspended') {
-        drv.status = 'On Duty';
-      }
-      writeJson(DRIVERS_FILE, driversData);
-    }
-    const fleetData = readJson(FLEET_FILE, { vehicles: [] });
-    const matchedVeh = (fleetData.vehicles || []).find((v) => v.registration === data.leases[index].vehicleRegistration);
-    if (matchedVeh) {
-      matchedVeh.driver = data.leases[index].driverName || data.leases[index].customerName;
-      matchedVeh.driverPhone = data.leases[index].driverPhone || data.leases[index].customerPhone;
-      matchedVeh.driverStatus = 'On Duty';
-      if (matchedVeh.status !== 'At Workshop' && matchedVeh.status !== 'Breakdown') {
-        matchedVeh.status = 'On Road';
-      }
-      writeJson(FLEET_FILE, fleetData);
-    }
-  }
+  settleDepositInvoice(data.leases[index], depositAmount, reference);
+  giveVehicleToLeaseDriver(data.leases[index]);
 
   res.json({
     success: true,
@@ -1912,6 +1842,7 @@ router.post('/leases/:id/deposit', (req, res) => {
 // POST /api/rentals/leases/:id/activate - Final Activation Gate (PDF Step 06)
 router.post('/leases/:id/activate', (req, res) => {
   const { id } = req.params;
+  reconcileExpiredLeases();
   const data = readJson(LEASES_FILE, { leases: [] });
   const index = (data.leases || []).findIndex(l => l.id === id || l.leaseNumber === id);
   if (index === -1) {
@@ -1926,7 +1857,6 @@ router.post('/leases/:id/activate', (req, res) => {
     return res.status(400).json({ success: false, message: 'Activation blocked: Security deposit must be verified in escrow.' });
   }
 
-  reconcileExpiredLeases();
   const overlapConflict = findLeaseOverlapConflict(data.leases, lease, lease.id);
   if (overlapConflict) {
     return res.status(409).json({
@@ -1942,9 +1872,11 @@ router.post('/leases/:id/activate', (req, res) => {
 
   lease.status = 'Active';
   lease.startDate = lease.startDate || getTodayDateOnly();
+  lease.activatedAt = lease.activatedAt || new Date().toISOString();
   recalculateLeaseSummary(data);
   writeJson(LEASES_FILE, data);
   syncDriverFromLease(lease);
+  giveVehicleToLeaseDriver(lease);
 
   res.json({
     success: true,
@@ -1990,25 +1922,14 @@ router.post('/leases/:id/end', (req, res) => {
 // =========================================================================
 
 function recalculateInvoiceSummaries(invoicesData) {
-  const invs = invoicesData.invoices || [];
-  invoicesData.summary = invoicesData.summary || {};
-  invoicesData.summary.totalInvoices = invs.length;
-  invoicesData.summary.totalBilled = Math.round(invs.reduce((sum, i) => sum + (Number(i.totalAmount) || 0), 0) * 100) / 100;
-  invoicesData.summary.totalCollected = Math.round(invs.reduce((sum, i) => sum + (Number(i.amountPaid) || 0), 0) * 100) / 100;
-  invoicesData.summary.totalPending = Math.round(invs.reduce((sum, i) => {
-    if (i.status === 'Waived') return sum;
-    const due = Number(i.balanceDue !== undefined ? i.balanceDue : (i.totalAmount - (i.amountPaid || 0)));
-    return sum + Math.max(0, due);
-  }, 0) * 100) / 100;
-  invoicesData.summary.paidCount = invs.filter(i => i.status === 'Paid').length;
-  invoicesData.summary.overdueCount = invs.filter(i => i.status !== 'Paid' && i.status !== 'Waived').length;
-  invoicesData.summary.partialCount = invs.filter(i => i.status === 'Partially Paid' || (i.amountPaid > 0 && i.balanceDue > 0)).length;
+  invoicesData.summary = { ...(invoicesData.summary || {}), ...summarizeInvoices(invoicesData.invoices) };
 }
 
 // GET /api/rentals/invoices - List invoices with filters
 router.get('/invoices', (req, res) => {
   reconcileDailyLeaseInvoices();
   const { status, search, driverId, driverPhone } = req.query;
+  const isDriver = req.auth?.role === 'driver';
   const data = readJson(INVOICES_FILE, { summary: {}, invoices: [] });
   const leasesData = readJson(LEASES_FILE, { leases: [] });
   const leaseMap = new Map();
@@ -2084,9 +2005,9 @@ router.get('/invoices', (req, res) => {
   res.json({
     success: true,
     data: {
-      summary: data.summary,
+      summary: isDriver ? summarizeInvoices(list) : data.summary,
       invoices: list,
-      totalCount: (data.invoices || []).length,
+      totalCount: isDriver ? list.length : (data.invoices || []).length,
       filteredCount: list.length
     }
   });
@@ -2100,18 +2021,19 @@ router.post('/invoices', (req, res) => {
     driverPhone,
     driverId,
     vehicleRegistration,
-    vehicleModel = 'Maruti WagonR Tour H3',
+    vehicleModel = '',
     leaseId = null,
     leaseNumber = null,
-    amount = 1000,
+    amount,
     startDate,
     dueDate,
     endDate,
     notes = 'Daily lease rental fee'
-  } = req.body;
+  } = req.body || {};
 
-  if (!customerName || !amount) {
-    return res.status(400).json({ success: false, message: 'Customer name and amount are required.' });
+  const totalAmt = roundMoney(amount);
+  if (!String(customerName || '').trim() || !(totalAmt > 0)) {
+    return res.status(400).json({ success: false, message: 'Customer name and an amount above ₹0 are required.' });
   }
 
   const data = readJson(INVOICES_FILE, { summary: {}, invoices: [] });
@@ -2128,8 +2050,7 @@ router.post('/invoices', (req, res) => {
       });
     }
   }
-  const invNumber = `INV-26-${Date.now().toString().slice(-6)}`;
-  const totalAmt = Number(amount) || 1000;
+  const invNumber = `INV-26-${uniqueSuffix()}`;
   const base = Math.round((totalAmt / 1.05) * 100) / 100;
   const gst = Math.round((totalAmt - base) * 100) / 100;
 
@@ -2137,18 +2058,18 @@ router.post('/invoices', (req, res) => {
     id: invNumber,
     invoiceNumber: invNumber,
     customerName: customerName.trim(),
-    customerId: `CUST-26-${Date.now().toString().slice(-5)}`,
-    driverId: driverId || 'drv-01',
-    driverName: (driverName || customerName).trim(),
-    driverPhone: driverPhone || '+91 98112 34567',
-    vehicleRegistration: (vehicleRegistration || 'HR26DK8821').trim().toUpperCase(),
+    customerId: `CUST-26-${uniqueSuffix()}`,
+    driverId: driverId || null,
+    driverName: String(driverName || customerName).trim(),
+    driverPhone: driverPhone || '',
+    vehicleRegistration: String(vehicleRegistration || 'UNASSIGNED').trim().toUpperCase(),
     vehicleModel,
     leaseId: leaseId || null,
     leaseNumber: leaseNumber || null,
-    invoiceDate: startDate || new Date().toISOString().split('T')[0],
-    dueDate: dueDate || endDate || new Date().toISOString().split('T')[0],
-    startDate: startDate || new Date().toISOString().split('T')[0],
-    endDate: endDate || dueDate || new Date().toISOString().split('T')[0],
+    invoiceDate: invDateOnly,
+    dueDate: dueDate || endDate || invDateOnly,
+    startDate: invDateOnly,
+    endDate: endDate || dueDate || invDateOnly,
     period: new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }),
     baseAmount: base,
     gstPercent: 5,
@@ -2159,6 +2080,7 @@ router.post('/invoices', (req, res) => {
     status: 'Pending',
     paymentMethod: null,
     paidDate: null,
+    createdAt: new Date().toISOString(),
     notes
   };
 
@@ -2199,18 +2121,18 @@ router.post('/invoices/:id/pay-wallet', (req, res) => {
     return res.status(400).json({ success: false, message: 'Invoice is already fully paid.' });
   }
 
-  const currentDue = Number(invoice.balanceDue !== undefined ? invoice.balanceDue : (invoice.totalAmount - (invoice.amountPaid || 0)));
+  const currentDue = invoiceDue(invoice);
+  if (currentDue <= 0) {
+    return res.status(400).json({ success: false, message: 'This invoice has no balance due.' });
+  }
 
   // Load Driver Wallet to check and deduct spendable balance
   const driversData = readJson(DRIVERS_FILE, { drivers: [] });
-  const driverIndex = (driversData.drivers || []).findIndex(d =>
-    d.id === invoice.driverId ||
-    d.name.toLowerCase() === invoice.driverName.toLowerCase() ||
-    d.phone === invoice.driverPhone
-  );
-
-  const driver = driverIndex !== -1 ? driversData.drivers[driverIndex] : null;
-  const spendable = driver?.wallet?.spendableBalance || 0;
+  const driver = (driversData.drivers || []).find(d => matchesDriverSafe(d, invoice));
+  if (!driver) {
+    return res.status(404).json({ success: false, message: 'No driver wallet is linked to this invoice.' });
+  }
+  const spendable = Number(driver.wallet?.spendableBalance) || 0;
 
   if (spendable <= 0) {
     return res.status(400).json({
@@ -2221,8 +2143,8 @@ router.post('/invoices/:id/pay-wallet', (req, res) => {
 
   const requestedAmount = amount !== undefined && amount !== null && amount !== '' ? Number(amount) : null;
   const deductAmount = (requestedAmount !== null && !isNaN(requestedAmount) && requestedAmount > 0)
-    ? Math.min(requestedAmount, currentDue)
-    : Math.min(spendable, currentDue);
+    ? roundMoney(Math.min(requestedAmount, currentDue))
+    : roundMoney(Math.min(spendable, currentDue));
 
   if (spendable < deductAmount) {
     return res.status(400).json({
@@ -2233,23 +2155,20 @@ router.post('/invoices/:id/pay-wallet', (req, res) => {
 
   // Deduct from driver wallet
   const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + ', ' + new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-  const txnId = `WTX-INV-${Date.now().toString().slice(-4)}`;
-  const receiptNumber = `RCP-${Date.now().toString().slice(-6)}`;
+  const txnId = `WTX-INV-${uniqueSuffix()}`;
+  const receiptNumber = `RCP-${uniqueSuffix()}`;
   const isFull = deductAmount >= currentDue;
 
-  driver.wallet.spendableBalance = Math.max(0, driver.wallet.spendableBalance - deductAmount);
-  driver.wallet.postedBalance = Math.max(0, driver.wallet.postedBalance - deductAmount);
-  driver.wallet.outstandingDues = Math.max(0, (driver.wallet.outstandingDues || 0) - deductAmount);
-  if (driver.wallet.spendableBalance <= 500 && driver.wallet.spendableBalance > 0) {
-    driver.wallet.status = 'Low Balance';
-  }
+  // The dues and the wallet status are updated once, by clearDriverPendingFromInvoice below.
+  driver.wallet.postedBalance = roundMoney(Number(driver.wallet.postedBalance ?? spendable) - deductAmount);
+  driver.wallet.spendableBalance = roundMoney(spendable - deductAmount);
 
   const debitTxn = {
     id: txnId,
     date: dateStr,
     forDate: formatDisplayDate(invoice.invoiceDate || getTodayDateOnly()),
     type: 'Invoice Auto-Debit',
-    amount: `-₹${deductAmount.toLocaleString('en-IN')}.00`,
+    amount: `-₹${deductAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
     method: `${isFull ? 'Full Settlement' : 'Partial Payment'}: ${invoice.invoiceNumber} [${invoice.vehicleRegistration}]`,
     balanceAfter: formatWalletBalanceAfter(driver.wallet.spendableBalance),
     status: 'Settled'
@@ -2301,7 +2220,7 @@ router.post('/invoices/:id/pay-wallet', (req, res) => {
 // POST /api/rentals/invoices/:id/pay-direct - Pay / Collect Invoice via External UPI / Cash
 router.post('/invoices/:id/pay-direct', (req, res) => {
   const { id } = req.params;
-  const { paymentMethod = 'UPI', reference = `UPI-${Date.now().toString().slice(-6)}`, amount } = req.body;
+  const { paymentMethod = 'UPI', reference = `UPI-${uniqueSuffix()}`, amount } = req.body || {};
 
   const invoicesData = readJson(INVOICES_FILE, { summary: {}, invoices: [] });
   const index = (invoicesData.invoices || []).findIndex(i => i.id === id || i.invoiceNumber === id);
@@ -2314,7 +2233,7 @@ router.post('/invoices/:id/pay-direct', (req, res) => {
     return res.status(400).json({ success: false, message: 'Invoice is already fully paid.' });
   }
 
-  const currentDue = Number(invoice.balanceDue !== undefined ? invoice.balanceDue : (invoice.totalAmount - (invoice.amountPaid || 0)));
+  const currentDue = invoiceDue(invoice);
   const requestedAmount = amount !== undefined && amount !== null && amount !== '' ? Number(amount) : null;
   const collectAmount = (requestedAmount !== null && !isNaN(requestedAmount) && requestedAmount > 0)
     ? Math.round(requestedAmount * 100) / 100
@@ -2330,7 +2249,7 @@ router.post('/invoices/:id/pay-direct', (req, res) => {
     });
   }
 
-  const receiptNumber = `RCP-${Date.now().toString().slice(-6)}`;
+  const receiptNumber = `RCP-${uniqueSuffix()}`;
   const isFull = collectAmount >= currentDue;
 
   invoice.amountPaid = Math.round(((invoice.amountPaid || 0) + collectAmount) * 100) / 100;
@@ -2373,7 +2292,7 @@ router.post('/invoices/:id/pay-direct', (req, res) => {
 // POST /api/rentals/invoices/:id/waive - Waive Off / Issue Credit Note
 router.post('/invoices/:id/waive', (req, res) => {
   const { id } = req.params;
-  const { reason = 'Service waiver / administrative adjustment' } = req.body;
+  const { reason = 'Service waiver / administrative adjustment' } = req.body || {};
 
   const invoicesData = readJson(INVOICES_FILE, { summary: {}, invoices: [] });
   const index = (invoicesData.invoices || []).findIndex(i => i.id === id || i.invoiceNumber === id);
@@ -2382,9 +2301,12 @@ router.post('/invoices/:id/waive', (req, res) => {
   }
 
   const invoice = invoicesData.invoices[index];
-  const creditNoteId = `CN-26-${Date.now().toString().slice(-6)}`;
+  if (invoice.status === 'Waived') {
+    return res.status(400).json({ success: false, message: 'Invoice is already waived.' });
+  }
+  const creditNoteId = `CN-26-${uniqueSuffix()}`;
 
-  const prevBalanceDue = Number(invoice.balanceDue !== undefined ? invoice.balanceDue : (invoice.totalAmount - (invoice.amountPaid || 0))) || 0;
+  const prevBalanceDue = invoiceDue(invoice);
   invoice.status = 'Waived';
   invoice.paymentMethod = `Credit Note (${creditNoteId})`;
   invoice.paidDate = new Date().toISOString();
@@ -2404,6 +2326,9 @@ router.post('/invoices/:id/waive', (req, res) => {
 
 // POST /api/rentals/invoices/:id/pay-razorpay-demo - Dummy Razorpay Checkout Payment (Driver -> Admin)
 router.post('/invoices/:id/pay-razorpay-demo', (req, res) => {
+  if (process.env.DEMO_PAYMENTS_ENABLED === 'false') {
+    return res.status(403).json({ success: false, message: 'Online payment is not available yet. Please pay from your wallet or at the hub.' });
+  }
   const { id } = req.params;
   const { amount, paymentMode = 'UPI (Razorpay Demo)', razorpayPaymentId } = req.body || {};
 
@@ -2418,15 +2343,15 @@ router.post('/invoices/:id/pay-razorpay-demo', (req, res) => {
     return res.status(400).json({ success: false, message: 'Invoice is already fully paid.' });
   }
 
-  const currentDue = Number(invoice.balanceDue !== undefined ? invoice.balanceDue : (invoice.totalAmount - (invoice.amountPaid || 0)));
+  const currentDue = invoiceDue(invoice);
   const reqAmt = amount !== undefined && amount !== null && amount !== '' ? Number(amount) : currentDue;
   const payAmount = Math.min(currentDue, Math.max(0, Math.round((reqAmt || currentDue) * 100) / 100));
   if (payAmount <= 0) {
     return res.status(400).json({ success: false, message: 'Payment amount must be greater than ₹0.' });
   }
 
-  const payRef = razorpayPaymentId || `pay_RZP_DEMO_${Date.now().toString().slice(-8)}`;
-  const receiptNumber = `RCP-RZP-${Date.now().toString().slice(-6)}`;
+  const payRef = razorpayPaymentId || `pay_RZP_DEMO_${uniqueSuffix()}`;
+  const receiptNumber = `RCP-RZP-${uniqueSuffix()}`;
   const isFull = payAmount >= currentDue;
 
   invoice.amountPaid = Math.round(((invoice.amountPaid || 0) + payAmount) * 100) / 100;
@@ -2468,7 +2393,7 @@ router.post('/invoices/:id/pay-razorpay-demo', (req, res) => {
           id: payRef,
           date: dateStr,
           type: `Razorpay Invoice Paid (${invoice.invoiceNumber})`,
-          amount: `₹${payAmount.toLocaleString('en-IN')}.00`,
+          amount: `₹${payAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`,
           method: `${paymentMode} · Cleared Pending Due`,
           status: 'Paid via Razorpay'
         },
@@ -2524,9 +2449,9 @@ router.get('/rapido-sharing', (req, res) => {
     const loginStats = computeLoginHoursForDriver(allTripsForDate, p10, lease.vehicleRegistration, selectedDate);
     const existingInvoice = (invoicesData.invoices || []).find(
       inv =>
+        inv.source !== 'escrow-deposit' &&
         toDateOnly(inv.invoiceDate) === selectedDate &&
         (inv.leaseId === lease.id ||
-          inv.leaseNumber === lease.leaseNumber ||
           (p10 && normalizePhone10(inv.driverPhone || inv.customerPhone) === p10))
     );
 
@@ -2578,6 +2503,7 @@ router.get('/rapido-sharing', (req, res) => {
     const loginStats = computeLoginHoursForDriver(allTripsForDate, p10, sample.vehicleNumber || sample.vehicle, selectedDate);
     const existingInvoice = (invoicesData.invoices || []).find(
       inv =>
+        inv.source !== 'escrow-deposit' &&
         toDateOnly(inv.invoiceDate) === selectedDate &&
         ((p10 && normalizePhone10(inv.driverPhone || inv.customerPhone) === p10) ||
           (sample.vehicleNumber && String(inv.vehicleRegistration || '').toUpperCase() === String(sample.vehicleNumber).toUpperCase()))
@@ -2666,8 +2592,7 @@ router.get('/rapido-dashboard', (req, res) => {
     rangeEnd = cs <= ce ? ce : cs;
   }
 
-  const tripsJson = readJson(TRIPS_FILE, { trips: [] });
-  const allTrips = Array.isArray(tripsJson) ? tripsJson : (tripsJson.trips || []);
+  const allTrips = getTripIndex().all;
   const fleetData = readJson(FLEET_FILE, { vehicles: [] });
   const driversData = readJson(DRIVERS_FILE, { drivers: [] });
   const leasesData = readJson(LEASES_FILE, { leases: [], leaves: [] });
@@ -2676,7 +2601,6 @@ router.get('/rapido-dashboard', (req, res) => {
   const allDrivers = Array.isArray(driversData.drivers) ? driversData.drivers : [];
   const allLeases = Array.isArray(leasesData.leases) ? leasesData.leases : [];
 
-  const getTripDate = (t) => toDateOnly(t.createdAt || t.updatedAt || t.invoiceDate || t.startTime || t.endTime);
   const classifyTrip = (status) => {
     const s = String(status || '').toLowerCase().trim();
     if (!s) return 'live';
@@ -2775,7 +2699,7 @@ router.get('/rapido-dashboard', (req, res) => {
   const loginByDate = new Map();
   for (const r of (Array.isArray(loginHoursJson.records) ? loginHoursJson.records : [])) {
     const ld = toDateOnly(r.date);
-    if (!ld) continue;
+    if (!ld || r.environment === 'staging') continue;
     if (!loginByDate.has(ld)) loginByDate.set(ld, []);
     loginByDate.get(ld).push({
       p10: normalizePhone10(r.phone),
@@ -3303,7 +3227,7 @@ router.post('/rapido-sharing/generate-invoice', (req, res) => {
     });
   }
 
-  const invNumber = `INV-26-${Date.now().toString().slice(-6)}`;
+  const invNumber = `INV-26-${uniqueSuffix()}`;
 
   const newInvoice = {
     id: invNumber,
@@ -3311,7 +3235,7 @@ router.post('/rapido-sharing/generate-invoice', (req, res) => {
     leaseId: leaseId || null,
     leaseNumber: leaseNumber || null,
     customerName: driverName,
-    customerId: `CUST-26-${Date.now().toString().slice(-5)}`,
+    customerId: `CUST-26-${uniqueSuffix()}`,
     driverId: driverId || null,
     driverName,
     driverPhone,
@@ -3371,6 +3295,37 @@ router.post('/rapido-sharing/generate-invoice', (req, res) => {
   });
 });
 
+// The share percentage depends on each day's gross fare, so the all-time figure is the sum of the days.
+function computeAllTimeRapidoSummary(driverPhone, vehicleReg, driverPct, sikharPct, slabs) {
+  const belongs = createTripMatcher(driverPhone, vehicleReg);
+  const total = { tripCount: 0, grossEarnings: 0, driverShare: 0, sikharShare: 0, totalKm: 0, trips: [] };
+  for (const dayTrips of getTripIndex().byDate.values()) {
+    const own = dayTrips.filter((t) => isCompletedTrip(t) && belongs(t));
+    if (own.length === 0) continue;
+    const day = computeRapidoSummaryForDriver(own, driverPhone, vehicleReg, driverPct, sikharPct, slabs);
+    total.tripCount += day.tripCount;
+    total.grossEarnings += day.grossEarnings;
+    total.driverShare += day.driverShare;
+    total.sikharShare += day.sikharShare;
+    total.totalKm += day.totalKm;
+    total.trips.push(...day.trips);
+  }
+  const gross = roundMoney(total.grossEarnings);
+  const driverShare = roundMoney(total.driverShare);
+  const effectivePct = gross > 0 ? roundMoney((driverShare / gross) * 100) : driverPct;
+  return {
+    ...total,
+    grossEarnings: gross,
+    netEarnings: gross,
+    driverShare,
+    sikharShare: roundMoney(total.sikharShare),
+    totalKm: Math.round(total.totalKm * 10) / 10,
+    driverSharePercent: effectivePct,
+    sikharSharePercent: roundMoney(100 - effectivePct),
+    appliedSlab: null
+  };
+}
+
 // GET /api/rentals/driver-summary - Consolidated Lease + Today/Total Rapido + Today Invoices for Driver Module
 router.get('/driver-summary', (req, res) => {
   reconcileExpiredLeases();
@@ -3380,8 +3335,6 @@ router.get('/driver-summary', (req, res) => {
 
   const leasesData = readJson(LEASES_FILE, { leases: [] });
   const invoicesData = readJson(INVOICES_FILE, { invoices: [] });
-  const tripsJson = readJson(TRIPS_FILE, { trips: [] });
-  const rawTrips = Array.isArray(tripsJson) ? tripsJson : (tripsJson.trips || []);
 
   const targetDriver = { id: driverId, phone: driverPhone, name: driverName };
   const driverLeases = (leasesData.leases || []).filter(l => matchesDriverSafe(targetDriver, l));
@@ -3397,14 +3350,11 @@ router.get('/driver-summary', (req, res) => {
   const todayInvoices = driverInvoices.filter(i => toDateOnly(i.invoiceDate) === todayStr);
 
   const vReg = activeLease?.vehicleRegistration || '';
-  const dPct = Number(activeLease?.driverSharePercent || 75);
-  const sPct = Number(activeLease?.sikharSharePercent || 25);
+  const dPct = Number(activeLease?.driverSharePercent || 20);
+  const sPct = Number(activeLease?.sikharSharePercent || 80);
 
-  const completedAll = rawTrips.filter(isCompletedTrip);
-  const completedToday = completedAll.filter(t => toDateOnly(t.createdAt || t.updatedAt || t.invoiceDate || t.startTime || t.endTime) === todayStr);
-
-  const todayRapido = computeRapidoSummaryForDriver(completedToday, driverPhone, vReg, dPct, sPct, activeLease?.revenueSlabs || null);
-  const totalRapido = computeRapidoSummaryForDriver(completedAll, driverPhone, vReg, dPct, sPct);
+  const todayRapido = computeRapidoSummaryForDriver(getTripsForDate(todayStr), driverPhone, vReg, dPct, sPct, activeLease?.revenueSlabs || null);
+  const totalRapido = computeAllTimeRapidoSummary(driverPhone, vReg, dPct, sPct, activeLease?.revenueSlabs || null);
 
   res.json({
     success: true,
@@ -3463,11 +3413,11 @@ router.post('/leases/:id/pay-escrow-wallet', (req, res) => {
   }
 
   drv.wallet.spendableBalance = Math.round((avail - pendingAmt) * 100) / 100;
-  drv.wallet.postedBalance = Math.round(((Number(drv.wallet.postedBalance) || avail) - pendingAmt) * 100) / 100;
+  drv.wallet.postedBalance = Math.round((Number(drv.wallet.postedBalance ?? avail) - pendingAmt) * 100) / 100;
 
   const dateTimeStr = `${formatDisplayDate(getTodayDateOnly())}, Security Deposit Payout`;
   const txEntry = {
-    id: `WTX-ESC-${Date.now().toString().slice(-5)}`,
+    id: `WTX-ESC-${uniqueSuffix()}`,
     date: dateTimeStr,
     forDate: formatDisplayDate(getTodayDateOnly()),
     type: `Security Deposit Payout (${lease.leaseNumber})`,
@@ -3486,7 +3436,7 @@ router.post('/leases/:id/pay-escrow-wallet', (req, res) => {
   lease.depositPaid = Number(lease.securityDeposit || pendingAmt);
   lease.depositPending = 0;
   lease.depositStatus = 'Held in Escrow';
-  lease.depositReceipt = lease.depositReceipt || `WLT-ESC-${Date.now().toString().slice(-4)}`;
+  lease.depositReceipt = lease.depositReceipt || `WLT-ESC-${uniqueSuffix()}`;
   if (lease.agreementSigned) {
     lease.status = 'Active';
   }
@@ -3496,10 +3446,9 @@ router.post('/leases/:id/pay-escrow-wallet', (req, res) => {
   }
 
   // Settle matching escrow invoice if present and clear pending dues
-  const escrowInv = (invoicesData.invoices || []).find(
-    inv => inv.source === 'escrow-deposit' && (inv.leaseId === lease.id || inv.leaseNumber === lease.leaseNumber) && inv.status !== 'Paid'
-  );
+  const escrowInv = findOpenDepositInvoice(invoicesData, lease);
   if (escrowInv) {
+    const escrowDue = invoiceDue(escrowInv);
     escrowInv.amountPaid = Number(escrowInv.totalAmount || pendingAmt);
     escrowInv.balanceDue = 0;
     escrowInv.status = 'Paid';
@@ -3507,7 +3456,7 @@ router.post('/leases/:id/pay-escrow-wallet', (req, res) => {
     escrowInv.paidDate = new Date().toISOString();
     recalculateInvoiceSummaries(invoicesData);
     writeJson(INVOICES_FILE, invoicesData);
-    clearDriverPendingFromInvoice(escrowInv);
+    clearDriverPendingFromInvoice(escrowInv, escrowDue);
   }
 
   // Re-read driversData if clearDriverPendingFromInvoice updated it, then save wallet tx & balance
@@ -3529,6 +3478,7 @@ router.post('/leases/:id/pay-escrow-wallet', (req, res) => {
 
   recalculateLeaseSummary(leasesData);
   writeJson(LEASES_FILE, leasesData);
+  giveVehicleToLeaseDriver(lease);
 
   res.json({
     success: true,
@@ -3617,7 +3567,7 @@ router.post('/leaves', (req, res) => {
   }
 
   const dates = expandLeaveDates(sDate, eDate);
-  if (dates.length === 0) {
+  if (dates.length === 0 || dates[dates.length - 1] !== eDate) {
     return res.status(400).json({
       success: false,
       message: 'Leave duration must be between 1 and 31 days.'
@@ -3690,7 +3640,7 @@ router.post('/leaves', (req, res) => {
   const isAdminSource = String(source).toLowerCase() === 'admin';
   const dailyRate = Number(lease.rateAmount || 0);
   const waivedAmount = Math.round(dailyRate * dates.length * 100) / 100;
-  const leaveId = `LV-26-${Date.now().toString().slice(-6)}`;
+  const leaveId = `LV-26-${uniqueSuffix()}`;
 
   const leaveRecord = {
     id: leaveId,

@@ -1,27 +1,31 @@
 import express from 'express';
-import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { withLiveValidity } from '../utils/compliance.js';
+import { getTodayDateOnly, toDateOnly } from '../utils/dates.js';
+import { matchesDriver } from '../utils/driverMatch.js';
+import { nextSequence, uniqueSuffix } from '../utils/ids.js';
+import { readJsonFile, writeJsonFile } from '../utils/jsonStore.js';
+import { normalizePlate } from '../utils/plates.js';
+import { postWalletDeduction } from '../utils/wallet.js';
 
 const router = express.Router();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const complianceDataPath = path.join(__dirname, '../data/compliance.json');
+const driversDataPath = path.join(__dirname, '../data/drivers.json');
 
 // Helper to read data safely
 function getComplianceData() {
-  try {
-    const raw = fs.readFileSync(complianceDataPath, 'utf-8');
-    return JSON.parse(raw);
-  } catch (err) {
-    console.error('Error reading compliance.json:', err.message);
-    return { kpis: {}, documents: [], challans: [] };
-  }
+  const data = readJsonFile(complianceDataPath);
+  data.documents = (data.documents || []).map(withLiveValidity);
+  data.challans = data.challans || [];
+  return data;
 }
 
 // Helper to write data safely
 function saveComplianceData(data) {
-  fs.writeFileSync(complianceDataPath, JSON.stringify(data, null, 2), 'utf-8');
+  writeJsonFile(complianceDataPath, data);
 }
 
 // Calculate KPIs from the same records that power the compliance tables.
@@ -32,8 +36,8 @@ function calculateComplianceKpis(data) {
   const challans = data.challans || [];
 
   const totalMonitored = docs.length;
-  const expiringSoon = docs.filter(d => d.status === 'Expiring Soon' || (d.daysRemaining > 0 && d.daysRemaining <= 30)).length;
-  const breachedDocs = docs.filter(d => d.status === 'Breached' || d.daysRemaining <= 0);
+  const expiringSoon = docs.filter(d => d.status === 'Expiring Soon').length;
+  const breachedDocs = docs.filter(d => d.status === 'Breached');
   const breachedExpired = breachedDocs.length;
 
   const pendingChallansList = challans.filter(c => c.status === 'Pending Payment');
@@ -52,6 +56,29 @@ function calculateComplianceKpis(data) {
   };
 }
 
+const DEDUCTED = 'Deducted from Wallet';
+
+// Takes the fine out of the driver's wallet. Returns a message when no single driver can be identified.
+function deductChallanFromWallet(challan) {
+  const driversData = readJsonFile(driversDataPath, { drivers: [] });
+  const byName = (driversData.drivers || []).filter(d => matchesDriver(d, { driverId: challan.driverId, driverPhone: challan.driverPhone, driver: challan.driver }));
+  const byPlate = byName.filter(d => normalizePlate(d.vehicle?.registration) === normalizePlate(challan.vehicle));
+  const [driver, another] = byPlate.length ? byPlate : byName;
+  if (!driver) return `"${challan.driver}" is not in the driver list, so nothing was deducted.`;
+  if (another) return `More than one driver is called "${challan.driver}", so nothing was deducted. Please use Driver Wallets for this deduction.`;
+
+  postWalletDeduction(driver, {
+    id: `WTX-CHL-${uniqueSuffix()}`,
+    amount: Number(challan.fineAmount) || 0,
+    type: 'Traffic Challan Deduction',
+    method: `${challan.challanNumber} · ${challan.vehicle}`
+  });
+  writeJsonFile(driversDataPath, driversData);
+  challan.driverDeduction = DEDUCTED;
+  challan.notes = `${challan.notes ? `${challan.notes} ` : ''}₹${challan.fineAmount} deducted from driver wallet.`;
+  return null;
+}
+
 function updateComplianceKpis(data) {
   data.kpis = calculateComplianceKpis(data);
 }
@@ -67,38 +94,38 @@ router.get('/', (req, res) => {
 
     if (docType && docType !== 'all') {
       const typeQuery = docType.toLowerCase();
-      documents = documents.filter(d => d.type.toLowerCase().includes(typeQuery));
+      documents = documents.filter(d => String(d.type || '').toLowerCase().includes(typeQuery));
     }
 
     if (vehicle && vehicle !== 'all') {
       const vQuery = vehicle.toLowerCase();
-      documents = documents.filter(d => d.vehicle.toLowerCase().includes(vQuery));
-      challans = challans.filter(c => c.vehicle.toLowerCase().includes(vQuery));
+      documents = documents.filter(d => String(d.vehicle || '').toLowerCase().includes(vQuery));
+      challans = challans.filter(c => String(c.vehicle || '').toLowerCase().includes(vQuery));
     }
 
     if (status && status !== 'all') {
       const sQuery = status.toLowerCase();
-      documents = documents.filter(d => d.status.toLowerCase() === sQuery);
-      challans = challans.filter(c => c.status.toLowerCase() === sQuery);
+      documents = documents.filter(d => String(d.status || '').toLowerCase() === sQuery);
+      challans = challans.filter(c => String(c.status || '').toLowerCase() === sQuery);
     }
 
     if (search) {
       const q = search.toLowerCase();
       documents = documents.filter(d =>
-        d.id.toLowerCase().includes(q) ||
-        d.vehicle.toLowerCase().includes(q) ||
-        d.driver.toLowerCase().includes(q) ||
-        d.docNumber.toLowerCase().includes(q) ||
-        d.issuer.toLowerCase().includes(q) ||
-        d.type.toLowerCase().includes(q)
+        String(d.id || '').toLowerCase().includes(q) ||
+        String(d.vehicle || '').toLowerCase().includes(q) ||
+        String(d.driver || '').toLowerCase().includes(q) ||
+        String(d.docNumber || '').toLowerCase().includes(q) ||
+        String(d.issuer || '').toLowerCase().includes(q) ||
+        String(d.type || '').toLowerCase().includes(q)
       );
       challans = challans.filter(c =>
-        c.id.toLowerCase().includes(q) ||
-        c.challanNumber.toLowerCase().includes(q) ||
-        c.vehicle.toLowerCase().includes(q) ||
-        c.driver.toLowerCase().includes(q) ||
-        c.violation.toLowerCase().includes(q) ||
-        c.location.toLowerCase().includes(q)
+        String(c.id || '').toLowerCase().includes(q) ||
+        String(c.challanNumber || '').toLowerCase().includes(q) ||
+        String(c.vehicle || '').toLowerCase().includes(q) ||
+        String(c.driver || '').toLowerCase().includes(q) ||
+        String(c.violation || '').toLowerCase().includes(q) ||
+        String(c.location || '').toLowerCase().includes(q)
       );
     }
 
@@ -131,32 +158,27 @@ router.post('/document', (req, res) => {
       return res.status(400).json({ success: false, message: 'Vehicle, Document Type, Document Number, and Expiry Date are required.' });
     }
 
-    const exp = new Date(expiryDate);
-    const now = new Date();
-    const daysRemaining = Math.ceil((exp - now) / (1000 * 60 * 60 * 24));
-    let status = 'Valid';
-    if (daysRemaining <= 0) status = 'Breached';
-    else if (daysRemaining <= 30) status = 'Expiring Soon';
+    if (!toDateOnly(expiryDate)) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid expiry date.' });
+    }
 
-    const docCount = (data.documents || []).length + 1;
+    const sequence = nextSequence(data.documents.map(d => d.id), /-(\d+)$/);
     const prefix = type.slice(0, 3).toUpperCase();
-    const newDoc = {
-      id: `CMP-${prefix}-0${docCount > 9 ? docCount : '0' + docCount}`,
+    const newDoc = withLiveValidity({
+      id: `CMP-${prefix}-${String(sequence).padStart(3, '0')}`,
       vehicle,
       driver: driver || 'Assigned Driver',
       type,
       docNumber,
       issuer: issuer || 'RTO Authority / Insurer',
       coverage: coverage || `${type} Compliance Certificate`,
-      startDate: startDate || new Date().toISOString().split('T')[0],
+      startDate: startDate || getTodayDateOnly(),
       expiryDate,
-      daysRemaining,
-      status,
       premiumInr: Number(premiumInr) || 0,
       feeInr: Number(feeInr) || 0,
-      lastVerified: new Date().toISOString().split('T')[0],
+      lastVerified: getTodayDateOnly(),
       documentUrl: `/docs/${type.toLowerCase()}_${vehicle}.pdf`
-    };
+    });
 
     data.documents.unshift(newDoc);
     updateComplianceKpis(data);
@@ -189,15 +211,14 @@ router.put('/document/:id/renew', (req, res) => {
     if (docNumber) doc.docNumber = docNumber;
     if (issuer) doc.issuer = issuer;
     if (expiryDate) {
-      doc.expiryDate = expiryDate;
-      const exp = new Date(expiryDate);
-      const now = new Date();
-      doc.daysRemaining = Math.ceil((exp - now) / (1000 * 60 * 60 * 24));
-      doc.status = doc.daysRemaining > 30 ? 'Valid' : doc.daysRemaining > 0 ? 'Expiring Soon' : 'Breached';
+      if (!toDateOnly(expiryDate)) {
+        return res.status(400).json({ success: false, message: 'Please enter a valid expiry date.' });
+      }
+      Object.assign(doc, withLiveValidity({ ...doc, expiryDate }));
     }
     if (premiumInr) doc.premiumInr = Number(premiumInr);
     if (feeInr) doc.feeInr = Number(feeInr);
-    doc.lastVerified = new Date().toISOString().split('T')[0];
+    doc.lastVerified = getTodayDateOnly();
     if (notes) doc.notes = notes;
 
     updateComplianceKpis(data);
@@ -225,9 +246,9 @@ router.post('/challan', (req, res) => {
       return res.status(400).json({ success: false, message: 'Challan Number, Vehicle, Violation, and Fine Amount are required.' });
     }
 
-    const challanCount = (data.challans || []).length + 1;
+    const sequence = nextSequence(data.challans.map(c => c.id), /^CHL-(\d+)$/);
     const newChallan = {
-      id: `CHL-00${challanCount}`,
+      id: `CHL-${String(sequence).padStart(3, '0')}`,
       challanNumber,
       vehicle,
       driver: driver || 'Assigned Driver',
@@ -270,13 +291,17 @@ router.post('/challan/:id/pay', (req, res) => {
     }
 
     const { paymentMethod, utrReference } = req.body;
+    if (challan.status === 'Paid') {
+      return res.status(409).json({ success: false, message: 'This challan is already paid.' });
+    }
+    if (paymentMethod === 'Driver Wallet' && challan.driverDeduction !== DEDUCTED) {
+      const problem = deductChallanFromWallet(challan);
+      if (problem) return res.status(400).json({ success: false, message: problem });
+    }
     challan.status = 'Paid';
     challan.paymentDate = new Date().toISOString();
-    challan.utrReference = utrReference || `CHL-PAY-${Math.floor(1000000 + Math.random() * 9000000)}`;
+    challan.utrReference = utrReference || `CHL-PAY-${uniqueSuffix()}`;
     challan.courtStatus = 'Closed & Disposed';
-    if (paymentMethod === 'Driver Wallet') {
-      challan.driverDeduction = 'Deducted from Wallet';
-    }
 
     updateComplianceKpis(data);
     saveComplianceData(data);
@@ -303,8 +328,11 @@ router.put('/challan/:id/deduct-wallet', (req, res) => {
       return res.status(404).json({ success: false, message: 'Challan record not found.' });
     }
 
-    challan.driverDeduction = 'Deducted from Wallet';
-    challan.notes = (challan.notes ? challan.notes + ' ' : '') + `₹${challan.fineAmount} deducted from driver wallet.`;
+    if (challan.driverDeduction === DEDUCTED) {
+      return res.status(409).json({ success: false, message: 'This penalty has already been deducted from the wallet.' });
+    }
+    const problem = deductChallanFromWallet(challan);
+    if (problem) return res.status(400).json({ success: false, message: problem });
 
     saveComplianceData(data);
 

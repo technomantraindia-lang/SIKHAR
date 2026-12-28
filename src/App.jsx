@@ -1,37 +1,41 @@
-import React, { useState, useEffect } from 'react';
+import React, { Suspense, lazy, useState, useEffect } from 'react';
 import TopHeader from './components/layout/TopHeader';
 import Sidebar from './components/layout/Sidebar';
-import ExecutiveDashboard from './components/dashboard/ExecutiveDashboard';
-import RapidoDashboardPage from './components/dashboard/RapidoDashboardPage';
-import FleetControlTower from './components/fleet/FleetControlTower';
-import DriverControlTower from './components/drivers/DriverControlTower';
-import VehicleManager from './components/vehicles/VehicleManager';
-import BookingLeasePage from './components/rentals/BookingLeasePage';
-import DriverLeavesPage from './components/rentals/DriverLeavesPage';
-import InvoicesPage from './components/rentals/InvoicesPage';
-import RapidoSharingPage from './components/rentals/RapidoSharingPage';
-import GenerateInvoicePage from './components/rentals/GenerateInvoicePage';
-import InvoiceDetailPage from './components/rentals/InvoiceDetailPage';
-import WalletHealthPage from './components/wallet/WalletHealthPage';
-import EscalationMasterPage from './components/escalations/EscalationMasterPage';
-import TripsMasterPage from './components/trips/TripsMasterPage';
-import MaintenanceMasterPage from './components/maintenance/MaintenanceMasterPage';
-import FuelMasterPage from './components/fuel/FuelMasterPage';
-import ComplianceMasterPage from './components/compliance/ComplianceMasterPage';
-import FinanceComingSoonPage from './components/finance/FinanceComingSoonPage';
-import FinanceStatementPage from './components/finance/FinanceStatementPage';
-import FinanceReceivablesPage from './components/finance/FinanceReceivablesPage';
-import FinanceCustomerSoaPage from './components/finance/FinanceCustomerSoaPage';
-import FinancePayablesPage from './components/finance/FinancePayablesPage';
-import FinanceAssetFinancingPage from './components/finance/FinanceAssetFinancingPage';
-import ManagementReportsPage from './components/finance/ManagementReportsPage';
-import ReferenceScreensPage from './components/finance/ReferenceScreensPage';
-import ModuleViewer from './components/dashboard/ModuleViewer';
-import AdminLogin from './components/auth/AdminLogin';
-import DriverPortalShell from './components/driver-portal/DriverPortalShell';
 import LandingPage from './components/landing/LandingPage';
-import { getCachedAdminUser, logoutAdminApi, getCachedDriverUser, logoutDriverApi } from './services/api';
+import { SESSION_EXPIRED_EVENT, getCachedAdminUser, logoutAdminApi, getCachedDriverUser, logoutDriverApi } from './services/api';
+// Loaded here so that App.css keeps its place after them, whichever page opens first.
+import './components/driver-portal/driverPortal.css';
 import './App.css';
+
+// Each page is downloaded when it is first opened.
+const ExecutiveDashboard = lazy(() => import('./components/dashboard/ExecutiveDashboard'));
+const RapidoDashboardPage = lazy(() => import('./components/dashboard/RapidoDashboardPage'));
+const FleetControlTower = lazy(() => import('./components/fleet/FleetControlTower'));
+const DriverControlTower = lazy(() => import('./components/drivers/DriverControlTower'));
+const VehicleManager = lazy(() => import('./components/vehicles/VehicleManager'));
+const BookingLeasePage = lazy(() => import('./components/rentals/BookingLeasePage'));
+const DriverLeavesPage = lazy(() => import('./components/rentals/DriverLeavesPage'));
+const InvoicesPage = lazy(() => import('./components/rentals/InvoicesPage'));
+const RapidoSharingPage = lazy(() => import('./components/rentals/RapidoSharingPage'));
+const GenerateInvoicePage = lazy(() => import('./components/rentals/GenerateInvoicePage'));
+const InvoiceDetailPage = lazy(() => import('./components/rentals/InvoiceDetailPage'));
+const WalletHealthPage = lazy(() => import('./components/wallet/WalletHealthPage'));
+const EscalationMasterPage = lazy(() => import('./components/escalations/EscalationMasterPage'));
+const TripsMasterPage = lazy(() => import('./components/trips/TripsMasterPage'));
+const MaintenanceMasterPage = lazy(() => import('./components/maintenance/MaintenanceMasterPage'));
+const FuelMasterPage = lazy(() => import('./components/fuel/FuelMasterPage'));
+const ComplianceMasterPage = lazy(() => import('./components/compliance/ComplianceMasterPage'));
+const FinanceComingSoonPage = lazy(() => import('./components/finance/FinanceComingSoonPage'));
+const FinanceStatementPage = lazy(() => import('./components/finance/FinanceStatementPage'));
+const FinanceReceivablesPage = lazy(() => import('./components/finance/FinanceReceivablesPage'));
+const FinanceCustomerSoaPage = lazy(() => import('./components/finance/FinanceCustomerSoaPage'));
+const FinancePayablesPage = lazy(() => import('./components/finance/FinancePayablesPage'));
+const FinanceAssetFinancingPage = lazy(() => import('./components/finance/FinanceAssetFinancingPage'));
+const ManagementReportsPage = lazy(() => import('./components/finance/ManagementReportsPage'));
+const ReferenceScreensPage = lazy(() => import('./components/finance/ReferenceScreensPage'));
+const ModuleViewer = lazy(() => import('./components/dashboard/ModuleViewer'));
+const AdminLogin = lazy(() => import('./components/auth/AdminLogin'));
+const DriverPortalShell = lazy(() => import('./components/driver-portal/DriverPortalShell'));
 
 // Read initial route from URL hash or localStorage so refreshing stays on the active view
 const getInitialRoute = () => {
@@ -46,6 +50,10 @@ const getInitialRoute = () => {
   return 'dashboard';
 };
 
+function PageLoading() {
+  return <div role="status" style={{ padding: '48px', textAlign: 'center', color: '#64748b' }}>Loading…</div>;
+}
+
 export default function App() {
   const [adminUser, setAdminUser] = useState(() => getCachedAdminUser());
   const [driverUser, setDriverUser] = useState(() => getCachedDriverUser());
@@ -56,6 +64,18 @@ export default function App() {
     const handlePathChange = () => setPublicPath(window.location.pathname);
     window.addEventListener('popstate', handlePathChange);
     return () => window.removeEventListener('popstate', handlePathChange);
+  }, []);
+
+  // The server no longer accepts this session: go back to the sign-in page.
+  useEffect(() => {
+    const handleSessionExpired = () => {
+      setAdminUser(null);
+      setDriverUser(null);
+      window.history.replaceState({}, '', '/login');
+      setPublicPath('/login');
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
   }, []);
 
   const openLogin = () => {
@@ -122,7 +142,6 @@ export default function App() {
 
   const handleLoginSuccess = (user) => {
     if (user.role === 'driver') {
-      logoutAdminApi();
       setAdminUser(null);
       setDriverUser(user);
       setActiveRoute('driver-hub');
@@ -131,7 +150,6 @@ export default function App() {
       return;
     }
 
-    logoutDriverApi();
     setDriverUser(null);
     setAdminUser(user);
     setActiveRoute('dashboard');
@@ -167,12 +185,20 @@ export default function App() {
 
   // Public entry experience: root is the product landing page, /login is always the gateway.
   if (publicPath === '/login') {
-    return <AdminLogin onLoginSuccess={handleLoginSuccess} onBackToHome={openLanding} />;
+    return (
+      <Suspense fallback={<PageLoading />}>
+        <AdminLogin onLoginSuccess={handleLoginSuccess} onBackToHome={openLanding} />
+      </Suspense>
+    );
   }
 
   // If authenticated as Driver, render dedicated Driver Portal (completely isolated from Admin Panel)
   if (driverUser) {
-    return <DriverPortalShell user={driverUser} onLogout={handleDriverLogout} />;
+    return (
+      <Suspense fallback={<PageLoading />}>
+        <DriverPortalShell user={driverUser} onLogout={handleDriverLogout} />
+      </Suspense>
+    );
   }
 
   // Keep the public homepage reachable at the clean root URL, even when an old session is cached.
@@ -203,6 +229,7 @@ export default function App() {
 
         {/* Executive Screen Body */}
         <main className="terminal-main-stage">
+          <Suspense fallback={<PageLoading />}>
           {activeRoute === 'dashboard' ? (
             <ExecutiveDashboard
               user={adminUser}
@@ -334,6 +361,7 @@ export default function App() {
               onBackToDashboard={() => navigateTo('dashboard')}
             />
           )}
+          </Suspense>
         </main>
       </div>
     </div>

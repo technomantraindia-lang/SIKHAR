@@ -1,7 +1,19 @@
 import express from 'express';
-import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { readJsonFile, writeJsonFile } from '../utils/jsonStore.js';
+import { matchesDriver as matchesDriverRecord, normalizePhone10 } from '../utils/driverMatch.js';
+import {
+  clearSignInFailures,
+  hashSecret,
+  isHashedSecret,
+  isSignInBlocked,
+  issueSession,
+  recordSignInFailure,
+  verifySecret,
+  withoutSecrets
+} from '../utils/sessions.js';
+import { totalOutstanding } from '../utils/wallet.js';
 
 const router = express.Router();
 const __filename = fileURLToPath(import.meta.url);
@@ -11,35 +23,19 @@ const driversDataPath = path.join(__dirname, '../data/drivers.json');
 const leasesDataPath = path.join(__dirname, '../data/leases.json');
 
 // Read Admin data from local disk JSON
-function getAdminData() {
-  const raw = fs.readFileSync(adminDataPath, 'utf-8');
-  return JSON.parse(raw).admin;
+function getAdminFile() {
+  return readJsonFile(adminDataPath);
 }
 
 // Read and write Drivers data
 function getDriversData() {
-  try {
-    const raw = fs.readFileSync(driversDataPath, 'utf-8');
-    return JSON.parse(raw);
-  } catch (err) {
-    console.error('Failed reading drivers data:', err);
-    return { drivers: [] };
-  }
+  return readJsonFile(driversDataPath, { drivers: [] });
 }
 
 function saveDriversData(data) {
-  try {
-    fs.writeFileSync(driversDataPath, JSON.stringify(data, null, 2), 'utf-8');
-    return true;
-  } catch (err) {
-    console.error('Failed writing drivers data:', err);
-    return false;
-  }
+  return writeJsonFile(driversDataPath, data);
 }
 
-function normalizePhone10(phone) {
-  return String(phone || '').replace(/\D/g, '').slice(-10);
-}
 
 function findDriverByIdentifier(drivers = [], identifier = '', { preferredPin = '' } = {}) {
   const cleanId = String(identifier || '').trim().toLowerCase();
@@ -60,7 +56,7 @@ function findDriverByIdentifier(drivers = [], identifier = '', { preferredPin = 
   const trimmedPin = String(preferredPin || '').trim();
   if (trimmedPin) {
     const pinMatch = matches.find(
-      (d) => String(d.pin || '').trim() === trimmedPin || String(d.password || '').trim() === trimmedPin
+      (d) => verifySecret(trimmedPin, d.pin) || verifySecret(trimmedPin, d.password)
     );
     if (pinMatch) return pinMatch;
   }
@@ -72,53 +68,17 @@ function findDriverByIdentifier(drivers = [], identifier = '', { preferredPin = 
   return activated || matches[0];
 }
 
-// Match driver records using the same phone-first rule as Admin Wallet Health
-// so reused driver IDs never leak another phone holder's leases or invoices.
-function matchesDriverRecord(driver, rec) {
-  if (!driver || !rec) return false;
-  const dPhone = normalizePhone10(driver.phone);
-  const rPhone = normalizePhone10(rec.driverPhone || rec.customerPhone || rec.phone);
-  if (dPhone && rPhone) {
-    return dPhone === rPhone;
-  }
-  if (rec.driverId && driver.id && String(rec.driverId).toLowerCase() === String(driver.id).toLowerCase()) {
-    return true;
-  }
-  if (rec.customerId && driver.id && String(rec.customerId).toLowerCase() === String(driver.id).toLowerCase()) {
-    return true;
-  }
-  const dName = String(driver.name || '').trim().toLowerCase();
-  const rName = String(rec.driverName || rec.customerName || rec.name || '').trim().toLowerCase();
-  return Boolean(dName && rName && dName === rName);
-}
 
 // Helper to look up active lease agreement for a driver
 function getDriverLease(driver) {
-  try {
-    if (fs.existsSync(leasesDataPath)) {
-      const leaseData = JSON.parse(fs.readFileSync(leasesDataPath, 'utf8'));
-      const activeLease = (leaseData.leases || []).find(l => matchesDriverRecord(driver, l));
-      return activeLease || null;
-    }
-  } catch (e) {
-    console.warn('Lease lookup warning:', e.message);
-  }
-  return null;
+  const leases = (readJsonFile(leasesDataPath, { leases: [] }).leases || []).filter(l => matchesDriverRecord(driver, l));
+  return leases.find(l => l.status === 'Active') || leases[0] || null;
 }
 
 // Helper to look up live invoices for a driver from invoices.json
 function getDriverInvoices(driver) {
-  try {
-    const invPath = path.join(__dirname, '../data/invoices.json');
-    if (fs.existsSync(invPath)) {
-      const invData = JSON.parse(fs.readFileSync(invPath, 'utf8'));
-      const list = invData.invoices || [];
-      return list.filter(i => matchesDriverRecord(driver, i));
-    }
-  } catch (e) {
-    console.warn('Invoices lookup warning:', e.message);
-  }
-  return [];
+  const invoices = readJsonFile(path.join(__dirname, '../data/invoices.json'), { invoices: [] }).invoices || [];
+  return invoices.filter(i => matchesDriverRecord(driver, i));
 }
 
 // Build the driver-facing wallet ledger directly from persisted wallet transactions
@@ -143,20 +103,11 @@ function getDriverWalletTransactions(driver) {
 }
 
 function getSafeDriverProfile(driver, invoices = getDriverInvoices(driver)) {
-  const { pin: _, password: __, ...safeProfile } = driver;
+  const safeProfile = withoutSecrets(driver);
   const transactionHistory = getDriverWalletTransactions(driver);
   const w = safeProfile.wallet || {};
-  const spendable = Number(w.spendableBalance || 0);
 
-  let driverLeasesAll = [];
-  try {
-    if (fs.existsSync(leasesDataPath)) {
-      const leaseData = JSON.parse(fs.readFileSync(leasesDataPath, 'utf8'));
-      driverLeasesAll = (leaseData.leases || []).filter(l => matchesDriverRecord(driver, l));
-    }
-  } catch (e) {
-    console.warn('Safe profile lease lookup warning:', e.message);
-  }
+  const driverLeasesAll = (readJsonFile(leasesDataPath, { leases: [] }).leases || []).filter(l => matchesDriverRecord(driver, l));
 
   const pendingDepositDues = Math.round(
     driverLeasesAll
@@ -171,30 +122,7 @@ function getSafeDriverProfile(driver, invoices = getDriverInvoices(driver)) {
     ) * 100
   ) / 100;
 
-  const pendingLeaseIdsInWallet = new Set(
-    (Array.isArray(w.pendingLeases) ? w.pendingLeases : [])
-      .map(p => p.leaseId || p.leaseNumber)
-      .filter(Boolean)
-  );
-  const uncountedInvoiceDues = (invoices || [])
-    .filter(inv => {
-      const total = Number(inv.totalAmount || 0);
-      const paid = Number(inv.amountPaid || 0);
-      const due = Number(inv.balanceDue !== undefined ? inv.balanceDue : Math.max(0, total - paid));
-      if (inv.status === 'Paid' || inv.status === 'Waived' || due <= 0) return false;
-      return !(inv.leaseId && pendingLeaseIdsInWallet.has(inv.leaseId)) && !(inv.leaseNumber && pendingLeaseIdsInWallet.has(inv.leaseNumber));
-    })
-    .reduce((sum, inv) => {
-      const due = Number(inv.balanceDue !== undefined ? inv.balanceDue : Math.max(0, Number(inv.totalAmount || 0) - Number(inv.amountPaid || 0)));
-      return sum + due;
-    }, 0);
-
-  const walletDues = Math.max(
-    Number(w.outstandingDues || 0),
-    Number(w.pendingLeaseDues || 0),
-    spendable < 0 ? Math.abs(spendable) : 0
-  );
-  const outstandingDues = Math.round((walletDues + uncountedInvoiceDues) * 100) / 100;
+  const outstandingDues = totalOutstanding(w, invoices);
 
   return {
     ...safeProfile,
@@ -226,23 +154,11 @@ function computeSwapDaysUsed(startDate) {
 function getDriverMaintenanceEscalations(driver) {
   try {
     const escPath = path.join(__dirname, '../data/escalations.json');
-    if (!fs.existsSync(escPath)) return [];
-    const escData = JSON.parse(fs.readFileSync(escPath, 'utf8'));
-    const dId = String(driver?.id || '').trim().toLowerCase();
-    const dName = String(driver?.name || '').trim().toLowerCase();
-    const dPhone10 = normalizePhone10(driver?.phone);
+    const escData = readJsonFile(escPath, { tickets: [] });
     return (escData.tickets || escData.escalations || [])
       .filter((t) => {
         if (t.status === 'Resolved' || t.status === 'Closed') return false;
-        let matchDriver = false;
-        if (t.driverId && dId) {
-          matchDriver = String(t.driverId).trim().toLowerCase() === dId;
-        } else if (dName && t.driver) {
-          matchDriver = String(t.driver).trim().toLowerCase() === dName;
-        } else if (dPhone10) {
-          matchDriver = normalizePhone10(t.driverPhone) === dPhone10;
-        }
-        return matchDriver && Boolean(t.maintenanceState?.active || t.swapAssignment?.active || String(t.category || '').toLowerCase().includes('maint') || String(t.category || '').toLowerCase().includes('breakdown'));
+        return matchesDriverRecord(driver, t) && Boolean(t.maintenanceState?.active || t.swapAssignment?.active || String(t.category || '').toLowerCase().includes('maint') || String(t.category || '').toLowerCase().includes('breakdown'));
       })
       .map((t) => ({
         id: t.id,
@@ -329,36 +245,41 @@ function getDriverTodayVehicle(driver, activeMaintTickets = []) {
 // ADMIN AUTHENTICATION
 // =========================================================================
 
+const TOO_MANY_ATTEMPTS = { success: false, message: 'Too many failed attempts. Please wait 10 minutes and try again.' };
+
 // POST /api/auth/login - Strict Admin Only Authentication
 router.post('/login', (req, res) => {
   try {
-    const { email, password } = req.body;
-    if (!email || !password) {
+    const { email, password } = req.body || {};
+    if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
       return res.status(400).json({ success: false, message: 'Email and password are required.' });
     }
 
-    const admin = getAdminData();
-    if (admin.email.toLowerCase() !== email.trim().toLowerCase() || admin.password !== password) {
+    const account = `admin:${email.trim().toLowerCase()}`;
+    if (isSignInBlocked(account)) return res.status(429).json(TOO_MANY_ATTEMPTS);
+
+    const adminFile = getAdminFile();
+    const { admin } = adminFile;
+    if (admin.email.toLowerCase() !== email.trim().toLowerCase() || !verifySecret(password, admin.password)) {
+      recordSignInFailure(account);
       return res.status(401).json({
         success: false,
         message: 'Invalid administrative credentials. Access restricted to authorized personnel.'
       });
     }
+    clearSignInFailures(account);
 
-    // Update last login timestamp in local disk file
+    if (!isHashedSecret(admin.password)) admin.password = hashSecret(password);
+    delete admin.sessionToken;
     admin.lastLogin = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
-    fs.writeFileSync(adminDataPath, JSON.stringify({ admin }, null, 2));
+    const { token, sessions } = issueSession(adminFile.sessions);
+    writeJsonFile(adminDataPath, { ...adminFile, admin, sessions });
 
-    // Return authenticated session (strip password)
-    const { password: _, ...adminProfile } = admin;
     return res.json({
       success: true,
       message: 'Admin session authorized.',
-      user: {
-        ...adminProfile,
-        role: 'admin'
-      },
-      token: admin.sessionToken
+      user: { ...withoutSecrets(admin), role: 'admin' },
+      token
     });
   } catch (error) {
     console.error('Login error:', error);
@@ -369,29 +290,65 @@ router.post('/login', (req, res) => {
 // GET /api/auth/me - Verify Current Session
 router.get('/me', (req, res) => {
   try {
-    const admin = getAdminData();
-    const { password: _, ...adminProfile } = admin;
-    return res.json({
-      success: true,
-      user: {
-        ...adminProfile,
-        role: 'admin'
-      }
-    });
+    return res.json({ success: true, user: { ...withoutSecrets(getAdminFile().admin), role: 'admin' } });
   } catch {
     return res.status(500).json({ success: false, message: 'Failed to retrieve admin session.' });
   }
+});
+
+// POST /api/auth/logout - End the session of this device (admin or driver)
+router.post('/logout', (req, res) => {
+  const { role, driver, tokenHash } = req.auth;
+  const others = sessions => (sessions || []).filter(session => session.tokenHash !== tokenHash);
+  if (role === 'admin') {
+    const adminFile = getAdminFile();
+    writeJsonFile(adminDataPath, { ...adminFile, sessions: others(adminFile.sessions) });
+  } else {
+    const data = getDriversData();
+    const record = data.drivers.find(d => d.id === driver.id && d.phone === driver.phone);
+    if (record) {
+      record.sessions = others(record.sessions);
+      saveDriversData(data);
+    }
+  }
+  return res.json({ success: true, message: 'Signed out.' });
 });
 
 // =========================================================================
 // DRIVER AUTHENTICATION & ONBOARDING GATE
 // =========================================================================
 
+function buildDriverUser(driver) {
+  const invoices = getDriverInvoices(driver);
+  const activeMaintenanceTickets = getDriverMaintenanceEscalations(driver);
+  return {
+    ...getSafeDriverProfile(driver, invoices),
+    role: 'driver',
+    activeLease: getDriverLease(driver),
+    invoices,
+    todayVehicle: getDriverTodayVehicle(driver, activeMaintenanceTickets),
+    activeMaintenanceTickets
+  };
+}
+
+function isActivated(driver) {
+  return Boolean(driver.isRegistered || driver.pin || driver.password);
+}
+
+function startDriverSession(data, driver) {
+  const { token, sessions } = issueSession(driver.sessions);
+  driver.sessions = sessions;
+  delete driver.sessionToken;
+  driver.lastLogin = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
+  saveDriversData(data);
+  return token;
+}
+
 // POST /api/auth/driver/check-email
 // Validates whether the driver's email or mobile phone was entered by the Admin in the driver registry
 router.post('/driver/check-email', (req, res) => {
   try {
-    const { identifier, email } = req.body;
+    const { identifier, email } = req.body || {};
     const rawId = identifier || email;
     if (!rawId || !String(rawId).trim()) {
       return res.status(400).json({
@@ -411,7 +368,7 @@ router.post('/driver/check-email', (req, res) => {
       });
     }
 
-    const alreadyActivated = Boolean(driver.isRegistered || driver.pin || driver.password);
+    const alreadyActivated = isActivated(driver);
 
     return res.json({
       success: true,
@@ -442,7 +399,7 @@ router.post('/driver/check-email', (req, res) => {
 // Sets Quick PIN for an existing driver added by Admin
 router.post('/driver/register', (req, res) => {
   try {
-    const { identifier, email, pin, password, allowReset = false } = req.body;
+    const { identifier, email, pin, password, allowReset = false } = req.body || {};
     const rawId = String(identifier || email || '').trim();
     const userPin = String(pin || password || '').trim();
 
@@ -463,7 +420,14 @@ router.post('/driver/register', (req, res) => {
       });
     }
 
-    const alreadyActivated = Boolean(driver.isRegistered || driver.pin || driver.password);
+    const alreadyActivated = isActivated(driver);
+    if (alreadyActivated && process.env.DRIVER_SELF_PIN_RESET === 'false' && allowReset) {
+      return res.status(403).json({
+        success: false,
+        alreadyActivated: true,
+        message: 'Please contact the fleet office to reset your PIN.'
+      });
+    }
     if (alreadyActivated && !allowReset) {
       return res.status(409).json({
         success: false,
@@ -472,36 +436,20 @@ router.post('/driver/register', (req, res) => {
       });
     }
 
-    // Set PIN and mark registered
+    // Set PIN and mark registered. A new PIN ends the older sessions.
     if (driver.email) driver.email = String(driver.email).trim().toLowerCase();
-    driver.pin = userPin;
-    driver.password = userPin;
+    driver.pin = hashSecret(userPin);
+    delete driver.password;
+    driver.sessions = [];
     driver.isRegistered = true;
     driver.registeredAt = driver.registeredAt || new Date().toISOString();
-    const sessionToken = `drv_token_${driver.id}_${Date.now()}`;
-    driver.sessionToken = sessionToken;
-    driver.lastLogin = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
-
-    saveDriversData(data);
-
-    const activeLease = getDriverLease(driver);
-    const invoices = getDriverInvoices(driver);
-    const activeMaintenanceTickets = getDriverMaintenanceEscalations(driver);
-    const todayVehicle = getDriverTodayVehicle(driver, activeMaintenanceTickets);
-    const safeProfile = getSafeDriverProfile(driver, invoices);
+    const token = startDriverSession(data, driver);
 
     return res.json({
       success: true,
       message: 'Driver account activated and Quick PIN created successfully!',
-      user: {
-        ...safeProfile,
-        role: 'driver',
-        activeLease,
-        invoices,
-        todayVehicle,
-        activeMaintenanceTickets
-      },
-      token: sessionToken
+      user: buildDriverUser(driver),
+      token
     });
   } catch (error) {
     console.error('Driver register error:', error);
@@ -513,12 +461,14 @@ router.post('/driver/register', (req, res) => {
 // Supports Quick PIN and Mobile OTP
 router.post('/driver/login', (req, res) => {
   try {
-    const { identifier, pin, otp, loginType = 'pin' } = req.body;
-    const cleanId = (identifier || '').trim();
+    const { identifier, pin, otp, loginType = 'pin' } = req.body || {};
+    const cleanId = String(identifier || '').trim();
 
     if (!cleanId) {
       return res.status(400).json({ success: false, message: 'Registered email or mobile phone is required.' });
     }
+    const account = `driver:${cleanId.toLowerCase()}`;
+    if (isSignInBlocked(account)) return res.status(429).json(TOO_MANY_ATTEMPTS);
 
     const data = getDriversData();
     const driver = findDriverByIdentifier(data.drivers || [], cleanId, { preferredPin: loginType === 'pin' ? pin : '' });
@@ -530,12 +480,22 @@ router.post('/driver/login', (req, res) => {
       });
     }
 
-    if (loginType === 'pin') {
+    if (loginType === 'otp') {
+      // There is no SMS service yet, so this is a demonstration code. DRIVER_DEMO_OTP=false turns it off.
+      if (process.env.DRIVER_DEMO_OTP === 'false') {
+        return res.status(403).json({ success: false, message: 'Mobile OTP is not available yet. Please sign in with your Quick PIN.' });
+      }
+      if (!['123456', '000000'].includes(String(otp || '').trim())) {
+        recordSignInFailure(account);
+        return res.status(401).json({
+          success: false,
+          message: 'Invalid Mobile OTP. Enter demo verification OTP 123456 to continue.'
+        });
+      }
+    } else if (loginType === 'pin') {
       const cleanPin = String(pin ?? '').trim();
-      const storedPin = String(driver.pin ?? '').trim();
-      const storedPassword = String(driver.password ?? '').trim();
 
-      if (!storedPin && !storedPassword) {
+      if (!driver.pin && !driver.password) {
         return res.status(400).json({
           success: false,
           needsRegistration: true,
@@ -543,45 +503,27 @@ router.post('/driver/login', (req, res) => {
         });
       }
 
-      if (!cleanPin || (storedPin !== cleanPin && storedPassword !== cleanPin)) {
+      if (!verifySecret(cleanPin, driver.pin) && !verifySecret(cleanPin, driver.password)) {
+        recordSignInFailure(account);
         return res.status(401).json({
           success: false,
           message: 'Invalid Quick PIN. Please check your 4 to 6 digit PIN or use "Forgot / Set PIN?" to reset it.'
         });
       }
-    } else if (loginType === 'otp') {
-      // Validate OTP: accept standard demo test OTP 123456 or 000000
-      if (!otp || (String(otp).trim() !== '123456' && String(otp).trim() !== '000000')) {
-        return res.status(401).json({
-          success: false,
-          message: 'Invalid Mobile OTP. Enter demo verification OTP 123456 to continue.'
-        });
-      }
+      if (!isHashedSecret(driver.pin)) driver.pin = hashSecret(cleanPin);
+      delete driver.password;
+    } else {
+      return res.status(400).json({ success: false, message: 'Please sign in with your Quick PIN or Mobile OTP.' });
     }
+    clearSignInFailures(account);
 
-    const sessionToken = `drv_token_${driver.id}_${Date.now()}`;
-    driver.sessionToken = sessionToken;
-    driver.lastLogin = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' });
-    saveDriversData(data);
-
-    const activeLease = getDriverLease(driver);
-    const invoices = getDriverInvoices(driver);
-    const activeMaintenanceTickets = getDriverMaintenanceEscalations(driver);
-    const todayVehicle = getDriverTodayVehicle(driver, activeMaintenanceTickets);
-    const safeProfile = getSafeDriverProfile(driver, invoices);
+    const token = startDriverSession(data, driver);
 
     return res.json({
       success: true,
       message: 'Driver logged in successfully.',
-      user: {
-        ...safeProfile,
-        role: 'driver',
-        activeLease,
-        invoices,
-        todayVehicle,
-        activeMaintenanceTickets
-      },
-      token: sessionToken
+      user: buildDriverUser(driver),
+      token
     });
   } catch (error) {
     console.error('Driver login error:', error);
@@ -592,40 +534,14 @@ router.post('/driver/login', (req, res) => {
 // GET /api/auth/driver/me
 router.get('/driver/me', (req, res) => {
   try {
-    const authHeader = req.headers.authorization;
-    const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7) : req.query.token;
-    const driverId = req.query.id;
-
-    const data = getDriversData();
-    let driver = null;
-    if (token) {
-      driver = (data.drivers || []).find(d => d.sessionToken === token);
-    }
-    if (!driver && driverId) {
-      driver = (data.drivers || []).find(d => d.id === driverId);
-    }
-
-    if (!driver) {
+    // An admin session has no driver of its own.
+    const signedIn = req.auth?.driver;
+    if (!signedIn) {
       return res.status(401).json({ success: false, message: 'Driver session expired or invalid.' });
     }
-
-    const activeLease = getDriverLease(driver);
-    const invoices = getDriverInvoices(driver);
-    const activeMaintenanceTickets = getDriverMaintenanceEscalations(driver);
-    const todayVehicle = getDriverTodayVehicle(driver, activeMaintenanceTickets);
-    const safeProfile = getSafeDriverProfile(driver, invoices);
-    return res.json({
-      success: true,
-      user: {
-        ...safeProfile,
-        role: 'driver',
-        activeLease,
-        invoices,
-        todayVehicle,
-        activeMaintenanceTickets
-      }
-    });
-  } catch {
+    return res.json({ success: true, user: buildDriverUser(signedIn) });
+  } catch (error) {
+    console.error('Driver profile error:', error);
     return res.status(500).json({ success: false, message: 'Failed to retrieve driver profile.' });
   }
 });

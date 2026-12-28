@@ -134,10 +134,13 @@ export default function VehicleMasterPage({
   });
 
   const totalFiltered = filteredVehicles.length;
-  const totalPages = Math.max(1, Math.ceil(totalFiltered / PAGE_SIZE));
+  const isAllCategories = selectedCategory === 'all';
+  const totalPages = isAllCategories ? Math.max(1, Math.ceil(totalFiltered / PAGE_SIZE)) : 1;
   const safePage = Math.min(currentPage, totalPages);
-  const startIndex = (safePage - 1) * PAGE_SIZE;
-  const paginatedVehicles = filteredVehicles.slice(startIndex, startIndex + PAGE_SIZE);
+  const startIndex = isAllCategories ? (safePage - 1) * PAGE_SIZE : 0;
+  const paginatedVehicles = isAllCategories
+    ? filteredVehicles.slice(startIndex, startIndex + PAGE_SIZE)
+    : filteredVehicles;
 
   return (
     <div className="terminal-content vehicle-master-stage">
@@ -621,14 +624,22 @@ export default function VehicleMasterPage({
 
           <div className="fleet-table-footer">
             <span>
-              Showing{' '}
-              <strong>
-                {totalFiltered === 0 ? 0 : startIndex + 1}–{Math.min(startIndex + PAGE_SIZE, totalFiltered)}
-              </strong>{' '}
-              of <strong>{totalFiltered}</strong> vehicles
+              {isAllCategories ? (
+                <>
+                  Showing{' '}
+                  <strong>
+                    {totalFiltered === 0 ? 0 : startIndex + 1}–{Math.min(startIndex + PAGE_SIZE, totalFiltered)}
+                  </strong>{' '}
+                  of <strong>{totalFiltered}</strong> vehicles
+                </>
+              ) : (
+                <>
+                  Showing all <strong>{totalFiltered}</strong> vehicles in <strong>{selectedCategory}</strong>
+                </>
+              )}
             </span>
 
-            {totalPages > 1 ? (
+            {isAllCategories && totalPages > 1 ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                 <button
                   type="button"

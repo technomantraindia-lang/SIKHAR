@@ -1,7 +1,10 @@
 import express from 'express';
-import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { getTodayDateOnly } from '../utils/dates.js';
+import { uniqueSuffix } from '../utils/ids.js';
+import { readJsonFile, writeJsonFile } from '../utils/jsonStore.js';
+import { findVehicle, normalizePlate } from '../utils/plates.js';
 
 const router = express.Router();
 const __filename = fileURLToPath(import.meta.url);
@@ -13,29 +16,71 @@ const DRIVERS_FILE = path.join(__dirname, '../data/drivers.json');
 
 // Helper to read JSON safely
 function readJson(filePath, defaultVal = {}) {
-  try {
-    if (!fs.existsSync(filePath)) return defaultVal;
-    const raw = fs.readFileSync(filePath, 'utf-8');
-    return JSON.parse(raw);
-  } catch (err) {
-    console.error(`Failed reading ${filePath}:`, err);
-    return defaultVal;
-  }
+  return readJsonFile(filePath, defaultVal);
 }
 
 // Helper to write JSON safely
 function writeJson(filePath, data) {
-  try {
-    fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf-8');
-    return true;
-  } catch (err) {
-    console.error(`Failed writing ${filePath}:`, err);
-    return false;
+  return writeJsonFile(filePath, data);
+}
+
+// Ends a temporary assignment: the borrowed car goes back to the yard and the driver gets the original car,
+// unless that car has been given to someone else in the meantime. Returns the restored registration.
+function restoreOriginalVehicle(assignment, driversData, fleetData, { returnOdometer } = {}) {
+  const driver = (driversData.drivers || []).find(d => d.id === assignment.driverId);
+  const original = assignment.originalVehicle;
+  const originalPlate = original?.registration && original.registration !== 'Unassigned' ? normalizePlate(original.registration) : '';
+  const originalVehicle = findVehicle(fleetData.vehicles, originalPlate);
+  const holder = String(originalVehicle?.driver || '').trim();
+  const driverName = driver?.name || assignment.driverName;
+  const takenByOther = Boolean(holder && holder !== 'Unassigned' && holder.toLowerCase() !== String(driverName).trim().toLowerCase());
+  const canRestore = Boolean(originalPlate) && !takenByOther;
+
+  if (driver) {
+    delete driver.temporaryAssignment;
+    driver.vehicle = canRestore
+      ? { registration: original.registration, model: original.model, type: original.type, status: 'Assigned 1:1' }
+      : null;
+    driver.status = canRestore ? 'On Duty' : 'Ready';
   }
+
+  const borrowed = findVehicle(fleetData.vehicles, assignment.assignedVehicle?.registration);
+  if (borrowed) {
+    Object.assign(borrowed, {
+      driver: 'Unassigned',
+      driverPhone: '—',
+      driverStatus: 'Available in Yard',
+      status: 'Ready to Deploy',
+      location: 'Sikhar Hub Central Operations Yard',
+      since: 'Returned just now',
+      duration: '0d 0h',
+      allocatedTo: null,
+      allocatedUntil: null,
+      nextAction: 'Put on Road',
+      actionType: 'PUT_ON_ROAD',
+      notes: `${borrowed.notes || ''} [Returned from temporary assignment with ${assignment.driverName} on ${new Date().toLocaleDateString('en-IN')}]`
+    });
+    if (returnOdometer) borrowed.odometer = String(returnOdometer).includes('km') ? returnOdometer : `${returnOdometer} km`;
+  }
+
+  if (canRestore && originalVehicle) {
+    originalVehicle.driver = driverName;
+    originalVehicle.driverPhone = driver?.phone || assignment.driverPhone;
+    originalVehicle.driverStatus = 'On Duty';
+    // A car still being repaired stays in the workshop until maintenance releases it.
+    if (!/workshop|maintenance|breakdown/i.test(originalVehicle.status || '')) {
+      originalVehicle.status = 'On Road';
+      originalVehicle.nextAction = 'Operating normally';
+      originalVehicle.actionType = 'NORMAL';
+    }
+    originalVehicle.since = 'Restored today';
+    originalVehicle.notes = `${originalVehicle.notes || ''} [Driver ${driverName} restored to primary vehicle after temporary assignment completed]`;
+  }
+  return canRestore ? original.registration : null;
 }
 
 // Auto-check and expire any temporary assignments whose time is over
-function syncAndExpireAssignments() {
+export function syncAndExpireAssignments() {
   const asgData = readJson(ASSIGNMENTS_FILE, { activeAssignments: [], history: [] });
   const driversData = readJson(DRIVERS_FILE, { summary: {}, drivers: [] });
   const fleetData = readJson(FLEET_FILE, { summary: {}, vehicles: [] });
@@ -53,56 +98,7 @@ function syncAndExpireAssignments() {
       if (!asgData.history) asgData.history = [];
       asgData.history.unshift(asg);
 
-      // 1. Restore driver's original vehicle
-      const drv = driversData.drivers.find(d => d.id === asg.driverId);
-      if (drv) {
-        delete drv.temporaryAssignment;
-        if (asg.originalVehicle && asg.originalVehicle.registration && asg.originalVehicle.registration !== 'Unassigned') {
-          drv.vehicle = {
-            registration: asg.originalVehicle.registration,
-            model: asg.originalVehicle.model,
-            type: asg.originalVehicle.type,
-            status: 'Assigned 1:1'
-          };
-          drv.status = 'On Duty';
-        } else {
-          drv.vehicle = null;
-          drv.status = 'Ready';
-        }
-      }
-
-      // 2. Free temporary vehicle back to Ready to Deploy
-      if (asg.assignedVehicle?.registration) {
-        const tempPlate = asg.assignedVehicle.registration.trim().toUpperCase().replace(/\s+/g, '');
-        const tempVeh = fleetData.vehicles.find(v => 
-          v.registration?.toUpperCase().replace(/\s+/g, '') === tempPlate || 
-          v.id?.toUpperCase().replace(/\s+/g, '') === tempPlate
-        );
-        if (tempVeh) {
-          tempVeh.status = 'Ready to Deploy';
-          tempVeh.driver = 'Unassigned';
-          tempVeh.driverPhone = '—';
-          tempVeh.driverStatus = 'Available in Yard (Temporary Allocation Completed)';
-          tempVeh.allocatedTo = null;
-          tempVeh.allocatedUntil = null;
-          tempVeh.nextAction = 'Put on Road';
-          tempVeh.actionType = 'PUT_ON_ROAD';
-        }
-      }
-
-      // 3. Restore original vehicle in fleet.json
-      if (asg.originalVehicle?.registration) {
-        const origPlate = asg.originalVehicle.registration.trim().toUpperCase().replace(/\s+/g, '');
-        const origVeh = fleetData.vehicles.find(v => 
-          v.registration?.toUpperCase().replace(/\s+/g, '') === origPlate || 
-          v.id?.toUpperCase().replace(/\s+/g, '') === origPlate
-        );
-        if (origVeh) {
-          origVeh.status = 'Allocated';
-          origVeh.driver = drv ? drv.name : asg.driverName;
-          origVeh.driverStatus = 'On Duty (Restored from Temporary Duty)';
-        }
-      }
+      restoreOriginalVehicle(asg, driversData, fleetData);
     } else {
       remainingActive.push(asg);
     }
@@ -161,22 +157,21 @@ router.post('/', (req, res) => {
     const fleetData = readJson(FLEET_FILE, { summary: {}, vehicles: [] });
 
     // 1. Locate Driver
-    const driverIndex = driversData.drivers.findIndex(d => d.id === driverId || d.name.toLowerCase() === driverId.toLowerCase());
+    const driverIndex = driversData.drivers.findIndex(d => d.id === driverId || String(d.name || '').toLowerCase() === String(driverId).toLowerCase());
     if (driverIndex === -1) {
       return res.status(404).json({ success: false, message: `Driver "${driverId}" not found in system.` });
     }
     const driver = driversData.drivers[driverIndex];
 
     // 2. Locate New Vehicle
-    const normNewVehicleId = newVehicleId.trim().toUpperCase().replace(/\s+/g, '');
-    const newVehIndex = fleetData.vehicles.findIndex(v => 
-      v.id.toUpperCase().replace(/\s+/g, '') === normNewVehicleId || 
-      v.registration.toUpperCase().replace(/\s+/g, '') === normNewVehicleId
-    );
-    if (newVehIndex === -1) {
+    const newVehicle = findVehicle(fleetData.vehicles, newVehicleId);
+    if (!newVehicle) {
       return res.status(404).json({ success: false, message: `Vehicle "${newVehicleId}" not found in fleet master.` });
     }
-    const newVehicle = fleetData.vehicles[newVehIndex];
+    if (!newVehicle.registration) {
+      return res.status(400).json({ success: false, message: 'Add the registration number to this vehicle before assigning it.' });
+    }
+    const normNewVehicleId = normalizePlate(newVehicle.registration);
 
     // Enforce business rule: Vehicles in Maintenance / At Workshop CANNOT be assigned
     const newVehStatus = (newVehicle.status || '').toLowerCase();
@@ -212,7 +207,7 @@ router.post('/', (req, res) => {
     // Check active/pending leases overlap for target vehicle and driver/phone
     const leasesPath = path.join(__dirname, '../data/leases.json');
     const leasesData = readJson(leasesPath, { leases: [] });
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = getTodayDateOnly();
     const drvPhone10 = String(driver.phone || '').replace(/\D/g, '').slice(-10);
     const conflictingLease = (leasesData.leases || []).find((l) => {
       const st = String(l.status || '').toLowerCase();
@@ -232,23 +227,31 @@ router.post('/', (req, res) => {
     }
 
     const prevVehicleOfDriver = driver.vehicle ? { ...driver.vehicle } : null;
+    // When one temporary car replaces another, the driver still goes back to the first, permanent car.
+    const runningTemporary = (assignmentsData.activeAssignments || []).find(a =>
+      a.driverId === driver.id && a.status === 'Active' && a.assignmentType === 'temporary'
+    );
+    const vehicleToRestore = runningTemporary ? runningTemporary.originalVehicle : prevVehicleOfDriver;
 
     // Calculate dates
     const startObj = new Date(startDate);
+    if (Number.isNaN(startObj.getTime()) || (endDate && Number.isNaN(new Date(endDate).getTime()))) {
+      return res.status(400).json({ success: false, message: 'Please enter valid assignment dates.' });
+    }
     let calculatedEndDate = endDate;
     if (!calculatedEndDate) {
       const endObj = new Date(startObj.getTime() + (Number(durationDays) || 1) * 24 * 60 * 60 * 1000);
       calculatedEndDate = endObj.toISOString();
     }
 
-    const assignmentId = `ASG-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const assignmentId = `ASG-${new Date().getFullYear()}-${uniqueSuffix()}`;
 
     const newAssignment = {
       id: assignmentId,
       driverId: driver.id,
       driverName: driver.name,
       driverPhone: driver.phone,
-      originalVehicle: prevVehicleOfDriver,
+      originalVehicle: vehicleToRestore,
       assignedVehicle: {
         registration: newVehicle.registration,
         model: newVehicle.model,
@@ -280,7 +283,7 @@ router.post('/', (req, res) => {
       driver.temporaryAssignment = {
         assignmentId,
         isTemporary: true,
-        originalVehicle: prevVehicleOfDriver,
+        originalVehicle: vehicleToRestore,
         assignedVehicle: {
           registration: newVehicle.registration,
           model: newVehicle.model,
@@ -324,14 +327,8 @@ router.post('/', (req, res) => {
 
     // 5. Update Old Vehicle in fleet.json (if driver had one)
     if (prevVehicleOfDriver && prevVehicleOfDriver.registration) {
-      const prevNormPlate = prevVehicleOfDriver.registration.trim().toUpperCase().replace(/\s+/g, '');
-      const prevVehIndex = fleetData.vehicles.findIndex(v => 
-        v.registration.toUpperCase().replace(/\s+/g, '') === prevNormPlate ||
-        v.id.toUpperCase().replace(/\s+/g, '') === prevNormPlate
-      );
-
-      if (prevVehIndex !== -1) {
-        const oldVeh = fleetData.vehicles[prevVehIndex];
+      const oldVeh = findVehicle(fleetData.vehicles, prevVehicleOfDriver.registration);
+      if (oldVeh && oldVeh !== newVehicle) {
         if (oldVehicleAction === 'workshop') {
           oldVeh.status = 'At Workshop';
           oldVeh.driver = 'Unassigned';
@@ -348,7 +345,7 @@ router.post('/', (req, res) => {
           oldVeh.location = 'Sikhar Hub Central Yard';
           oldVeh.nextAction = 'Put on Road';
           oldVeh.actionType = 'PUT_ON_ROAD';
-          oldVeh.notes = `${oldVeh.notes || ''} [Duty swap: ${driver.name} temporarily allocated ${newVehicle.registration} for ${durationDays} days. WagonR reserved in yard.]`;
+          oldVeh.notes = `${oldVeh.notes || ''} [Duty swap: ${driver.name} temporarily allocated ${newVehicle.registration} for ${durationDays} days. Car reserved in yard.]`;
         }
       }
     }
@@ -411,63 +408,7 @@ router.post('/:id/revert', (req, res) => {
     if (!assignmentsData.history) assignmentsData.history = [];
     assignmentsData.history.unshift(assignment);
 
-    // 1. Restore Driver
-    const driverIndex = driversData.drivers.findIndex(d => d.id === assignment.driverId);
-    if (driverIndex !== -1) {
-      const driver = driversData.drivers[driverIndex];
-      delete driver.temporaryAssignment;
-      if (assignment.originalVehicle) {
-        driver.vehicle = {
-          registration: assignment.originalVehicle.registration,
-          model: assignment.originalVehicle.model,
-          type: assignment.originalVehicle.type,
-          status: 'Assigned 1:1'
-        };
-        driver.status = 'On Duty';
-      } else {
-        driver.vehicle = null;
-        driver.status = 'Ready';
-      }
-    }
-
-    // 2. Release Temporary Assigned Vehicle back to Yard in fleet.json
-    const tempPlate = assignment.assignedVehicle.registration.trim().toUpperCase().replace(/\s+/g, '');
-    const tempVeh = fleetData.vehicles.find(v => 
-      v.registration.toUpperCase().replace(/\s+/g, '') === tempPlate || 
-      v.id.toUpperCase().replace(/\s+/g, '') === tempPlate
-    );
-    if (tempVeh) {
-      tempVeh.driver = 'Unassigned';
-      tempVeh.driverPhone = '—';
-      tempVeh.driverStatus = 'Available in Yard';
-      tempVeh.status = 'Ready to Deploy';
-      tempVeh.location = 'Sikhar Hub Central Operations Yard';
-      tempVeh.since = 'Returned just now';
-      tempVeh.duration = '0d 0h';
-      tempVeh.nextAction = 'Put on Road';
-      tempVeh.actionType = 'PUT_ON_ROAD';
-      if (returnOdometer) tempVeh.odometer = returnOdometer.includes('km') ? returnOdometer : `${returnOdometer} km`;
-      tempVeh.notes = `${tempVeh.notes || ''} [Returned from temporary assignment with ${assignment.driverName} on ${new Date().toLocaleDateString('en-IN')}]`;
-    }
-
-    // 3. Restore Original Vehicle back to Driver in fleet.json
-    if (assignment.originalVehicle && assignment.originalVehicle.registration) {
-      const origPlate = assignment.originalVehicle.registration.trim().toUpperCase().replace(/\s+/g, '');
-      const origVeh = fleetData.vehicles.find(v => 
-        v.registration.toUpperCase().replace(/\s+/g, '') === origPlate || 
-        v.id.toUpperCase().replace(/\s+/g, '') === origPlate
-      );
-      if (origVeh) {
-        origVeh.driver = assignment.driverName;
-        origVeh.driverPhone = assignment.driverPhone;
-        origVeh.driverStatus = 'On Duty';
-        origVeh.status = 'On Road';
-        origVeh.since = 'Restored today';
-        origVeh.nextAction = 'Operating normally';
-        origVeh.actionType = 'NORMAL';
-        origVeh.notes = `${origVeh.notes || ''} [Driver ${assignment.driverName} restored to primary vehicle after temporary assignment completed]`;
-      }
-    }
+    const restored = restoreOriginalVehicle(assignment, driversData, fleetData, { returnOdometer });
 
     writeJson(ASSIGNMENTS_FILE, assignmentsData);
     writeJson(DRIVERS_FILE, driversData);
@@ -475,7 +416,7 @@ router.post('/:id/revert', (req, res) => {
 
     return res.json({
       success: true,
-      message: `Assignment successfully completed. ${assignment.driverName} restored to original vehicle (${assignment.originalVehicle?.registration || 'None'}).`,
+      message: `Assignment successfully completed. ${restored ? `${assignment.driverName} restored to original vehicle (${restored}).` : `${assignment.driverName} has no original vehicle to return to and is now on standby.`}`,
       assignment
     });
   } catch (error) {
@@ -502,11 +443,16 @@ router.post('/:id/extend', (req, res) => {
     let nextEnd;
     if (newEndDate) {
       nextEnd = new Date(newEndDate);
+      if (Number.isNaN(nextEnd.getTime())) {
+        return res.status(400).json({ success: false, message: 'Please enter a valid end date.' });
+      }
     } else {
       nextEnd = new Date(currentEnd.getTime() + (Number(additionalDays) || 1) * 24 * 60 * 60 * 1000);
     }
 
-    const addedDays = Number(additionalDays) || 1;
+    const addedDays = newEndDate
+      ? Math.max(0, Math.round((nextEnd - currentEnd) / 86400000))
+      : Number(additionalDays) || 1;
     assignment.durationDays = (Number(assignment.durationDays) || 0) + addedDays;
     assignment.endDate = nextEnd.toISOString();
     assignment.notes = `${assignment.notes || ''} [Extended by +${addedDays}d on ${new Date().toLocaleDateString('en-IN')}: ${extendReason}]`;

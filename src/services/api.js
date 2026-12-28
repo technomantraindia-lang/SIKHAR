@@ -1,16 +1,85 @@
 // API Client interacting with Node.js Express backend (http://localhost:5000 via proxy /api)
 
 const API_BASE = '/api';
+export const SESSION_EXPIRED_EVENT = 'sikhar:session-expired';
+
+// A remembered session is kept in localStorage, otherwise it ends with the browser tab.
+function clearSession(role) {
+  [localStorage, sessionStorage].forEach(storage => {
+    storage.removeItem(`sikhar_${role}_token`);
+    storage.removeItem(`sikhar_${role}_user`);
+  });
+}
+
+function storeSession(role, { token, user }, remember) {
+  if (!token) return;
+  clearSession('admin');
+  clearSession('driver');
+  const storage = remember ? localStorage : sessionStorage;
+  storage.setItem(`sikhar_${role}_token`, token);
+  storage.setItem(`sikhar_${role}_user`, JSON.stringify(user));
+}
+
+function readSession(role) {
+  for (const storage of [sessionStorage, localStorage]) {
+    const token = storage.getItem(`sikhar_${role}_token`);
+    if (!token) continue;
+    try {
+      const user = JSON.parse(storage.getItem(`sikhar_${role}_user`));
+      if (user) return { token, user, storage };
+    } catch {
+      // An unreadable entry counts as signed out.
+    }
+  }
+  return { token: '', user: null, storage: null };
+}
+
+function updateSessionUser(role, user) {
+  readSession(role).storage?.setItem(`sikhar_${role}_user`, JSON.stringify(user));
+}
+
+// Every request goes through here: it adds the session and handles an expired one.
+async function apiFetch(url, options = {}) {
+  const token = readSession('driver').token || readSession('admin').token;
+  const headers = { ...options.headers };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+    headers['X-Sikhar-Session'] = token;
+  }
+  const response = await fetch(url, { ...options, headers });
+
+  if (!(response.headers.get('content-type') || '').includes('json')) {
+    throw new Error('The server is not available right now. Please try again in a moment.');
+  }
+  if (response.status === 401 && token) {
+    const body = await response.clone().json().catch(() => ({}));
+    if (body.code === 'SESSION_REQUIRED') {
+      clearSession('admin');
+      clearSession('driver');
+      window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+    }
+  }
+  return response;
+}
+
+function endSession(role) {
+  const { token } = readSession(role);
+  clearSession(role);
+  if (!token) return;
+  // Signing out must work offline too, so the server is only informed.
+  fetch(`${API_BASE}/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'X-Sikhar-Session': token } })
+    .catch(() => {});
+}
 
 export async function fetchAdminOptionsApi(group) {
-  const response = await fetch(`${API_BASE}/options?group=${encodeURIComponent(group)}`);
+  const response = await apiFetch(`${API_BASE}/options?group=${encodeURIComponent(group)}`);
   const data = await response.json();
   if (!response.ok) throw new Error(data.message || 'Failed to load dropdown options.');
   return data.data || [];
 }
 
 export async function createAdminOptionApi(group, value) {
-  const response = await fetch(`${API_BASE}/options`, {
+  const response = await apiFetch(`${API_BASE}/options`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ group, value, label: value })
@@ -21,7 +90,7 @@ export async function createAdminOptionApi(group, value) {
 }
 
 export async function loginAdminApi(email, password, rememberMe = true) {
-  const response = await fetch(`${API_BASE}/auth/login`, {
+  const response = await apiFetch(`${API_BASE}/auth/login`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json'
@@ -34,14 +103,7 @@ export async function loginAdminApi(email, password, rememberMe = true) {
       throw new Error(data.message || 'Authentication rejected by security gateway.');
     }
 
-    // Persist the session only when the user selected "Remember this workstation".
-    if (data.token && rememberMe) {
-      localStorage.setItem('sikhar_admin_token', data.token);
-      localStorage.setItem('sikhar_admin_user', JSON.stringify(data.user));
-    } else {
-      localStorage.removeItem('sikhar_admin_token');
-      localStorage.removeItem('sikhar_admin_user');
-    }
+    storeSession('admin', data, rememberMe);
     return data;
 }
 
@@ -51,7 +113,7 @@ export async function loginAdminApi(email, password, rememberMe = true) {
 
 export async function checkDriverEmailApi(identifier) {
   const clean = String(identifier || '').trim();
-  const response = await fetch(`${API_BASE}/auth/driver/check-email`, {
+  const response = await apiFetch(`${API_BASE}/auth/driver/check-email`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ identifier: clean, email: clean.toLowerCase() })
@@ -65,7 +127,7 @@ export async function checkDriverEmailApi(identifier) {
 
 export async function registerDriverApi(identifier, pin, rememberMe = true, allowReset = false) {
   const clean = String(identifier || '').trim();
-  const response = await fetch(`${API_BASE}/auth/driver/register`, {
+  const response = await apiFetch(`${API_BASE}/auth/driver/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -81,19 +143,12 @@ export async function registerDriverApi(identifier, pin, rememberMe = true, allo
     err.alreadyActivated = Boolean(data.alreadyActivated);
     throw err;
   }
-  if (data.token) {
-    sessionStorage.setItem('sikhar_driver_token', data.token);
-    sessionStorage.setItem('sikhar_driver_user', JSON.stringify(data.user));
-    if (rememberMe) {
-      localStorage.setItem('sikhar_driver_token', data.token);
-      localStorage.setItem('sikhar_driver_user', JSON.stringify(data.user));
-    }
-  }
+  storeSession('driver', data, rememberMe);
   return data;
 }
 
 export async function loginDriverApi({ identifier, pin, otp, loginType = 'pin', rememberMe = true }) {
-  const response = await fetch(`${API_BASE}/auth/driver/login`, {
+  const response = await apiFetch(`${API_BASE}/auth/driver/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ identifier: identifier.trim(), pin, otp, loginType })
@@ -104,58 +159,29 @@ export async function loginDriverApi({ identifier, pin, otp, loginType = 'pin', 
     err.needsRegistration = data.needsRegistration;
     throw err;
   }
-  if (data.token) {
-    sessionStorage.setItem('sikhar_driver_token', data.token);
-    sessionStorage.setItem('sikhar_driver_user', JSON.stringify(data.user));
-    if (rememberMe) {
-      localStorage.setItem('sikhar_driver_token', data.token);
-      localStorage.setItem('sikhar_driver_user', JSON.stringify(data.user));
-    }
-  }
+  storeSession('driver', data, rememberMe);
   return data;
 }
 
 export function getCachedDriverUser() {
-  const stored = localStorage.getItem('sikhar_driver_user') || sessionStorage.getItem('sikhar_driver_user');
-  if (stored) {
-    try {
-      return JSON.parse(stored);
-    } catch {}
-  }
-  return null;
+  return readSession('driver').user;
 }
 
 export function logoutDriverApi() {
-  localStorage.removeItem('sikhar_driver_token');
-  localStorage.removeItem('sikhar_driver_user');
-  sessionStorage.removeItem('sikhar_driver_token');
-  sessionStorage.removeItem('sikhar_driver_user');
+  endSession('driver');
 }
 
 export async function fetchDriverProfileApi() {
-  const token = localStorage.getItem('sikhar_driver_token') || sessionStorage.getItem('sikhar_driver_token');
-  const cached = getCachedDriverUser();
-  const url = new URL(`${window.location.origin}${API_BASE}/auth/driver/me`);
-  if (token) url.searchParams.set('token', token);
-  if (cached?.id) url.searchParams.set('id', cached.id);
-
-  const response = await fetch(url.toString(), {
-    headers: token ? { Authorization: `Bearer ${token}` } : {}
-  });
+  const response = await apiFetch(`${API_BASE}/auth/driver/me`);
   const data = await response.json();
   if (!response.ok) throw new Error(data.message || 'Failed to fetch driver profile.');
-  if (data.user) {
-    sessionStorage.setItem('sikhar_driver_user', JSON.stringify(data.user));
-    if (localStorage.getItem('sikhar_driver_token')) {
-      localStorage.setItem('sikhar_driver_user', JSON.stringify(data.user));
-    }
-  }
+  if (data.user) updateSessionUser('driver', data.user);
   return data.user;
 }
 
 export async function fetchDashboardApi() {
   try {
-    const response = await fetch(`${API_BASE}/dashboard`);
+    const response = await apiFetch(`${API_BASE}/dashboard`);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to retrieve dashboard metrics.');
@@ -176,7 +202,7 @@ export async function fetchFinanceReportApi(reportType = 'pnl', period = {}) {
     if (period.from) url.searchParams.set('from', period.from);
     if (period.to) url.searchParams.set('to', period.to);
 
-    const response = await fetch(url);
+    const response = await apiFetch(url);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to build finance report.');
@@ -193,7 +219,7 @@ export async function fetchReceivablesApi(filters = {}) {
     const url = new URL(`${window.location.origin}${API_BASE}/finance/receivables`);
     if (filters.search) url.searchParams.set('search', filters.search);
     if (filters.status && filters.status !== 'all') url.searchParams.set('status', filters.status);
-    const response = await fetch(url);
+    const response = await apiFetch(url);
     const data = await response.json();
     if (!response.ok) throw new Error(data.message || 'Failed to retrieve accounts receivable.');
     return data.data;
@@ -205,7 +231,7 @@ export async function fetchReceivablesApi(filters = {}) {
 
 export async function fetchCustomerSoaApi(customerKey) {
   try {
-    const response = await fetch(`${API_BASE}/finance/customer-soa/${encodeURIComponent(customerKey)}`);
+    const response = await apiFetch(`${API_BASE}/finance/customer-soa/${encodeURIComponent(customerKey)}`);
     const data = await response.json();
     if (!response.ok) throw new Error(data.message || 'Failed to retrieve customer statement.');
     return data.data;
@@ -220,7 +246,7 @@ export async function fetchPayablesApi(filters = {}) {
     const url = new URL(`${window.location.origin}${API_BASE}/finance/payables`);
     if (filters.search) url.searchParams.set('search', filters.search);
     if (filters.status && filters.status !== 'all') url.searchParams.set('status', filters.status);
-    const response = await fetch(url);
+    const response = await apiFetch(url);
     const data = await response.json();
     if (!response.ok) throw new Error(data.message || 'Failed to retrieve accounts payable.');
     return data.data;
@@ -234,7 +260,7 @@ export async function fetchAssetFinancingApi(period = 'month') {
   try {
     const url = new URL(`${window.location.origin}${API_BASE}/finance/asset-financing`);
     url.searchParams.set('period', period);
-    const response = await fetch(url);
+    const response = await apiFetch(url);
     const data = await response.json();
     if (!response.ok) throw new Error(data.message || 'Failed to retrieve asset financing.');
     return data.data;
@@ -256,7 +282,7 @@ export async function fetchFleetTowerApi(filterStatus = 'all', searchQuery = '',
       url.searchParams.append('location', extraFilters.location);
     }
 
-    const response = await fetch(url);
+    const response = await apiFetch(url);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to retrieve fleet tower data.');
@@ -270,7 +296,7 @@ export async function fetchFleetTowerApi(filterStatus = 'all', searchQuery = '',
 
 export async function fetchVehicleDetailApi(vehicleId) {
   try {
-    const response = await fetch(`${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)}`);
+    const response = await apiFetch(`${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)}`);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to fetch vehicle detail.');
@@ -284,7 +310,7 @@ export async function fetchVehicleDetailApi(vehicleId) {
 
 export async function executeVehicleActionApi(vehicleId, actionType, payload = {}) {
   try {
-    const response = await fetch(`${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)}/action`, {
+    const response = await apiFetch(`${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)}/action`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ actionType, payload })
@@ -302,7 +328,7 @@ export async function executeVehicleActionApi(vehicleId, actionType, payload = {
 
 export async function createVehicleApi(vehicleData) {
   try {
-    const response = await fetch(`${API_BASE}/fleet/vehicles`, {
+    const response = await apiFetch(`${API_BASE}/fleet/vehicles`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(vehicleData)
@@ -320,7 +346,7 @@ export async function createVehicleApi(vehicleData) {
 
 export async function updateVehicleApi(vehicleId, vehicleData) {
   try {
-    const response = await fetch(`${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)}`, {
+    const response = await apiFetch(`${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(vehicleData)
@@ -338,7 +364,7 @@ export async function updateVehicleApi(vehicleId, vehicleData) {
 
 export async function updateVehicleStatusApi(vehicleId, status, reason = '', driver = undefined, nextAction = '') {
   try {
-    const response = await fetch(`${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)}/status`, {
+    const response = await apiFetch(`${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)}/status`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status, reason, driver, nextAction })
@@ -356,7 +382,7 @@ export async function updateVehicleStatusApi(vehicleId, status, reason = '', dri
 
 export async function deleteVehicleApi(vehicleId) {
   try {
-    const response = await fetch(`${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)}`, {
+    const response = await apiFetch(`${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)}`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' }
     });
@@ -373,7 +399,7 @@ export async function deleteVehicleApi(vehicleId) {
 
 export async function fetchVehicleCategoriesApi() {
   try {
-    const response = await fetch(`${API_BASE}/fleet/categories`);
+    const response = await apiFetch(`${API_BASE}/fleet/categories`);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to fetch vehicle categories.');
@@ -387,7 +413,7 @@ export async function fetchVehicleCategoriesApi() {
 
 export async function createVehicleCategoryApi(categoryData) {
   try {
-    const response = await fetch(`${API_BASE}/fleet/categories`, {
+    const response = await apiFetch(`${API_BASE}/fleet/categories`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(categoryData)
@@ -405,7 +431,7 @@ export async function createVehicleCategoryApi(categoryData) {
 
 export async function updateVehicleCategoryApi(categoryId, categoryData) {
   try {
-    const response = await fetch(`${API_BASE}/fleet/categories/${encodeURIComponent(categoryId)}`, {
+    const response = await apiFetch(`${API_BASE}/fleet/categories/${encodeURIComponent(categoryId)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(categoryData)
@@ -423,7 +449,7 @@ export async function updateVehicleCategoryApi(categoryId, categoryData) {
 
 export async function createVehiclesBulkApi(bulkData) {
   try {
-    const response = await fetch(`${API_BASE}/fleet/vehicles/bulk`, {
+    const response = await apiFetch(`${API_BASE}/fleet/vehicles/bulk`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(bulkData)
@@ -451,7 +477,7 @@ export async function fetchDriversApi(status = 'all', wallet = 'all', search = '
     if (wallet && wallet !== 'all') url.searchParams.append('wallet', wallet);
     if (search && search.trim() !== '') url.searchParams.append('search', search.trim());
 
-    const response = await fetch(url);
+    const response = await apiFetch(url);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to retrieve driver registry.');
@@ -465,7 +491,7 @@ export async function fetchDriversApi(status = 'all', wallet = 'all', search = '
 
 export async function fetchDriverByIdApi(id) {
   try {
-    const response = await fetch(`${API_BASE}/drivers/${encodeURIComponent(id)}`);
+    const response = await apiFetch(`${API_BASE}/drivers/${encodeURIComponent(id)}`);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to fetch driver profile.');
@@ -479,7 +505,7 @@ export async function fetchDriverByIdApi(id) {
 
 export async function updateDriverApi(id, driverData) {
   try {
-    const response = await fetch(`${API_BASE}/drivers/${encodeURIComponent(id)}`, {
+    const response = await apiFetch(`${API_BASE}/drivers/${encodeURIComponent(id)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(driverData)
@@ -497,7 +523,7 @@ export async function updateDriverApi(id, driverData) {
 
 export async function updateDriverStatusApi(id, status, reason = '') {
   try {
-    const response = await fetch(`${API_BASE}/drivers/${encodeURIComponent(id)}/status`, {
+    const response = await apiFetch(`${API_BASE}/drivers/${encodeURIComponent(id)}/status`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status, reason })
@@ -515,7 +541,7 @@ export async function updateDriverStatusApi(id, status, reason = '') {
 
 export async function topupDriverWalletApi(id, amount, method = 'Admin Credit Voucher', reference = '') {
   try {
-    const response = await fetch(`${API_BASE}/drivers/${encodeURIComponent(id)}/wallet/topup`, {
+    const response = await apiFetch(`${API_BASE}/drivers/${encodeURIComponent(id)}/wallet/topup`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ amount, method, reference })
@@ -533,7 +559,7 @@ export async function topupDriverWalletApi(id, amount, method = 'Admin Credit Vo
 
 export async function deductDriverWalletApi(id, { amount, category = 'Lease / Rental Charge', reason = '', reference = '', invoiceId = '' }) {
   try {
-    const response = await fetch(`${API_BASE}/drivers/${encodeURIComponent(id)}/wallet/deduct`, {
+    const response = await apiFetch(`${API_BASE}/drivers/${encodeURIComponent(id)}/wallet/deduct`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ amount, category, reason, reference, invoiceId })
@@ -555,7 +581,7 @@ export async function fetchWalletHealthApi(status = 'all', search = '') {
     if (status && status !== 'all') url.searchParams.append('status', status);
     if (search && search.trim() !== '') url.searchParams.append('search', search.trim());
 
-    const response = await fetch(url);
+    const response = await apiFetch(url);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to retrieve wallet health metrics.');
@@ -569,7 +595,7 @@ export async function fetchWalletHealthApi(status = 'all', search = '') {
 
 export async function onboardDriverApi(driverPayload) {
   try {
-    const response = await fetch(`${API_BASE}/drivers`, {
+    const response = await apiFetch(`${API_BASE}/drivers`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(driverPayload)
@@ -587,7 +613,7 @@ export async function onboardDriverApi(driverPayload) {
 
 export async function deleteDriverApi(id) {
   try {
-    const response = await fetch(`${API_BASE}/drivers/${encodeURIComponent(id)}`, {
+    const response = await apiFetch(`${API_BASE}/drivers/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' }
     });
@@ -604,7 +630,7 @@ export async function deleteDriverApi(id) {
 
 export async function assignDriverVehicleApi(driverId, vehicleRegistration, vehicleModel = 'WagonR H3 CNG', vehicleType = 'CNG') {
   try {
-    const response = await fetch(`${API_BASE}/drivers/${encodeURIComponent(driverId)}/vehicle`, {
+    const response = await apiFetch(`${API_BASE}/drivers/${encodeURIComponent(driverId)}/vehicle`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ vehicleRegistration, vehicleModel, vehicleType })
@@ -622,7 +648,7 @@ export async function assignDriverVehicleApi(driverId, vehicleRegistration, vehi
 
 export async function assignTodayVehicleApi(driverId, vehicleRegistration, vehicleModel = 'TATA TIGOR EV XPRESS T', vehicleType = 'EV', reason = 'Daily replacement vehicle allocated by Fleet Admin', durationDays = 1) {
   try {
-    const response = await fetch(`${API_BASE}/drivers/${encodeURIComponent(driverId)}/today-vehicle`, {
+    const response = await apiFetch(`${API_BASE}/drivers/${encodeURIComponent(driverId)}/today-vehicle`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ vehicleRegistration, vehicleModel, vehicleType, reason, durationDays })
@@ -643,7 +669,7 @@ export async function fetchDriverInvoicesApi(driverId, driverPhone) {
     const params = new URLSearchParams();
     if (driverId) params.append('driverId', driverId);
     if (driverPhone) params.append('driverPhone', driverPhone);
-    const response = await fetch(`${API_BASE}/rentals/invoices?${params.toString()}`);
+    const response = await apiFetch(`${API_BASE}/rentals/invoices?${params.toString()}`);
     const data = await response.json();
     if (data.success && data.data) {
       return data.data.invoices || [];
@@ -657,7 +683,7 @@ export async function fetchDriverInvoicesApi(driverId, driverPhone) {
 
 export async function updateDriverLeaseApi(driverId, assigned, deal = null) {
   try {
-    const response = await fetch(`${API_BASE}/drivers/${encodeURIComponent(driverId)}/lease`, {
+    const response = await apiFetch(`${API_BASE}/drivers/${encodeURIComponent(driverId)}/lease`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ assigned, deal })
@@ -675,7 +701,7 @@ export async function updateDriverLeaseApi(driverId, assigned, deal = null) {
 
 export async function requestDriverLeaveApi(driverId, reason = 'Family Leave', days = 1) {
   try {
-    const response = await fetch(`${API_BASE}/drivers/${encodeURIComponent(driverId)}/leave`, {
+    const response = await apiFetch(`${API_BASE}/drivers/${encodeURIComponent(driverId)}/leave`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ reason, days })
@@ -693,7 +719,7 @@ export async function requestDriverLeaveApi(driverId, reason = 'Family Leave', d
 
 export async function amendDriverDealApi(driverId, dealData) {
   try {
-    const response = await fetch(`${API_BASE}/drivers/${encodeURIComponent(driverId)}/deal`, {
+    const response = await apiFetch(`${API_BASE}/drivers/${encodeURIComponent(driverId)}/deal`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(dealData)
@@ -715,7 +741,7 @@ export async function amendDriverDealApi(driverId, dealData) {
 
 export async function fetchDriverDocumentsApi(driverId) {
   try {
-    const response = await fetch(`${API_BASE}/drivers/${encodeURIComponent(driverId)}/documents`);
+    const response = await apiFetch(`${API_BASE}/drivers/${encodeURIComponent(driverId)}/documents`);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to retrieve driver documents.');
@@ -729,7 +755,7 @@ export async function fetchDriverDocumentsApi(driverId) {
 
 export async function addDriverDocumentApi(driverId, docPayload) {
   try {
-    const response = await fetch(`${API_BASE}/drivers/${encodeURIComponent(driverId)}/documents`, {
+    const response = await apiFetch(`${API_BASE}/drivers/${encodeURIComponent(driverId)}/documents`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(docPayload)
@@ -747,7 +773,7 @@ export async function addDriverDocumentApi(driverId, docPayload) {
 
 export async function updateDriverDocumentApi(driverId, docId, updates) {
   try {
-    const response = await fetch(`${API_BASE}/drivers/${encodeURIComponent(driverId)}/documents/${encodeURIComponent(docId)}`, {
+    const response = await apiFetch(`${API_BASE}/drivers/${encodeURIComponent(driverId)}/documents/${encodeURIComponent(docId)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(updates)
@@ -765,7 +791,7 @@ export async function updateDriverDocumentApi(driverId, docId, updates) {
 
 export async function deleteDriverDocumentApi(driverId, docId) {
   try {
-    const response = await fetch(`${API_BASE}/drivers/${encodeURIComponent(driverId)}/documents/${encodeURIComponent(docId)}`, {
+    const response = await apiFetch(`${API_BASE}/drivers/${encodeURIComponent(driverId)}/documents/${encodeURIComponent(docId)}`, {
       method: 'DELETE'
     });
     const data = await response.json();
@@ -785,7 +811,7 @@ export async function deleteDriverDocumentApi(driverId, docId) {
 
 export async function fetchAssignmentsApi() {
   try {
-    const response = await fetch(`${API_BASE}/assignments`);
+    const response = await apiFetch(`${API_BASE}/assignments`);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to retrieve assignment records.');
@@ -799,7 +825,7 @@ export async function fetchAssignmentsApi() {
 
 export async function createAssignmentApi(payload) {
   try {
-    const response = await fetch(`${API_BASE}/assignments`, {
+    const response = await apiFetch(`${API_BASE}/assignments`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -817,7 +843,7 @@ export async function createAssignmentApi(payload) {
 
 export async function revertAssignmentApi(assignmentId, returnOdometer = '', returnNotes = '') {
   try {
-    const response = await fetch(`${API_BASE}/assignments/${encodeURIComponent(assignmentId)}/revert`, {
+    const response = await apiFetch(`${API_BASE}/assignments/${encodeURIComponent(assignmentId)}/revert`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ returnOdometer, returnNotes })
@@ -835,7 +861,7 @@ export async function revertAssignmentApi(assignmentId, returnOdometer = '', ret
 
 export async function extendAssignmentApi(assignmentId, additionalDays = 1, newEndDate = '', extendReason = '') {
   try {
-    const response = await fetch(`${API_BASE}/assignments/${encodeURIComponent(assignmentId)}/extend`, {
+    const response = await apiFetch(`${API_BASE}/assignments/${encodeURIComponent(assignmentId)}/extend`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ additionalDays, newEndDate, extendReason })
@@ -852,20 +878,11 @@ export async function extendAssignmentApi(assignmentId, additionalDays = 1, newE
 }
 
 export function getCachedAdminUser() {
-  const stored = localStorage.getItem('sikhar_admin_user');
-  if (stored) {
-    try {
-      return JSON.parse(stored);
-    } catch {
-      // fallback
-    }
-  }
-  return null;
+  return readSession('admin').user;
 }
 
 export function logoutAdminApi() {
-  localStorage.removeItem('sikhar_admin_token');
-  localStorage.removeItem('sikhar_admin_user');
+  endSession('admin');
 }
 
 // =========================================================================
@@ -879,7 +896,7 @@ export async function fetchLeasesApi(status = 'all', dealType = 'all', search = 
     if (dealType && dealType !== 'all') url.searchParams.append('dealType', dealType);
     if (search) url.searchParams.append('search', search);
 
-    const response = await fetch(url);
+    const response = await apiFetch(url);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to retrieve lease agreements.');
@@ -893,7 +910,7 @@ export async function fetchLeasesApi(status = 'all', dealType = 'all', search = 
 
 export async function fetchLeaseDetailApi(id) {
   try {
-    const response = await fetch(`${API_BASE}/rentals/leases/${encodeURIComponent(id)}`);
+    const response = await apiFetch(`${API_BASE}/rentals/leases/${encodeURIComponent(id)}`);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to fetch lease details.');
@@ -907,7 +924,7 @@ export async function fetchLeaseDetailApi(id) {
 
 export async function createLeaseApi(payload) {
   try {
-    const response = await fetch(`${API_BASE}/rentals/leases`, {
+    const response = await apiFetch(`${API_BASE}/rentals/leases`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -925,7 +942,7 @@ export async function createLeaseApi(payload) {
 
 export async function signLeaseAgreementApi(id) {
   try {
-    const response = await fetch(`${API_BASE}/rentals/leases/${encodeURIComponent(id)}/sign`, {
+    const response = await apiFetch(`${API_BASE}/rentals/leases/${encodeURIComponent(id)}/sign`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' }
     });
@@ -942,7 +959,7 @@ export async function signLeaseAgreementApi(id) {
 
 export async function confirmLeaseDepositApi(id, amount, reference) {
   try {
-    const response = await fetch(`${API_BASE}/rentals/leases/${encodeURIComponent(id)}/deposit`, {
+    const response = await apiFetch(`${API_BASE}/rentals/leases/${encodeURIComponent(id)}/deposit`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ amount, reference })
@@ -960,7 +977,7 @@ export async function confirmLeaseDepositApi(id, amount, reference) {
 
 export async function activateLeaseApi(id) {
   try {
-    const response = await fetch(`${API_BASE}/rentals/leases/${encodeURIComponent(id)}/activate`, {
+    const response = await apiFetch(`${API_BASE}/rentals/leases/${encodeURIComponent(id)}/activate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' }
     });
@@ -977,7 +994,7 @@ export async function activateLeaseApi(id) {
 
 export async function endLeaseApi(id, reason = 'Ended by Administrator') {
   try {
-    const response = await fetch(`${API_BASE}/rentals/leases/${encodeURIComponent(id)}/end`, {
+    const response = await apiFetch(`${API_BASE}/rentals/leases/${encodeURIComponent(id)}/end`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ reason })
@@ -999,7 +1016,7 @@ export async function fetchInvoicesApi(status = 'all', search = '') {
     if (status && status !== 'all') url.searchParams.append('status', status);
     if (search) url.searchParams.append('search', search);
 
-    const response = await fetch(url);
+    const response = await apiFetch(url);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to retrieve rental invoices.');
@@ -1013,7 +1030,7 @@ export async function fetchInvoicesApi(status = 'all', search = '') {
 
 export async function createInvoiceApi(payload) {
   try {
-    const response = await fetch(`${API_BASE}/rentals/invoices`, {
+    const response = await apiFetch(`${API_BASE}/rentals/invoices`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -1035,7 +1052,7 @@ export async function payInvoiceWalletApi(id, amount = null) {
     if (amount !== null && amount !== undefined && amount !== '') {
       payload.amount = Number(amount);
     }
-    const response = await fetch(`${API_BASE}/rentals/invoices/${encodeURIComponent(id)}/pay-wallet`, {
+    const response = await apiFetch(`${API_BASE}/rentals/invoices/${encodeURIComponent(id)}/pay-wallet`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -1057,7 +1074,7 @@ export async function payInvoiceDirectApi(id, paymentMethod = 'UPI', reference =
     if (amount !== null && amount !== undefined && amount !== '') {
       payload.amount = Number(amount);
     }
-    const response = await fetch(`${API_BASE}/rentals/invoices/${encodeURIComponent(id)}/pay-direct`, {
+    const response = await apiFetch(`${API_BASE}/rentals/invoices/${encodeURIComponent(id)}/pay-direct`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -1075,7 +1092,7 @@ export async function payInvoiceDirectApi(id, paymentMethod = 'UPI', reference =
 
 export async function waiveInvoiceApi(id, reason = '') {
   try {
-    const response = await fetch(`${API_BASE}/rentals/invoices/${encodeURIComponent(id)}/waive`, {
+    const response = await apiFetch(`${API_BASE}/rentals/invoices/${encodeURIComponent(id)}/waive`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ reason })
@@ -1100,7 +1117,7 @@ export async function payInvoiceRazorpayDemoApi(id, { amount = null, paymentMode
     if (razorpayPaymentId) {
       payload.razorpayPaymentId = razorpayPaymentId;
     }
-    const response = await fetch(`${API_BASE}/rentals/invoices/${encodeURIComponent(id)}/pay-razorpay-demo`, {
+    const response = await apiFetch(`${API_BASE}/rentals/invoices/${encodeURIComponent(id)}/pay-razorpay-demo`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -1121,7 +1138,7 @@ export async function fetchRapidoSharingApi(date = '') {
     const params = new URLSearchParams();
     if (date) params.append('date', date);
     const qs = params.toString() ? `?${params.toString()}` : '';
-    const response = await fetch(`${API_BASE}/rentals/rapido-sharing${qs}`);
+    const response = await apiFetch(`${API_BASE}/rentals/rapido-sharing${qs}`);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to fetch Rapido sharing data.');
@@ -1147,7 +1164,7 @@ export async function fetchRapidoDashboardApi({
     if (startDate) params.append('startDate', startDate);
     if (endDate) params.append('endDate', endDate);
     const qs = params.toString() ? `?${params.toString()}` : '';
-    const response = await fetch(`${API_BASE}/rentals/rapido-dashboard${qs}`, { signal });
+    const response = await apiFetch(`${API_BASE}/rentals/rapido-dashboard${qs}`, { signal });
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to fetch Rapido dashboard analytics.');
@@ -1163,7 +1180,7 @@ export async function fetchRapidoDashboardApi({
 
 export async function generateRapidoSharingInvoiceApi(payload) {
   try {
-    const response = await fetch(`${API_BASE}/rentals/rapido-sharing/generate-invoice`, {
+    const response = await apiFetch(`${API_BASE}/rentals/rapido-sharing/generate-invoice`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -1185,7 +1202,7 @@ export async function fetchDriverRentalSummaryApi(driverId = '', driverPhone = '
     if (driverId) params.append('driverId', driverId);
     if (driverPhone) params.append('driverPhone', driverPhone);
     if (driverName) params.append('driverName', driverName);
-    const response = await fetch(`${API_BASE}/rentals/driver-summary?${params.toString()}`);
+    const response = await apiFetch(`${API_BASE}/rentals/driver-summary?${params.toString()}`);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to fetch driver rental & Rapido summary.');
@@ -1199,7 +1216,7 @@ export async function fetchDriverRentalSummaryApi(driverId = '', driverPhone = '
 
 export async function payEscrowFromWalletApi(leaseId) {
   try {
-    const response = await fetch(`${API_BASE}/rentals/leases/${encodeURIComponent(leaseId)}/pay-escrow-wallet`, {
+    const response = await apiFetch(`${API_BASE}/rentals/leases/${encodeURIComponent(leaseId)}/pay-escrow-wallet`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' }
     });
@@ -1221,7 +1238,7 @@ export async function fetchRentalLeavesApi(filters = {}) {
   if (filters.leaseId) params.append('leaseId', filters.leaseId);
   if (filters.status && filters.status !== 'all') params.append('status', filters.status);
   if (filters.date) params.append('date', filters.date);
-  const response = await fetch(`${API_BASE}/rentals/leaves?${params.toString()}`);
+  const response = await apiFetch(`${API_BASE}/rentals/leaves?${params.toString()}`);
   const data = await response.json();
   if (!response.ok) {
     throw new Error(data.message || 'Failed to fetch leave requests.');
@@ -1230,7 +1247,7 @@ export async function fetchRentalLeavesApi(filters = {}) {
 }
 
 export async function createRentalLeaveApi(payload) {
-  const response = await fetch(`${API_BASE}/rentals/leaves`, {
+  const response = await apiFetch(`${API_BASE}/rentals/leaves`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
@@ -1243,7 +1260,7 @@ export async function createRentalLeaveApi(payload) {
 }
 
 export async function approveRentalLeaveApi(leaveId, adminNote = '') {
-  const response = await fetch(`${API_BASE}/rentals/leaves/${encodeURIComponent(leaveId)}/approve`, {
+  const response = await apiFetch(`${API_BASE}/rentals/leaves/${encodeURIComponent(leaveId)}/approve`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ adminNote })
@@ -1256,7 +1273,7 @@ export async function approveRentalLeaveApi(leaveId, adminNote = '') {
 }
 
 export async function rejectRentalLeaveApi(leaveId, adminNote = '') {
-  const response = await fetch(`${API_BASE}/rentals/leaves/${encodeURIComponent(leaveId)}/reject`, {
+  const response = await apiFetch(`${API_BASE}/rentals/leaves/${encodeURIComponent(leaveId)}/reject`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ adminNote })
@@ -1269,7 +1286,7 @@ export async function rejectRentalLeaveApi(leaveId, adminNote = '') {
 }
 
 export async function deleteRentalLeaveApi(leaveId) {
-  const response = await fetch(`${API_BASE}/rentals/leaves/${encodeURIComponent(leaveId)}`, {
+  const response = await apiFetch(`${API_BASE}/rentals/leaves/${encodeURIComponent(leaveId)}`, {
     method: 'DELETE'
   });
   const data = await response.json();
@@ -1295,7 +1312,7 @@ export async function fetchEscalationsApi(filters = {}) {
     if (filters.phone) url.searchParams.append('phone', filters.phone);
     if (filters.slaBreached) url.searchParams.append('slaBreached', 'true');
 
-    const response = await fetch(url);
+    const response = await apiFetch(url);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to fetch escalations.');
@@ -1309,7 +1326,7 @@ export async function fetchEscalationsApi(filters = {}) {
 
 export async function fetchEscalationDetailApi(id) {
   try {
-    const response = await fetch(`${API_BASE}/escalations/${encodeURIComponent(id)}`);
+    const response = await apiFetch(`${API_BASE}/escalations/${encodeURIComponent(id)}`);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || `Failed to fetch escalation ${id}.`);
@@ -1323,7 +1340,7 @@ export async function fetchEscalationDetailApi(id) {
 
 export async function createEscalationApi(payload) {
   try {
-    const response = await fetch(`${API_BASE}/escalations`, {
+    const response = await apiFetch(`${API_BASE}/escalations`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -1341,7 +1358,7 @@ export async function createEscalationApi(payload) {
 
 export async function updateEscalationApi(id, payload) {
   try {
-    const response = await fetch(`${API_BASE}/escalations/${encodeURIComponent(id)}`, {
+    const response = await apiFetch(`${API_BASE}/escalations/${encodeURIComponent(id)}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -1359,7 +1376,7 @@ export async function updateEscalationApi(id, payload) {
 
 export async function addEscalationNoteApi(id, note, user = 'Admin') {
   try {
-    const response = await fetch(`${API_BASE}/escalations/${encodeURIComponent(id)}/notes`, {
+    const response = await apiFetch(`${API_BASE}/escalations/${encodeURIComponent(id)}/notes`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ note, user })
@@ -1377,7 +1394,7 @@ export async function addEscalationNoteApi(id, note, user = 'Admin') {
 
 export async function resolveEscalationApi(id, resolutionNote = '', driverConfirmed = true, options = {}) {
   try {
-    const response = await fetch(`${API_BASE}/escalations/${encodeURIComponent(id)}/resolve`, {
+    const response = await apiFetch(`${API_BASE}/escalations/${encodeURIComponent(id)}/resolve`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1400,7 +1417,7 @@ export async function resolveEscalationApi(id, resolutionNote = '', driverConfir
 
 export async function fetchAvailableSwapVehiclesApi() {
   try {
-    const response = await fetch(`${API_BASE}/escalations/available-swap-vehicles`);
+    const response = await apiFetch(`${API_BASE}/escalations/available-swap-vehicles`);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to fetch available swap vehicles.');
@@ -1414,7 +1431,7 @@ export async function fetchAvailableSwapVehiclesApi() {
 
 export async function sendEscalationToMaintenanceApi(id, payload = {}) {
   try {
-    const response = await fetch(`${API_BASE}/escalations/${encodeURIComponent(id)}/send-maintenance`, {
+    const response = await apiFetch(`${API_BASE}/escalations/${encodeURIComponent(id)}/send-maintenance`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -1432,7 +1449,7 @@ export async function sendEscalationToMaintenanceApi(id, payload = {}) {
 
 export async function swapEscalationVehicleApi(id, payload = {}) {
   try {
-    const response = await fetch(`${API_BASE}/escalations/${encodeURIComponent(id)}/swap-vehicle`, {
+    const response = await apiFetch(`${API_BASE}/escalations/${encodeURIComponent(id)}/swap-vehicle`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -1450,7 +1467,7 @@ export async function swapEscalationVehicleApi(id, payload = {}) {
 
 export async function fetchEscalationMessagesApi(id) {
   try {
-    const response = await fetch(`${API_BASE}/escalations/${encodeURIComponent(id)}/messages`);
+    const response = await apiFetch(`${API_BASE}/escalations/${encodeURIComponent(id)}/messages`);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to retrieve messages.');
@@ -1464,7 +1481,7 @@ export async function fetchEscalationMessagesApi(id) {
 
 export async function sendEscalationMessageApi(id, payload = {}) {
   try {
-    const response = await fetch(`${API_BASE}/escalations/${encodeURIComponent(id)}/messages`, {
+    const response = await apiFetch(`${API_BASE}/escalations/${encodeURIComponent(id)}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -1493,7 +1510,7 @@ export async function fetchTripsApi(filters = {}) {
     if (filters.driver && filters.driver !== 'all') url.searchParams.append('driver', filters.driver);
     if (filters.search && filters.search.trim()) url.searchParams.append('search', filters.search.trim());
 
-    const response = await fetch(url);
+    const response = await apiFetch(url);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to retrieve trips telemetry.');
@@ -1507,7 +1524,7 @@ export async function fetchTripsApi(filters = {}) {
 
 export async function fetchTripDetailApi(id) {
   try {
-    const response = await fetch(`${API_BASE}/trips/${encodeURIComponent(id)}`);
+    const response = await apiFetch(`${API_BASE}/trips/${encodeURIComponent(id)}`);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || `Failed to fetch trip ${id}.`);
@@ -1521,7 +1538,7 @@ export async function fetchTripDetailApi(id) {
 
 export async function createTripApi(tripData) {
   try {
-    const response = await fetch(`${API_BASE}/trips`, {
+    const response = await apiFetch(`${API_BASE}/trips`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(tripData)
@@ -1539,7 +1556,7 @@ export async function createTripApi(tripData) {
 
 export async function importTripsApi(tripsArray) {
   try {
-    const response = await fetch(`${API_BASE}/trips/import`, {
+    const response = await apiFetch(`${API_BASE}/trips/import`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ trips: tripsArray })
@@ -1557,7 +1574,7 @@ export async function importTripsApi(tripsArray) {
 
 export async function updateTripStatusApi(id, statusData) {
   try {
-    const response = await fetch(`${API_BASE}/trips/${encodeURIComponent(id)}/status`, {
+    const response = await apiFetch(`${API_BASE}/trips/${encodeURIComponent(id)}/status`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(statusData)
@@ -1575,7 +1592,7 @@ export async function updateTripStatusApi(id, statusData) {
 
 export async function escalateTripApi(id, escalationData) {
   try {
-    const response = await fetch(`${API_BASE}/trips/${encodeURIComponent(id)}/escalate`, {
+    const response = await apiFetch(`${API_BASE}/trips/${encodeURIComponent(id)}/escalate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(escalationData)
@@ -1603,7 +1620,7 @@ export async function fetchMaintenanceApi(filters = {}) {
     if (filters.vehicle && filters.vehicle !== 'all') url.searchParams.append('vehicle', filters.vehicle);
     if (filters.search && filters.search.trim()) url.searchParams.append('search', filters.search.trim());
 
-    const response = await fetch(url);
+    const response = await apiFetch(url);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to retrieve maintenance records.');
@@ -1617,7 +1634,7 @@ export async function fetchMaintenanceApi(filters = {}) {
 
 export async function fetchJobCardDetailApi(id) {
   try {
-    const response = await fetch(`${API_BASE}/maintenance/${encodeURIComponent(id)}`);
+    const response = await apiFetch(`${API_BASE}/maintenance/${encodeURIComponent(id)}`);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || `Failed to fetch job card ${id}.`);
@@ -1631,7 +1648,7 @@ export async function fetchJobCardDetailApi(id) {
 
 export async function createJobCardApi(cardData) {
   try {
-    const response = await fetch(`${API_BASE}/maintenance/job-cards`, {
+    const response = await apiFetch(`${API_BASE}/maintenance/job-cards`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(cardData)
@@ -1649,7 +1666,7 @@ export async function createJobCardApi(cardData) {
 
 export async function advanceMaintenanceStageApi(id, stageData) {
   try {
-    const response = await fetch(`${API_BASE}/maintenance/${encodeURIComponent(id)}/advance-stage`, {
+    const response = await apiFetch(`${API_BASE}/maintenance/${encodeURIComponent(id)}/advance-stage`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(stageData)
@@ -1667,7 +1684,7 @@ export async function advanceMaintenanceStageApi(id, stageData) {
 
 export async function approveEstimateApi(id, estimateData) {
   try {
-    const response = await fetch(`${API_BASE}/maintenance/${encodeURIComponent(id)}/estimate`, {
+    const response = await apiFetch(`${API_BASE}/maintenance/${encodeURIComponent(id)}/estimate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(estimateData)
@@ -1685,7 +1702,7 @@ export async function approveEstimateApi(id, estimateData) {
 
 export async function submitQcApi(id, qcData) {
   try {
-    const response = await fetch(`${API_BASE}/maintenance/${encodeURIComponent(id)}/qc`, {
+    const response = await apiFetch(`${API_BASE}/maintenance/${encodeURIComponent(id)}/qc`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(qcData)
@@ -1703,7 +1720,7 @@ export async function submitQcApi(id, qcData) {
 
 export async function verifyMaintenanceBillApi(id, billData) {
   try {
-    const response = await fetch(`${API_BASE}/maintenance/${encodeURIComponent(id)}/bill`, {
+    const response = await apiFetch(`${API_BASE}/maintenance/${encodeURIComponent(id)}/bill`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(billData)
@@ -1721,7 +1738,7 @@ export async function verifyMaintenanceBillApi(id, billData) {
 
 export async function recordMaintenancePaymentApi(id, paymentData) {
   try {
-    const response = await fetch(`${API_BASE}/maintenance/${encodeURIComponent(id)}/payment`, {
+    const response = await apiFetch(`${API_BASE}/maintenance/${encodeURIComponent(id)}/payment`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(paymentData)
@@ -1739,7 +1756,7 @@ export async function recordMaintenancePaymentApi(id, paymentData) {
 
 export async function releaseVehicleApi(id, releaseData) {
   try {
-    const response = await fetch(`${API_BASE}/maintenance/${encodeURIComponent(id)}/release`, {
+    const response = await apiFetch(`${API_BASE}/maintenance/${encodeURIComponent(id)}/release`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(releaseData)
@@ -1765,7 +1782,7 @@ export async function fetchFuelDataApi(filters = {}) {
     if (filters.search) url.searchParams.append('search', filters.search);
     if (filters.vehicle && filters.vehicle !== 'all') url.searchParams.append('vehicle', filters.vehicle);
 
-    const response = await fetch(url);
+    const response = await apiFetch(url);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to retrieve fuel and charging data.');
@@ -1779,7 +1796,7 @@ export async function fetchFuelDataApi(filters = {}) {
 
 export async function startChargingSessionApi(sessionData) {
   try {
-    const response = await fetch(`${API_BASE}/fuel/session/start`, {
+    const response = await apiFetch(`${API_BASE}/fuel/session/start`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(sessionData)
@@ -1797,7 +1814,7 @@ export async function startChargingSessionApi(sessionData) {
 
 export async function stopChargingSessionApi(sessionId) {
   try {
-    const response = await fetch(`${API_BASE}/fuel/session/${encodeURIComponent(sessionId)}/stop`, {
+    const response = await apiFetch(`${API_BASE}/fuel/session/${encodeURIComponent(sessionId)}/stop`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' }
     });
@@ -1814,7 +1831,7 @@ export async function stopChargingSessionApi(sessionId) {
 
 export async function settleChargingSessionApi(sessionId) {
   try {
-    const response = await fetch(`${API_BASE}/fuel/session/${encodeURIComponent(sessionId)}/settle`, {
+    const response = await apiFetch(`${API_BASE}/fuel/session/${encodeURIComponent(sessionId)}/settle`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' }
     });
@@ -1831,7 +1848,7 @@ export async function settleChargingSessionApi(sessionId) {
 
 export async function logFuelRecordApi(fuelData) {
   try {
-    const response = await fetch(`${API_BASE}/fuel/log`, {
+    const response = await apiFetch(`${API_BASE}/fuel/log`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(fuelData)
@@ -1849,7 +1866,7 @@ export async function logFuelRecordApi(fuelData) {
 
 export async function verifyFuelRecordApi(logId, verifyData) {
   try {
-    const response = await fetch(`${API_BASE}/fuel/log/${encodeURIComponent(logId)}/verify`, {
+    const response = await apiFetch(`${API_BASE}/fuel/log/${encodeURIComponent(logId)}/verify`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(verifyData)
@@ -1876,7 +1893,7 @@ export async function fetchComplianceDataApi(filters = {}) {
     if (filters.search) url.searchParams.append('search', filters.search);
     if (filters.vehicle && filters.vehicle !== 'all') url.searchParams.append('vehicle', filters.vehicle);
 
-    const response = await fetch(url);
+    const response = await apiFetch(url);
     const data = await response.json();
     if (!response.ok) {
       throw new Error(data.message || 'Failed to retrieve compliance records.');
@@ -1890,7 +1907,7 @@ export async function fetchComplianceDataApi(filters = {}) {
 
 export async function createComplianceDocumentApi(docData) {
   try {
-    const response = await fetch(`${API_BASE}/compliance/document`, {
+    const response = await apiFetch(`${API_BASE}/compliance/document`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(docData)
@@ -1908,7 +1925,7 @@ export async function createComplianceDocumentApi(docData) {
 
 export async function renewComplianceDocumentApi(docId, renewData) {
   try {
-    const response = await fetch(`${API_BASE}/compliance/document/${encodeURIComponent(docId)}/renew`, {
+    const response = await apiFetch(`${API_BASE}/compliance/document/${encodeURIComponent(docId)}/renew`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(renewData)
@@ -1926,7 +1943,7 @@ export async function renewComplianceDocumentApi(docId, renewData) {
 
 export async function logChallanApi(challanData) {
   try {
-    const response = await fetch(`${API_BASE}/compliance/challan`, {
+    const response = await apiFetch(`${API_BASE}/compliance/challan`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(challanData)
@@ -1944,7 +1961,7 @@ export async function logChallanApi(challanData) {
 
 export async function payChallanApi(challanId, paymentData) {
   try {
-    const response = await fetch(`${API_BASE}/compliance/challan/${encodeURIComponent(challanId)}/pay`, {
+    const response = await apiFetch(`${API_BASE}/compliance/challan/${encodeURIComponent(challanId)}/pay`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(paymentData)
@@ -1962,7 +1979,7 @@ export async function payChallanApi(challanId, paymentData) {
 
 export async function deductChallanWalletApi(challanId) {
   try {
-    const response = await fetch(`${API_BASE}/compliance/challan/${encodeURIComponent(challanId)}/deduct-wallet`, {
+    const response = await apiFetch(`${API_BASE}/compliance/challan/${encodeURIComponent(challanId)}/deduct-wallet`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' }
     });
@@ -1983,7 +2000,7 @@ export async function deductChallanWalletApi(challanId) {
 
 export async function checkGeminiOcrStatusApi() {
   try {
-    const res = await fetch(`${API_BASE}/ocr/status`);
+    const res = await apiFetch(`${API_BASE}/ocr/status`);
     return await res.json();
   } catch (err) {
     console.warn('Gemini status check warning:', err);
@@ -1993,7 +2010,7 @@ export async function checkGeminiOcrStatusApi() {
 
 export async function scanDocumentWithGeminiApi(imageBase64, docType = 'all') {
   try {
-    const res = await fetch(`${API_BASE}/ocr/gemini`, {
+    const res = await apiFetch(`${API_BASE}/ocr/gemini`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ image: imageBase64, docType })

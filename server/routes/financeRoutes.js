@@ -1,8 +1,11 @@
 import express from 'express';
-import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { query } from '../config/db.js';
+import { query, withTransaction } from '../config/db.js';
+import { getTodayDateOnly, toDateOnly } from '../utils/dates.js';
+import { matchesDriver } from '../utils/driverMatch.js';
+import { readJsonCached } from '../utils/jsonStore.js';
+import { classifyTripStatus } from '../utils/tripNormalization.js';
 
 const router = express.Router();
 const __filename = fileURLToPath(import.meta.url);
@@ -11,7 +14,7 @@ const DATA_DIR = path.join(__dirname, '../data');
 
 function readJson(fileName, fallback) {
   try {
-    return JSON.parse(fs.readFileSync(path.join(DATA_DIR, fileName), 'utf8'));
+    return readJsonCached(path.join(DATA_DIR, fileName), fallback);
   } catch (error) {
     console.error(`Finance report could not read ${fileName}:`, error.message);
     return fallback;
@@ -26,15 +29,20 @@ function amount(value) {
 }
 
 function parseDate(value) {
-  if (!value || value === '—' || value === 'Today') return null;
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
+  const key = toDateOnly(value);
+  return key ? startOfDay(key) : null;
 }
 
 function dateKey(value) {
-  const parsed = parseDate(value);
-  if (!parsed) return null;
-  return parsed.toISOString().slice(0, 10);
+  return toDateOnly(value) || null;
+}
+
+function isDepositInvoice(invoice) {
+  return invoice.source === 'escrow-deposit';
+}
+
+function isWaived(invoice) {
+  return String(invoice.status || '').toLowerCase() === 'waived';
 }
 
 function startOfDay(value) {
@@ -47,12 +55,13 @@ function endOfDay(value) {
 
 function inPeriod(value, from, to) {
   const parsed = parseDate(value);
-  return parsed && parsed >= from && parsed <= to;
+  return Boolean(parsed && parsed >= from && parsed <= to);
 }
 
 function periodFromQuery(query, financialDates) {
-  const validDates = financialDates.filter(Boolean).sort();
-  const latest = validDates[validDates.length - 1] || new Date().toISOString().slice(0, 10);
+  const today = getTodayDateOnly();
+  const validDates = financialDates.filter(date => date && date <= today).sort();
+  const latest = validDates[validDates.length - 1] || today;
   const latestDate = parseDate(latest) || new Date();
   const defaultFrom = `${latestDate.getUTCFullYear()}-${String(latestDate.getUTCMonth() + 1).padStart(2, '0')}-01`;
   const defaultTo = new Date(Date.UTC(latestDate.getUTCFullYear(), latestDate.getUTCMonth() + 1, 0))
@@ -71,7 +80,7 @@ function periodFromQuery(query, financialDates) {
 }
 
 function previousPeriod(period) {
-  const days = Math.max(1, Math.round((period.to - period.from) / 86400000) + 1);
+  const days = Math.max(1, Math.round((period.to - period.from) / 86400000));
   const to = new Date(period.from.getTime() - 1);
   const from = new Date(to.getTime() - ((days - 1) * 86400000));
   return {
@@ -108,23 +117,23 @@ function loadFinanceData() {
 
   const dates = [
     ...invoices.map(i => dateKey(i.invoiceDate)),
-    ...trips.filter(t => t.status === 'Completed').map(t => dateKey(t.endTime || t.startTime)),
+    ...trips.filter(t => classifyTripStatus(t.status) === 'completed').map(t => dateKey(t.endTime || t.startTime)),
     ...maintenance.filter(j => j.bill && j.checklist?.billVerified === true).map(j => dateKey(j.bill.invoiceDate)),
     ...maintenance.filter(j => j.payment?.date).map(j => dateKey(j.payment.date)),
-    ...fuelData.fuelLogs.filter(f => f.status === 'Verified').map(f => dateKey(f.loggedAt)),
-    ...fuelData.chargingSessions.filter(s => s.status === 'Settled').map(s => dateKey(s.endTime || s.startTime))
+    ...(fuelData.fuelLogs || []).filter(f => f.status === 'Verified').map(f => dateKey(f.loggedAt)),
+    ...(fuelData.chargingSessions || []).filter(s => s.status === 'Settled').map(s => dateKey(s.endTime || s.startTime))
   ];
 
-  return { invoices, leases, trips, maintenance, fuelData, drivers, fleet, dates };
+  const fuel = { fuelLogs: fuelData.fuelLogs || [], chargingSessions: fuelData.chargingSessions || [] };
+  return { invoices, leases, trips, maintenance, fuelData: fuel, drivers, fleet, dates };
 }
 
 function normalizeCustomerName(value) {
   return String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-function financeAsOf(data) {
-  const dates = data.dates.filter(Boolean).sort();
-  return parseDate(dates[dates.length - 1]) || new Date();
+function financeAsOf() {
+  return startOfDay(getTodayDateOnly());
 }
 
 function invoiceOutstanding(invoice) {
@@ -150,7 +159,7 @@ function customerKeyFor(invoice) {
 }
 
 function buildReceivables(data) {
-  const asOf = financeAsOf(data);
+  const asOf = financeAsOf();
   const validInvoices = data.invoices
     .filter(invoice => !['cancelled', 'void', 'reversed'].includes(String(invoice.status || '').toLowerCase()))
     .map(invoice => ({
@@ -183,7 +192,7 @@ function buildReceivables(data) {
       vehicleRegistrations: new Set()
     };
     current.invoiceCount += 1;
-    current.totalBilled += amount(invoice.totalAmount);
+    if (!isWaived(invoice)) current.totalBilled += amount(invoice.totalAmount);
     current.totalCollected += amount(invoice.amountPaid);
     current.outstanding += invoice.outstanding;
     if (invoice.vehicleRegistration) current.vehicleRegistrations.add(invoice.vehicleRegistration);
@@ -212,7 +221,7 @@ function buildReceivables(data) {
   const trailingBilled = validInvoices
     .filter(invoice => {
       const date = parseDate(invoice.invoiceDate);
-      return date && date >= trailingStart && date <= asOf;
+      return date && date >= trailingStart && date <= asOf && !isWaived(invoice);
     })
     .reduce((sum, invoice) => sum + amount(invoice.totalAmount), 0);
 
@@ -295,10 +304,8 @@ function buildCustomerSoa(data, customerKey) {
     }
   });
 
-  const matchingDriverIds = new Set(invoices.map(invoice => invoice.driverId).filter(Boolean));
-  const matchingPhones = new Set(invoices.map(invoice => invoice.driverPhone || invoice.customerPhone).filter(Boolean));
   data.drivers
-    .filter(driver => matchingDriverIds.has(driver.id) || matchingPhones.has(driver.phone))
+    .filter(driver => invoices.some(invoice => matchesDriver(driver, invoice)))
     .forEach(driver => (driver.wallet?.recentTransactions || []).forEach(transaction => {
       if (!/top.?up|initial wallet|wallet funding|recharge/i.test(String(transaction.type || transaction.method || ''))) return;
       const movement = Math.abs(parseTransactionAmount(transaction.amount));
@@ -376,7 +383,7 @@ function vendorName(value) {
 }
 
 function buildPayables(data) {
-  const asOf = financeAsOf(data);
+  const asOf = financeAsOf();
   const bills = data.maintenance
     .filter(job => job.bill && amount(job.bill.billedAmount) > 0)
     .map(job => {
@@ -472,13 +479,15 @@ function periodWindow(asOf, period) {
 }
 
 function buildAssetFinancing(data, periodKey = 'month') {
-  const asOf = financeAsOf(data);
+  const asOf = financeAsOf();
   const window = periodWindow(asOf, periodKey);
   const assets = data.fleet
     .filter(vehicle => amount(vehicle.monthlyEmi) > 0)
     .map(vehicle => {
       const monthlyEmi = amount(vehicle.monthlyEmi);
-      const invoices = data.invoices.filter(invoice => invoice.vehicleRegistration === vehicle.registration);
+      const invoices = data.invoices.filter(invoice =>
+        invoice.vehicleRegistration === vehicle.registration && !isDepositInvoice(invoice) && !isWaived(invoice)
+      );
       const revenue = invoices
         .filter(invoice => inPeriod(invoice.invoiceDate, window.from, window.to))
         .reduce((sum, invoice) => sum + amount(invoice.totalAmount), 0);
@@ -548,10 +557,12 @@ function buildPnl(data, period) {
     unpostedEmi: data.fleet.filter(v => amount(v.monthlyEmi) > 0).length
   };
 
-  data.invoices
+  const revenueInvoices = data.invoices
     .filter(invoice => inPeriod(invoice.invoiceDate, period.from, period.to))
-    .filter(invoice => !['cancelled', 'void', 'reversed'].includes(String(invoice.status || '').toLowerCase()))
-    .forEach(invoice => {
+    .filter(invoice => !['cancelled', 'void', 'reversed', 'waived'].includes(String(invoice.status || '').toLowerCase()))
+    .filter(invoice => !isDepositInvoice(invoice));
+
+  revenueInvoices.forEach(invoice => {
       const base = amount(invoice.baseAmount) || Math.max(0, amount(invoice.totalAmount) - amount(invoice.gstAmount));
       excluded.gst += amount(invoice.gstAmount);
       entries.push(entry({
@@ -646,7 +657,7 @@ function buildPnl(data, period) {
       expenses: Number(expenses.toFixed(2)),
       netProfit: Number((income - expenses).toFixed(2)),
       grossMargin: income ? Number(((income - expenses) / income * 100).toFixed(1)) : 0,
-      invoiceCount: data.invoices.filter(i => inPeriod(i.invoiceDate, period.from, period.to)).length,
+      invoiceCount: revenueInvoices.length,
       approvedExpenseCount: entries.filter(i => i.direction === 'expense').length
     },
     categoryTotals,
@@ -667,7 +678,8 @@ function buildCashFlow(data, period) {
 
   data.invoices
     .filter(invoice => amount(invoice.amountPaid) > 0)
-    .filter(invoice => !String(invoice.paymentMethod || '').toLowerCase().includes('wallet'))
+    // Wallet payments were counted when the wallet was funded, and deposits are listed separately below.
+    .filter(invoice => !String(invoice.paymentMethod || '').toLowerCase().includes('wallet') && !isDepositInvoice(invoice))
     .filter(invoice => inPeriod(invoice.paidDate || invoice.invoiceDate, period.from, period.to))
     .forEach(invoice => flows.push(entry({
       id: `receipt-${invoice.id}`,
@@ -702,8 +714,13 @@ function buildCashFlow(data, period) {
       })));
   });
 
+  const walletPaidDeposits = new Set(data.invoices
+    .filter(invoice => isDepositInvoice(invoice) && /wallet/i.test(invoice.paymentMethod || ''))
+    .map(invoice => invoice.leaseId));
+
   data.leases
     .filter(lease => lease.depositStatus === 'Held in Escrow' && amount(lease.depositPaid || lease.securityDeposit) > 0)
+    .filter(lease => !walletPaidDeposits.has(lease.id))
     .filter(lease => inPeriod(lease.signedDate || lease.startDate, period.from, period.to))
     .forEach(lease => flows.push(entry({
       id: `deposit-${lease.id}`,
@@ -846,6 +863,7 @@ function buildReport(data, reportType, period) {
   };
 }
 
+const LEDGER_BATCH = 200;
 let financeLedgerSchemaPromise = null;
 
 async function ensureFinanceLedgerSchema() {
@@ -880,59 +898,44 @@ async function ensureFinanceLedgerSchema() {
 
 async function syncAndReadFinanceLedger(reportType, period, report) {
   await ensureFinanceLedgerSchema();
-  await query(
-    'DELETE FROM finance_ledger_entries WHERE report_type = ? AND period_from = ? AND period_to = ?',
-    [reportType, period.fromKey, period.toKey]
-  );
-
   const sourceEntries = report.entries || report.flows || [];
-  for (const item of sourceEntries) {
-    await query(
-      `INSERT INTO finance_ledger_entries
-        (report_type, period_from, period_to, entry_id, entry_date, description, category, amount, direction, source, source_id, source_route, note)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        reportType,
-        period.fromKey,
-        period.toKey,
-        item.id,
-        item.date || null,
-        item.description,
-        item.category,
-        item.amount,
-        item.direction,
-        item.source,
-        item.sourceId || null,
-        item.sourceRoute || null,
-        item.note || null
-      ]
-    );
-  }
+  const periodValues = [reportType, period.fromKey, period.toKey];
 
-  const rows = await query(
-    `SELECT entry_id AS id, DATE_FORMAT(entry_date, '%Y-%m-%d') AS date,
-      description, category, amount, direction, source, source_id AS sourceId,
-      source_route AS sourceRoute, note
-     FROM finance_ledger_entries
-     WHERE report_type = ? AND period_from = ? AND period_to = ?
-     ORDER BY entry_date DESC, entry_id DESC`,
-    [reportType, period.fromKey, period.toKey]
-  );
-
-  const normalizedRows = rows.map((row) => ({
-    ...row,
-    amount: Number(row.amount || 0)
-  }));
+  // One transaction, so two people opening the same report never see a half-written ledger.
+  await withTransaction(async (run) => {
+    await run('DELETE FROM finance_ledger_entries WHERE report_type = ? AND period_from = ? AND period_to = ?', periodValues);
+    for (let start = 0; start < sourceEntries.length; start += LEDGER_BATCH) {
+      const batch = sourceEntries.slice(start, start + LEDGER_BATCH);
+      await run(
+        `INSERT INTO finance_ledger_entries
+          (report_type, period_from, period_to, entry_id, entry_date, description, category, amount, direction, source, source_id, source_route, note)
+         VALUES ${batch.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').join(', ')}
+         ON DUPLICATE KEY UPDATE amount = VALUES(amount)`,
+        batch.flatMap(item => [
+          ...periodValues,
+          item.id,
+          item.date || null,
+          String(item.description).slice(0, 255),
+          item.category,
+          item.amount,
+          item.direction,
+          item.source,
+          item.sourceId || null,
+          item.sourceRoute || null,
+          item.note || null
+        ])
+      );
+    }
+  });
 
   return {
     ...report,
-    ...(reportType === 'cash-flow' ? { flows: normalizedRows } : { entries: normalizedRows }),
     dataSource: {
       mode: 'mysql-finance-ledger',
       label: 'MySQL finance ledger',
       connected: true,
       syncedFrom: 'Current operational records',
-      recordCount: normalizedRows.length,
+      recordCount: sourceEntries.length,
       syncedAt: new Date().toISOString()
     }
   };
@@ -962,7 +965,7 @@ router.get('/receivables', (req, res) => {
 router.get('/customer-soa/:customerKey', (req, res) => {
   try {
     const data = loadFinanceData();
-    const customerKey = decodeURIComponent(req.params.customerKey || '');
+    const customerKey = req.params.customerKey || '';
     const report = buildCustomerSoa(data, customerKey);
     if (!report) return res.status(404).json({ success: false, message: 'Customer statement not found.' });
     return res.json({ success: true, data: report });

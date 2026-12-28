@@ -14,6 +14,7 @@ import {
   payInvoiceRazorpayDemoApi
 } from '../../services/api';
 import { getInvoiceChargeInfo } from '../../utils/invoiceChargeLabel';
+import { escapeHtml } from '../../utils/escapeHtml';
 import { useDriverLang } from './driverI18n';
 
 const formatInr = (val) => `₹${(Number(val) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -125,8 +126,11 @@ export default function DriverInvoicesView({ driverUser, onRefresh, refreshing }
     }
   };
 
-  const handleDownloadInvoicePdf = (inv) => {
-    if (!inv) return;
+  const handleDownloadInvoicePdf = (sourceInvoice) => {
+    if (!sourceInvoice) return;
+    // The page below is built as text, so names and notes must not be able to add HTML.
+    const inv = escapeHtml(sourceInvoice);
+    const driver = escapeHtml(driverUser || {});
     const invNo = inv.invoiceNumber || inv.id;
     const total = Number(inv.totalAmount || 0);
     const paid = Number(inv.amountPaid || 0);

@@ -1,7 +1,7 @@
 import express from 'express';
-import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { readJsonFile, writeJsonFile } from '../utils/jsonStore.js';
 import { query, getDbStatus } from '../config/db.js';
 
 const router = express.Router();
@@ -37,7 +37,7 @@ const DEFAULT_OPTIONS = {
 
 function readLocalOptions() {
   try {
-    const parsed = JSON.parse(fs.readFileSync(optionsPath, 'utf8'));
+    const parsed = readJsonFile(optionsPath);
     return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
     return {};
@@ -45,7 +45,7 @@ function readLocalOptions() {
 }
 
 function writeLocalOptions(options) {
-  fs.writeFileSync(optionsPath, JSON.stringify(options, null, 2), 'utf8');
+  writeJsonFile(optionsPath, options);
 }
 
 function normalizeGroup(value) {
@@ -64,8 +64,11 @@ function localOptionsFor(group) {
   return [...new Set(values)].map(value => ({ value, label: value, source: 'local-fallback' }));
 }
 
+let schemaReady = null;
+const seededGroups = new Set();
+
 async function ensureOptionsSchema() {
-  await query(`
+  schemaReady ??= query(`
     CREATE TABLE IF NOT EXISTS admin_dropdown_options (
       id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
       option_group VARCHAR(120) NOT NULL,
@@ -78,18 +81,22 @@ async function ensureOptionsSchema() {
       UNIQUE KEY uq_admin_dropdown_option (option_group, option_value),
       KEY idx_admin_dropdown_group (option_group, is_active)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  `);
+  `).catch((error) => {
+    schemaReady = null;
+    throw error;
+  });
+  return schemaReady;
 }
 
+// Adds missing defaults once per group. Options that were switched off stay off.
 async function seedGroup(group) {
   const defaults = DEFAULT_OPTIONS[group] || [];
-  for (const value of defaults) {
-    await query(
-      `INSERT INTO admin_dropdown_options (option_group, option_value, option_label)
-       VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE is_active = 1, option_label = VALUES(option_label)`,
-      [group, value, value]
-    );
-  }
+  if (seededGroups.has(group) || defaults.length === 0) return;
+  await query(
+    `INSERT IGNORE INTO admin_dropdown_options (option_group, option_value, option_label) VALUES ${defaults.map(() => '(?, ?, ?)').join(', ')}`,
+    defaults.flatMap(value => [group, value, value])
+  );
+  seededGroups.add(group);
 }
 
 router.get('/', async (req, res) => {

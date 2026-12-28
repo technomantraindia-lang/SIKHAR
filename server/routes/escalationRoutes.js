@@ -1,7 +1,11 @@
 import express from 'express';
-import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { readJsonFile, writeJsonFile } from '../utils/jsonStore.js';
+import { matchesDriver } from '../utils/driverMatch.js';
+import { nextSequence, uniqueSuffix } from '../utils/ids.js';
+import { normalizePlate } from '../utils/plates.js';
+import { createTicket, isClosedTicket, ticketTimeLabel, updateSla, updateTicketKpis } from '../utils/tickets.js';
 import { reconcileDailyLeaseInvoices } from './rentalRoutes.js';
 
 const router = express.Router();
@@ -16,17 +20,11 @@ const leasesDataPath = path.join(__dirname, '../data/leases.json');
 const assignmentsDataPath = path.join(__dirname, '../data/assignments.json');
 
 function readJsonSafe(filePath, fallback) {
-  try {
-    if (!fs.existsSync(filePath)) return fallback;
-    return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-  } catch (err) {
-    console.error(`Error reading ${path.basename(filePath)}:`, err.message);
-    return fallback;
-  }
+  return readJsonFile(filePath, fallback);
 }
 
 function writeJsonSafe(filePath, data) {
-  fs.writeFileSync(filePath, JSON.stringify(data, null, 2), 'utf-8');
+  writeJsonFile(filePath, data);
 }
 
 function getTodayIstDateStr() {
@@ -49,41 +47,18 @@ function computeSwapDaysUsed(startDate) {
   return Math.max(1, Math.floor((nowMs - startMs) / 86400000) + 1);
 }
 
-function normalizePlate(plate) {
-  return String(plate || '').trim().toUpperCase();
-}
 
-function normalizePhone10(phone) {
-  return String(phone || '').replace(/\D/g, '').slice(-10);
-}
 
-function findMatchingDriver(drivers = [], { driverId, driverPhone, driverName }) {
-  const cleanId = String(driverId || '').trim().toLowerCase();
-  const cleanPhone10 = normalizePhone10(driverPhone);
-  const cleanName = String(driverName || '').trim().toLowerCase();
+function findMatchingDriver(drivers, { driverId, driverPhone, driverName }) {
   const list = drivers || [];
-
-  if (cleanId) {
-    const byId = list.find((d) => String(d.id || '').trim().toLowerCase() === cleanId);
-    if (byId) return byId;
-  }
-  if (cleanName && cleanPhone10) {
-    const byNameAndPhone = list.find(
-      (d) =>
-        String(d.name || '').trim().toLowerCase() === cleanName &&
-        normalizePhone10(d.phone) === cleanPhone10
-    );
-    if (byNameAndPhone) return byNameAndPhone;
-  }
-  if (cleanName) {
-    const byName = list.find((d) => String(d.name || '').trim().toLowerCase() === cleanName);
-    if (byName) return byName;
-  }
-  if (cleanPhone10) {
-    const byPhone = list.find((d) => normalizePhone10(d.phone) === cleanPhone10);
-    if (byPhone) return byPhone;
-  }
-  return null;
+  const id = String(driverId || '').trim().toLowerCase();
+  const name = String(driverName || '').trim().toLowerCase();
+  const sameId = d => Boolean(id) && String(d.id || '').trim().toLowerCase() === id;
+  const sameName = d => Boolean(name) && String(d.name || '').trim().toLowerCase() === name;
+  const matches = list.filter(d => matchesDriver(d, { driverId, driverPhone, driverName }));
+  // Two drivers can share a phone. The ID and name then tell them apart.
+  return matches.find(d => sameId(d) && sameName(d)) || matches.find(sameName) || matches.find(sameId) || matches[0] ||
+    list.find(d => sameId(d) && sameName(d)) || null;
 }
 
 function recomputeFleetSummaryMetrics(fleetData) {
@@ -120,7 +95,7 @@ function getAvailableSwapVehiclesList() {
   const leaseData = readJsonSafe(leasesDataPath, { leases: [] });
   const driverData = readJsonSafe(driversDataPath, { drivers: [] });
   const maintData = readJsonSafe(maintenanceDataPath, { jobCards: [] });
-  const assignData = readJsonSafe(assignmentsDataPath, { assignments: [] });
+  const assignData = readJsonSafe(assignmentsDataPath, { activeAssignments: [] });
   const escData = getEscalationsData();
 
   const busyLeasePlates = new Set(
@@ -146,9 +121,8 @@ function getAvailableSwapVehiclesList() {
       .filter(Boolean)
   );
   const busyAssignPlates = new Set(
-    (assignData.assignments || [])
-      .filter((a) => !['ended', 'completed', 'cancelled', 'returned'].includes(String(a.status || '').toLowerCase()))
-      .flatMap((a) => [a.vehicleRegistration, a.registration, a.tempVehicleRegistration])
+    (assignData.activeAssignments || [])
+      .flatMap((a) => [a.assignedVehicle?.registration, a.assignmentType === 'temporary' ? a.originalVehicle?.registration : null])
       .map(normalizePlate)
       .filter(Boolean)
   );
@@ -204,88 +178,30 @@ function enrichTicketWithLiveSwapDays(ticket) {
 
 // Helper to read data safely
 function getEscalationsData() {
-  try {
-    const raw = fs.readFileSync(escalationsDataPath, 'utf-8');
-    return JSON.parse(raw);
-  } catch (err) {
-    console.error('Error reading escalations.json:', err.message);
-    return { kpis: {}, categories: [], tickets: [] };
-  }
+  return readJsonFile(escalationsDataPath);
 }
 
 // Helper to write data safely
 function saveEscalationsData(data) {
-  fs.writeFileSync(escalationsDataPath, JSON.stringify(data, null, 2), 'utf-8');
+  writeJsonFile(escalationsDataPath, data);
 }
 
 // Helper to recalculate KPIs
-function updateKpiCounts(data) {
-  const tickets = data.tickets || [];
-  const openCount = tickets.filter(t => ['Open', 'In Review', 'Waiting for Driver'].includes(t.status)).length;
-  const p1Count = tickets.filter(t => t.priority === 'P1' && t.status !== 'Resolved' && t.status !== 'Closed').length;
-  const breachedCount = tickets.filter(t => t.slaBreached && t.status !== 'Closed').length;
-  const resolvedCount = tickets.filter(t => t.status === 'Resolved' || t.status === 'Closed').length;
-
-  data.kpis = {
-    openTickets: openCount,
-    p1Critical: p1Count,
-    slaBreached: breachedCount,
-    resolvedToday: resolvedCount,
-    avgResolution: data.kpis?.avgResolution || '2h 18m'
-  };
-}
 
 // Helper to ensure each ticket has conversation messages
 function ensureTicketMessages(ticket) {
-  if (Array.isArray(ticket.messages) && ticket.messages.length > 0) {
-    return ticket.messages;
-  }
-  const driverName = ticket.driver || 'Driver';
-  const ownerName = ticket.owner || 'Mohit (Fleet Ops)';
-  
+  if (Array.isArray(ticket.messages) && ticket.messages.length > 0) return ticket.messages;
+  const raised = ticket.createdAt ? new Date(ticket.createdAt) : new Date();
+  const time = raised.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
   ticket.messages = [
     {
-      id: `msg-seed-1-${ticket.id}`,
+      id: `msg-init-${ticket.id}`,
       sender: 'driver',
-      senderName: `Driver: ${driverName}`,
+      senderName: `Driver: ${ticket.driver || 'Driver'}`,
       type: 'text',
-      text: ticket.problem || 'Hello Sir, facing an operational issue with the vehicle.',
-      timestamp: '10:14 AM',
-      fullTime: 'Today, 10:14 AM',
-      status: 'delivered'
-    },
-    {
-      id: `msg-seed-2-${ticket.id}`,
-      sender: 'driver',
-      senderName: `Driver: ${driverName}`,
-      type: 'voice',
-      text: 'Voice note: Explaining breakdown sound and location landmark near cyber hub.',
-      audioUrl: null,
-      duration: 5.5,
-      timestamp: '10:16 AM',
-      fullTime: 'Today, 10:16 AM',
-      status: 'delivered'
-    },
-    {
-      id: `msg-seed-3-${ticket.id}`,
-      sender: 'admin',
-      senderName: `Admin (${ownerName})`,
-      type: 'text',
-      text: `Understood ${driverName}. I have received your voice note and logged high-priority ticket ${ticket.id}. Roadside assistance dispatch has been notified.`,
-      timestamp: '10:19 AM',
-      fullTime: 'Today, 10:19 AM',
-      status: 'delivered'
-    },
-    {
-      id: `msg-seed-4-${ticket.id}`,
-      sender: 'admin',
-      senderName: `Admin (${ownerName})`,
-      type: 'voice',
-      text: 'Voice note: Please stay inside safety perimeter, mechanic is 8 minutes away.',
-      audioUrl: null,
-      duration: 4.2,
-      timestamp: '10:21 AM',
-      fullTime: 'Today, 10:21 AM',
+      text: ticket.problem || '',
+      timestamp: time,
+      fullTime: `${raised.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}, ${time}`,
       status: 'delivered'
     }
   ];
@@ -296,6 +212,7 @@ function ensureTicketMessages(ticket) {
 router.get('/', (req, res) => {
   try {
     const data = getEscalationsData();
+    updateTicketKpis(data);
     const { status, priority, category, search, driver, driverId, phone, slaBreached } = req.query;
 
     let filtered = [...(data.tickets || [])];
@@ -318,20 +235,10 @@ router.get('/', (req, res) => {
     }
 
     if (driverId || phone || driver) {
-      const cleanId = String(driverId || '').trim().toLowerCase();
-      const cleanPhone10 = normalizePhone10(phone);
-      const cleanName = String(driver || '').trim().toLowerCase();
-      filtered = filtered.filter((t) => {
-        if (cleanId && t.driverId) {
-          return String(t.driverId).trim().toLowerCase() === cleanId;
-        }
-        if (cleanId && cleanName && String(t.driver || '').trim().toLowerCase() === cleanName) {
-          return true;
-        }
-        if (cleanName && String(t.driver || '').trim().toLowerCase() === cleanName) return true;
-        const tPhone10 = normalizePhone10(t.driverPhone);
-        return Boolean(cleanPhone10 && tPhone10 && tPhone10 === cleanPhone10 && (!cleanName || !t.driver));
-      });
+      const wanted = { id: driverId, phone, name: driver };
+      const sameIdAndName = t => Boolean(driverId && driver) && String(t.driverId || '').toLowerCase() === String(driverId).toLowerCase() &&
+        String(t.driver || '').trim().toLowerCase() === String(driver).trim().toLowerCase();
+      filtered = filtered.filter(t => matchesDriver(wanted, t) || sameIdAndName(t));
     }
 
     if (search && search.trim() !== '') {
@@ -383,7 +290,7 @@ router.get('/available-swap-vehicles', (req, res) => {
 router.get('/:id', (req, res) => {
   try {
     const data = getEscalationsData();
-    const ticket = data.tickets.find(t => t.id.toUpperCase() === req.params.id.toUpperCase());
+    const ticket = data.tickets.find(t => String(t.id).toUpperCase() === req.params.id.toUpperCase());
 
     if (!ticket) {
       return res.status(404).json({ success: false, message: `Escalation ${req.params.id} not found.` });
@@ -391,6 +298,7 @@ router.get('/:id', (req, res) => {
 
     ensureTicketMessages(ticket);
     enrichTicketWithLiveSwapDays(ticket);
+    updateSla(ticket);
 
     return res.json({
       success: true,
@@ -406,136 +314,20 @@ router.get('/:id', (req, res) => {
 router.post('/', (req, res) => {
   try {
     const data = getEscalationsData();
-    const {
-      driver,
-      driverId,
-      driverPhone,
-      vehicle,
-      vehicleModel,
-      category = 'Vehicle Breakdown',
-      priority = 'P2',
-      problem,
-      impact,
-      location,
-      team = 'Fleet Operations',
-      owner = 'Auto Assign',
-      source = 'Admin Portal',
-      maintenanceType = null
-    } = req.body;
-
-    if (!problem || !driver) {
+    const body = req.body || {};
+    if (!body.problem || !body.driver) {
       return res.status(400).json({
         success: false,
         message: 'Driver and Problem / Issue description are required.'
       });
     }
 
-    // Auto-generate ticket ID (e.g. ESC-1026)
-    const existingIds = data.tickets
-      .map(t => parseInt(t.id.replace('ESC-', ''), 10))
-      .filter(n => !isNaN(n));
-    const nextNum = existingIds.length > 0 ? Math.max(...existingIds) + 1 : 1026;
-    const newId = `ESC-${nextNum}`;
-
-    const slaMap = {
-      P1: '58m remaining',
-      P2: '3h 50m remaining',
-      P3: '23h 40m remaining'
-    };
-
-    const finalOwner = owner === 'Auto Assign' ? (team === 'Finance' ? 'Priya' : team === 'Driver Support' ? 'Rahul' : 'Mohit') : owner;
-
-    const nowFormatted = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) + ', ' + new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
-    const isDriverAppSource = String(source || '').toLowerCase().includes('driver');
-
-    const newTicket = {
-      id: newId,
-      driver,
-      driverId: driverId || undefined,
-      driverPhone: driverPhone || '+91 98000 00000',
-      vehicle: normalizePlate(vehicle) || 'Not assigned',
-      vehicleModel: vehicleModel || 'Fleet Vehicle',
-      category,
-      priority,
-      status: 'Open',
-      owner: finalOwner,
-      team,
-      sla: slaMap[priority] || '3h 50m remaining',
-      slaBreached: false,
-      createdAt: new Date().toISOString(),
-      location: location || 'Gurgaon Yard',
-      problem,
-      impact: impact || (maintenanceType ? `${maintenanceType} Maintenance / Repair Ticket raised.` : 'Operational review initiated.'),
-      source: source || 'Admin Portal',
-      maintenanceType: maintenanceType || null,
-      evidence: [],
-      messages: [
-        {
-          id: `msg-init-${newId}`,
-          sender: isDriverAppSource ? 'driver' : 'admin',
-          senderName: isDriverAppSource ? `Driver: ${driver}` : `Admin (${finalOwner})`,
-          type: 'text',
-          text: isDriverAppSource
-            ? `[Vehicle: ${normalizePlate(vehicle) || 'Not specified'}${maintenanceType ? ` · ${maintenanceType} Issue` : ''}] ${problem}`
-            : `Escalation logged for ${driver} (${normalizePlate(vehicle) || 'No vehicle'}): ${problem}`,
-          timestamp: new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }),
-          fullTime: nowFormatted,
-          status: 'delivered'
-        }
-      ],
-      journey: [
-        {
-          step: 1,
-          title: 'Raise and triage',
-          desc: `Ticket raised from ${source || 'Admin Console'}. Triaged to ${priority} (${team}).`,
-          status: 'completed',
-          timestamp: nowFormatted,
-          actor: isDriverAppSource ? driver : 'Admin'
-        },
-        {
-          step: 2,
-          title: 'Assign and respond',
-          desc: `Routed to ${team}; assigned to ${finalOwner}. SLA timer started.`,
-          status: 'completed',
-          timestamp: nowFormatted,
-          actor: finalOwner
-        },
-        {
-          step: 3,
-          title: 'Investigate and act',
-          desc: 'Investigation and operational resolution pending.',
-          status: 'in_progress',
-          timestamp: 'In Progress',
-          actor: finalOwner
-        },
-        {
-          step: 4,
-          title: 'Resolve, confirm and close',
-          desc: 'Awaiting resolution actions and driver confirmation.',
-          status: 'pending',
-          timestamp: 'Pending',
-          actor: finalOwner
-        }
-      ],
-      linkedRecords: {
-        vehicle: normalizePlate(vehicle) || undefined
-      },
-      timeline: [
-        {
-          time: nowFormatted,
-          user: isDriverAppSource ? `${driver} (Driver App)` : 'Admin',
-          text: `Ticket ${newId} created for ${driver} (${normalizePlate(vehicle) || 'No vehicle'}) under category "${category}"${maintenanceType ? ` [${maintenanceType} Maintenance]` : ''}.`
-        }
-      ]
-    };
-
-    data.tickets.unshift(newTicket);
-    updateKpiCounts(data);
+    const newTicket = createTicket(data, body);
     saveEscalationsData(data);
 
     return res.status(201).json({
       success: true,
-      message: `Escalation ${newId} created successfully.`,
+      message: `Escalation ${newTicket.id} created successfully.`,
       ticket: newTicket,
       kpis: data.kpis
     });
@@ -549,7 +341,7 @@ router.post('/', (req, res) => {
 router.post('/:id/notes', (req, res) => {
   try {
     const data = getEscalationsData();
-    const ticket = data.tickets.find(t => t.id.toUpperCase() === req.params.id.toUpperCase());
+    const ticket = data.tickets.find(t => String(t.id).toUpperCase() === req.params.id.toUpperCase());
 
     if (!ticket) {
       return res.status(404).json({ success: false, message: 'Ticket not found' });
@@ -560,8 +352,9 @@ router.post('/:id/notes', (req, res) => {
       return res.status(400).json({ success: false, message: 'Note text is required' });
     }
 
-    const timeStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) + ', ' + new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const timeStr = ticketTimeLabel();
 
+    ticket.timeline = ticket.timeline || [];
     ticket.timeline.unshift({
       time: timeStr,
       user,
@@ -580,14 +373,13 @@ router.post('/:id/notes', (req, res) => {
 router.get('/:id/messages', (req, res) => {
   try {
     const data = getEscalationsData();
-    const ticket = data.tickets.find(t => t.id.toUpperCase() === req.params.id.toUpperCase());
+    const ticket = data.tickets.find(t => String(t.id).toUpperCase() === req.params.id.toUpperCase());
 
     if (!ticket) {
       return res.status(404).json({ success: false, message: 'Ticket not found' });
     }
 
     ensureTicketMessages(ticket);
-    saveEscalationsData(data);
 
     return res.json({
       success: true,
@@ -603,7 +395,7 @@ router.get('/:id/messages', (req, res) => {
 router.post('/:id/messages', (req, res) => {
   try {
     const data = getEscalationsData();
-    const ticket = data.tickets.find(t => t.id.toUpperCase() === req.params.id.toUpperCase());
+    const ticket = data.tickets.find(t => String(t.id).toUpperCase() === req.params.id.toUpperCase());
 
     if (!ticket) {
       return res.status(404).json({ success: false, message: 'Ticket not found' });
@@ -618,7 +410,7 @@ router.post('/:id/messages', (req, res) => {
       duration = 0
     } = req.body;
 
-    if (type === 'text' && !text.trim()) {
+    if (type === 'text' && !String(text).trim()) {
       return res.status(400).json({ success: false, message: 'Message text is required.' });
     }
 
@@ -632,7 +424,7 @@ router.post('/:id/messages', (req, res) => {
     }
 
     const newMsg = {
-      id: `msg-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      id: `msg-${uniqueSuffix()}`,
       sender,
       senderName: finalSenderName,
       type,
@@ -647,6 +439,7 @@ router.post('/:id/messages', (req, res) => {
     ticket.messages.push(newMsg);
 
     // Also record in timeline for complete audit trail
+    ticket.timeline = ticket.timeline || [];
     ticket.timeline.unshift({
       time: fullDateStr,
       user: finalSenderName,
@@ -671,7 +464,7 @@ router.post('/:id/messages', (req, res) => {
 router.put('/:id', (req, res) => {
   try {
     const data = getEscalationsData();
-    const ticketIndex = data.tickets.findIndex(t => t.id.toUpperCase() === req.params.id.toUpperCase());
+    const ticketIndex = data.tickets.findIndex(t => String(t.id).toUpperCase() === req.params.id.toUpperCase());
 
     if (ticketIndex === -1) {
       return res.status(404).json({ success: false, message: 'Ticket not found' });
@@ -680,23 +473,29 @@ router.put('/:id', (req, res) => {
     const ticket = data.tickets[ticketIndex];
     const { status, owner, priority, team, linkedRecords } = req.body;
 
-    const timeStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) + ', ' + new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const timeStr = ticketTimeLabel();
 
+    ticket.timeline = ticket.timeline || [];
     if (status && status !== ticket.status) {
       ticket.timeline.unshift({
         time: timeStr,
         user: 'Admin',
         text: `Status updated from "${ticket.status}" to "${status}".`
       });
+      const wasClosed = isClosedTicket(ticket);
       ticket.status = status;
+      const [, , investigate, resolve] = ticket.journey || [];
 
-      if (status === 'Resolved' || status === 'Closed') {
-        ticket.sla = 'Closed (Within SLA)';
-        ticket.journey[2].status = 'completed';
-        ticket.journey[3].status = 'completed';
-        ticket.journey[3].timestamp = timeStr;
-      } else if (status === 'In Review') {
-        ticket.journey[2].status = 'in_progress';
+      if (isClosedTicket(ticket)) {
+        ticket.sla = ticket.slaBreached ? 'Closed (SLA breached)' : 'Closed (Within SLA)';
+        if (!wasClosed) {
+          ticket.resolvedOn = getTodayIstDateStr();
+          releaseTicketVehicles(ticket);
+        }
+        if (investigate) investigate.status = 'completed';
+        if (resolve) Object.assign(resolve, { status: 'completed', timestamp: timeStr });
+      } else if (status === 'In Review' && investigate) {
+        investigate.status = 'in_progress';
       }
     }
 
@@ -722,7 +521,7 @@ router.put('/:id', (req, res) => {
     if (linkedRecords) ticket.linkedRecords = { ...ticket.linkedRecords, ...linkedRecords };
 
     data.tickets[ticketIndex] = ticket;
-    updateKpiCounts(data);
+    updateTicketKpis(data);
     saveEscalationsData(data);
 
     return res.json({
@@ -741,7 +540,7 @@ router.put('/:id', (req, res) => {
 router.post('/:id/send-maintenance', (req, res) => {
   try {
     const data = getEscalationsData();
-    const ticket = data.tickets.find(t => t.id.toUpperCase() === req.params.id.toUpperCase());
+    const ticket = data.tickets.find(t => String(t.id).toUpperCase() === req.params.id.toUpperCase());
     if (!ticket) {
       return res.status(404).json({ success: false, message: 'Ticket not found' });
     }
@@ -769,9 +568,11 @@ router.post('/:id/send-maintenance', (req, res) => {
     // 1. Update fleet.json -> At Workshop (locked until Admin resolves in Escalation Master)
     const fleetData = readJsonSafe(fleetDataPath, { summary: { metrics: {} }, vehicles: [] });
     const fleetVehicle = (fleetData.vehicles || []).find((v) => normalizePlate(v.registration) === targetPlate);
-    const prevStatus = fleetVehicle ? (fleetVehicle.status || 'On Road') : 'On Road';
-    const prevDriver = fleetVehicle ? fleetVehicle.driver : ticket.driver;
-    const prevDriverPhone = fleetVehicle ? fleetVehicle.driverPhone : ticket.driverPhone;
+    // Sending the same car again must not replace what it was before the workshop.
+    const running = ticket.maintenanceState?.active && normalizePlate(ticket.linkedRecords?.vehicle) === targetPlate ? ticket.maintenanceState : null;
+    const prevStatus = running?.previousStatus || fleetVehicle?.status || 'On Road';
+    const prevDriver = running?.previousDriver || (fleetVehicle ? fleetVehicle.driver : ticket.driver);
+    const prevDriverPhone = running?.previousDriverPhone || (fleetVehicle ? fleetVehicle.driverPhone : ticket.driverPhone);
 
     if (fleetVehicle) {
       fleetVehicle.status = 'At Workshop';
@@ -790,8 +591,8 @@ router.post('/:id/send-maintenance', (req, res) => {
       : null;
 
     if (!existingJob) {
-      const nextNum = 101 + maintData.jobCards.length + Math.floor(Math.random() * 50);
-      const jobCardId = `JC-2026-${String(nextNum).padStart(5, '0')}`;
+      const nextNum = nextSequence(maintData.jobCards.map((j) => j.id), /^JC-\d{4}-(\d+)$/, 100);
+      const jobCardId = `JC-${new Date().getFullYear()}-${String(nextNum).padStart(5, '0')}`;
       existingJob = {
         id: jobCardId,
         vehicle: targetPlate,
@@ -863,7 +664,7 @@ router.post('/:id/send-maintenance', (req, res) => {
       maintenanceJobId: existingJob.id
     };
 
-    const timeStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) + ', ' + new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const timeStr = ticketTimeLabel();
     ticket.timeline = ticket.timeline || [];
     ticket.timeline.unshift({
       time: timeStr,
@@ -873,7 +674,7 @@ router.post('/:id/send-maintenance', (req, res) => {
 
     ensureTicketMessages(ticket);
     ticket.messages.push({
-      id: `msg-maint-${Date.now()}`,
+      id: `msg-maint-${uniqueSuffix()}`,
       sender: 'admin',
       senderName: `Admin (${ticket.owner || 'Fleet Ops'})`,
       type: 'text',
@@ -883,7 +684,7 @@ router.post('/:id/send-maintenance', (req, res) => {
       status: 'delivered'
     });
 
-    updateKpiCounts(data);
+    updateTicketKpis(data);
     saveEscalationsData(data);
 
     return res.json({
@@ -902,7 +703,7 @@ router.post('/:id/send-maintenance', (req, res) => {
 router.post('/:id/swap-vehicle', (req, res) => {
   try {
     const data = getEscalationsData();
-    const ticket = data.tickets.find(t => t.id.toUpperCase() === req.params.id.toUpperCase());
+    const ticket = data.tickets.find(t => String(t.id).toUpperCase() === req.params.id.toUpperCase());
     if (!ticket) {
       return res.status(404).json({ success: false, message: 'Ticket not found' });
     }
@@ -1022,13 +823,7 @@ router.post('/:id/swap-vehicle', (req, res) => {
     let leaseModified = false;
     for (const l of (leaseData.leases || [])) {
       if (String(l.status || '').toLowerCase() !== 'active') continue;
-      const lPhone = normalizePhone10(l.driverPhone || l.customerPhone);
-      const dPhone = normalizePhone10(driverRec.phone);
-      const sameDriver =
-        (l.driverId && String(l.driverId).toLowerCase() === String(driverRec.id).toLowerCase()) ||
-        (lPhone && dPhone && lPhone === dPhone) ||
-        (String(l.driverName || l.customerName || '').trim().toLowerCase() === String(driverRec.name || '').trim().toLowerCase());
-      if (sameDriver) {
+      if (matchesDriver(driverRec, l)) {
         l.activeSwap = {
           escalationId: ticket.id,
           swapVehicle: swapFleetVehicle.registration,
@@ -1071,7 +866,7 @@ router.post('/:id/swap-vehicle', (req, res) => {
     };
     if (ticket.status === 'Open') ticket.status = 'In Review';
 
-    const timeStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) + ', ' + new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const timeStr = ticketTimeLabel();
     ticket.timeline = ticket.timeline || [];
     ticket.timeline.unshift({
       time: timeStr,
@@ -1081,7 +876,7 @@ router.post('/:id/swap-vehicle', (req, res) => {
 
     ensureTicketMessages(ticket);
     ticket.messages.push({
-      id: `msg-swap-${Date.now()}`,
+      id: `msg-swap-${uniqueSuffix()}`,
       sender: 'admin',
       senderName: `Admin (${ticket.owner || 'Fleet Ops'})`,
       type: 'text',
@@ -1091,7 +886,7 @@ router.post('/:id/swap-vehicle', (req, res) => {
       status: 'delivered'
     });
 
-    updateKpiCounts(data);
+    updateTicketKpis(data);
     saveEscalationsData(data);
 
     return res.json({
@@ -1106,11 +901,152 @@ router.post('/:id/swap-vehicle', (req, res) => {
   }
 });
 
+// Ends the workshop lock and the temporary swap of a ticket. Returns what was released.
+function releaseTicketVehicles(ticket, { releaseMaintenanceVehicle = true, releaseSwapVehicle = true } = {}) {
+  const releaseSummary = [];
+  const fleetData = readJsonSafe(fleetDataPath, { summary: { metrics: {} }, vehicles: [] });
+  const leaseData = readJsonSafe(leasesDataPath, { leases: [] });
+  const driverData = readJsonSafe(driversDataPath, { drivers: [] });
+  const driverRec = findMatchingDriver(driverData.drivers || [], {
+    driverId: ticket.driverId,
+    driverPhone: ticket.driverPhone,
+    driverName: ticket.driver
+  });
+  let fleetTouched = false;
+  let driverTouched = false;
+
+  const origPlate = normalizePlate(ticket.swapAssignment?.originalVehicle || ticket.vehicle);
+  const hasSwap = Boolean(ticket.swapAssignment?.active);
+  const hasMaint = Boolean(ticket.maintenanceState?.active);
+
+  // 1. Release original vehicle from Maintenance (At Workshop) & automatically reassign back to driver
+  if ((hasMaint || hasSwap) && releaseMaintenanceVehicle && origPlate && origPlate !== 'NOT ASSIGNED') {
+    const fleetVehicle = (fleetData.vehicles || []).find((v) => normalizePlate(v.registration) === origPlate);
+    const hasActiveLease = (leaseData.leases || []).some(
+      (l) => normalizePlate(l.vehicleRegistration) === origPlate && ['active', 'pending activation'].includes(String(l.status || '').toLowerCase())
+    );
+    const targetDriverName = driverRec?.name || ticket.maintenanceState?.previousDriver || ticket.driver;
+    const targetDriverPhone = driverRec?.phone || ticket.maintenanceState?.previousDriverPhone || ticket.driverPhone || '';
+    const shouldReassignToDriver = Boolean(targetDriverName) || hasActiveLease;
+
+    if (fleetVehicle) {
+      if (shouldReassignToDriver) {
+        fleetVehicle.status = 'On Road';
+        fleetVehicle.driver = targetDriverName;
+        fleetVehicle.driverPhone = targetDriverPhone;
+        fleetVehicle.since = `Returned to driver (${getTodayIstDateStr()})`;
+      } else {
+        fleetVehicle.status = ticket.maintenanceState?.previousStatus && ticket.maintenanceState.previousStatus !== 'At Workshop'
+          ? ticket.maintenanceState.previousStatus
+          : 'Ready to Deploy';
+        fleetVehicle.since = `Released (${getTodayIstDateStr()})`;
+      }
+      fleetVehicle.notes = `Maintenance cleared via Escalation ${ticket.id}`;
+      fleetTouched = true;
+    }
+
+    if (driverRec && shouldReassignToDriver) {
+      driverRec.vehicle = {
+        registration: fleetVehicle?.registration || origPlate,
+        model: fleetVehicle?.model || fleetVehicle?.category || ticket.vehicleModel || driverRec.vehicle?.model || 'Fleet Vehicle',
+        type: fleetVehicle?.type || driverRec.vehicle?.type || 'CNG',
+        status: 'Assigned 1:1'
+      };
+      if (driverRec.status !== 'On Leave' && driverRec.status !== 'Suspended') {
+        driverRec.status = 'On Duty';
+      }
+      driverTouched = true;
+    }
+
+    if (ticket.maintenanceState?.jobCardId) {
+      const maintData = readJsonSafe(maintenanceDataPath, { kpis: {}, jobCards: [] });
+      const job = (maintData.jobCards || []).find((j) => j.id === ticket.maintenanceState.jobCardId);
+      if (job) {
+        job.stageIndex = 10;
+        job.stageKey = 'ready';
+        job.stageName = 'Ready to Deploy';
+        job.status = 'Ready to Deploy';
+        job.notes = `Released when Escalation ${ticket.id} was resolved.`;
+        recomputeMaintenanceKpis(maintData);
+        writeJsonSafe(maintenanceDataPath, maintData);
+      }
+    }
+
+    if (ticket.maintenanceState) {
+      ticket.maintenanceState.active = false;
+      ticket.maintenanceState.releasedAt = new Date().toISOString();
+    }
+    releaseSummary.push(`${origPlate} reassigned to ${targetDriverName || 'driver'}`);
+  }
+
+  // 2. Release temporary swap car & restore driver normal assignment
+  if (hasSwap && releaseSwapVehicle) {
+    const swapPlate = normalizePlate(ticket.swapAssignment.vehicleRegistration);
+    ticket.swapAssignment.daysUsed = computeSwapDaysUsed(ticket.swapAssignment.startDate);
+    ticket.swapAssignment.active = false;
+    ticket.swapAssignment.releasedAt = new Date().toISOString();
+
+    const swapHasOwnLease = (leaseData.leases || []).some(
+      (l) => normalizePlate(l.vehicleRegistration) === swapPlate && ['active', 'pending activation'].includes(String(l.status || '').toLowerCase())
+    );
+    const swapVehicle = (fleetData.vehicles || []).find((v) => normalizePlate(v.registration) === swapPlate);
+    if (swapVehicle && !swapHasOwnLease) {
+      swapVehicle.status = 'Ready to Deploy';
+      swapVehicle.driver = 'Unassigned';
+      swapVehicle.driverPhone = '';
+      swapVehicle.since = `Swap returned (${getTodayIstDateStr()})`;
+      swapVehicle.notes = '';
+      fleetTouched = true;
+    }
+
+    for (const d of (driverData.drivers || [])) {
+      const isOwner = driverRec && d.id === driverRec.id;
+      const matchToday = d.todayVehicle && (
+        d.todayVehicle.escalationId === ticket.id ||
+        (isOwner && normalizePlate(d.todayVehicle.registration) === swapPlate)
+      );
+      const matchTemp = d.temporaryAssignment && (
+        d.temporaryAssignment.escalationId === ticket.id ||
+        (isOwner && normalizePlate(d.temporaryAssignment.assignedVehicle?.registration) === swapPlate)
+      );
+      if (matchToday) {
+        d.todayVehicle = null;
+        driverTouched = true;
+      }
+      if (matchTemp) {
+        d.temporaryAssignment = null;
+        driverTouched = true;
+      }
+    }
+
+    if (Array.isArray(leaseData.leases)) {
+      let leaseCleared = false;
+      for (const l of leaseData.leases) {
+        if (l.activeSwap && (l.activeSwap.escalationId === ticket.id || normalizePlate(l.activeSwap.swapVehicle) === swapPlate)) {
+          delete l.activeSwap;
+          leaseCleared = true;
+        }
+      }
+      if (leaseCleared) writeJsonSafe(leasesDataPath, leaseData);
+    }
+    releaseSummary.push(`Swap ${swapPlate} returned (${ticket.swapAssignment.daysUsed} day(s) used)`);
+  }
+
+  if (driverTouched) {
+    writeJsonSafe(driversDataPath, driverData);
+  }
+  if (fleetTouched) {
+    recomputeFleetSummaryMetrics(fleetData);
+    writeJsonSafe(fleetDataPath, fleetData);
+  }
+  return releaseSummary;
+}
+
 // POST /api/escalations/:id/resolve - Mark ticket resolved and release maintenance / swap locks if confirmed
 router.post('/:id/resolve', (req, res) => {
   try {
     const data = getEscalationsData();
-    const ticket = data.tickets.find(t => t.id.toUpperCase() === req.params.id.toUpperCase());
+    const ticket = data.tickets.find(t => String(t.id).toUpperCase() === req.params.id.toUpperCase());
 
     if (!ticket) {
       return res.status(404).json({ success: false, message: 'Ticket not found' });
@@ -1122,146 +1058,12 @@ router.post('/:id/resolve', (req, res) => {
       releaseMaintenanceVehicle = true,
       releaseSwapVehicle = true
     } = req.body;
-    const timeStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }) + ', ' + new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
+    const timeStr = ticketTimeLabel();
 
-    const releaseSummary = [];
-    const fleetData = readJsonSafe(fleetDataPath, { summary: { metrics: {} }, vehicles: [] });
-    const leaseData = readJsonSafe(leasesDataPath, { leases: [] });
-    const driverData = readJsonSafe(driversDataPath, { drivers: [] });
-    const driverRec = findMatchingDriver(driverData.drivers || [], {
-      driverId: ticket.driverId,
-      driverPhone: ticket.driverPhone,
-      driverName: ticket.driver
-    });
-    let fleetTouched = false;
-    let driverTouched = false;
-
-    const origPlate = normalizePlate(ticket.swapAssignment?.originalVehicle || ticket.vehicle);
-    const hasSwap = Boolean(ticket.swapAssignment?.active);
-    const hasMaint = Boolean(ticket.maintenanceState?.active);
-
-    // 1. Release original vehicle from Maintenance (At Workshop) & automatically reassign back to driver
-    if ((hasMaint || hasSwap) && releaseMaintenanceVehicle && origPlate && origPlate !== 'NOT ASSIGNED') {
-      const fleetVehicle = (fleetData.vehicles || []).find((v) => normalizePlate(v.registration) === origPlate);
-      const hasActiveLease = (leaseData.leases || []).some(
-        (l) => normalizePlate(l.vehicleRegistration) === origPlate && ['active', 'pending activation'].includes(String(l.status || '').toLowerCase())
-      );
-      const targetDriverName = driverRec?.name || ticket.maintenanceState?.previousDriver || ticket.driver;
-      const targetDriverPhone = driverRec?.phone || ticket.maintenanceState?.previousDriverPhone || ticket.driverPhone || '';
-      const shouldReassignToDriver = Boolean(targetDriverName) || hasActiveLease;
-
-      if (fleetVehicle) {
-        if (shouldReassignToDriver) {
-          fleetVehicle.status = 'On Road';
-          fleetVehicle.driver = targetDriverName;
-          fleetVehicle.driverPhone = targetDriverPhone;
-          fleetVehicle.since = `Returned to driver (${getTodayIstDateStr()})`;
-        } else {
-          fleetVehicle.status = ticket.maintenanceState?.previousStatus && ticket.maintenanceState.previousStatus !== 'At Workshop'
-            ? ticket.maintenanceState.previousStatus
-            : 'Ready to Deploy';
-          fleetVehicle.since = `Released (${getTodayIstDateStr()})`;
-        }
-        fleetVehicle.notes = `Maintenance cleared via Escalation ${ticket.id}`;
-        fleetTouched = true;
-      }
-
-      if (driverRec && shouldReassignToDriver) {
-        driverRec.vehicle = {
-          registration: fleetVehicle?.registration || origPlate,
-          model: fleetVehicle?.model || fleetVehicle?.category || ticket.vehicleModel || driverRec.vehicle?.model || 'Fleet Vehicle',
-          type: fleetVehicle?.type || driverRec.vehicle?.type || 'CNG',
-          status: 'Assigned 1:1'
-        };
-        if (driverRec.status !== 'On Leave' && driverRec.status !== 'Suspended') {
-          driverRec.status = 'On Duty';
-        }
-        driverTouched = true;
-      }
-
-      if (ticket.maintenanceState?.jobCardId) {
-        const maintData = readJsonSafe(maintenanceDataPath, { kpis: {}, jobCards: [] });
-        const job = (maintData.jobCards || []).find((j) => j.id === ticket.maintenanceState.jobCardId);
-        if (job) {
-          job.stageIndex = 10;
-          job.stageKey = 'ready';
-          job.stageName = 'Ready to Deploy';
-          job.status = 'Ready to Deploy';
-          job.notes = `Released when Escalation ${ticket.id} was resolved.`;
-          recomputeMaintenanceKpis(maintData);
-          writeJsonSafe(maintenanceDataPath, maintData);
-        }
-      }
-
-      if (ticket.maintenanceState) {
-        ticket.maintenanceState.active = false;
-        ticket.maintenanceState.releasedAt = new Date().toISOString();
-      }
-      releaseSummary.push(`${origPlate} reassigned to ${targetDriverName || 'driver'}`);
-    }
-
-    // 2. Release temporary swap car & restore driver normal assignment
-    if (hasSwap && releaseSwapVehicle) {
-      const swapPlate = normalizePlate(ticket.swapAssignment.vehicleRegistration);
-      ticket.swapAssignment.daysUsed = computeSwapDaysUsed(ticket.swapAssignment.startDate);
-      ticket.swapAssignment.active = false;
-      ticket.swapAssignment.releasedAt = new Date().toISOString();
-
-      const swapHasOwnLease = (leaseData.leases || []).some(
-        (l) => normalizePlate(l.vehicleRegistration) === swapPlate && ['active', 'pending activation'].includes(String(l.status || '').toLowerCase())
-      );
-      const swapVehicle = (fleetData.vehicles || []).find((v) => normalizePlate(v.registration) === swapPlate);
-      if (swapVehicle && !swapHasOwnLease) {
-        swapVehicle.status = 'Ready to Deploy';
-        swapVehicle.driver = 'Unassigned';
-        swapVehicle.driverPhone = '';
-        swapVehicle.since = `Swap returned (${getTodayIstDateStr()})`;
-        swapVehicle.notes = '';
-        fleetTouched = true;
-      }
-
-      for (const d of (driverData.drivers || [])) {
-        const isOwner = driverRec && d.id === driverRec.id;
-        const matchToday = d.todayVehicle && (
-          d.todayVehicle.escalationId === ticket.id ||
-          (isOwner && normalizePlate(d.todayVehicle.registration) === swapPlate)
-        );
-        const matchTemp = d.temporaryAssignment && (
-          d.temporaryAssignment.escalationId === ticket.id ||
-          (isOwner && normalizePlate(d.temporaryAssignment.assignedVehicle?.registration) === swapPlate)
-        );
-        if (matchToday) {
-          d.todayVehicle = null;
-          driverTouched = true;
-        }
-        if (matchTemp) {
-          d.temporaryAssignment = null;
-          driverTouched = true;
-        }
-      }
-
-      if (Array.isArray(leaseData.leases)) {
-        let leaseCleared = false;
-        for (const l of leaseData.leases) {
-          if (l.activeSwap && (l.activeSwap.escalationId === ticket.id || normalizePlate(l.activeSwap.swapVehicle) === swapPlate)) {
-            delete l.activeSwap;
-            leaseCleared = true;
-          }
-        }
-        if (leaseCleared) writeJsonSafe(leasesDataPath, leaseData);
-      }
-      releaseSummary.push(`Swap ${swapPlate} returned (${ticket.swapAssignment.daysUsed} day(s) used)`);
-    }
-
-    if (driverTouched) {
-      writeJsonSafe(driversDataPath, driverData);
-    }
-    if (fleetTouched) {
-      recomputeFleetSummaryMetrics(fleetData);
-      writeJsonSafe(fleetDataPath, fleetData);
-    }
+    const releaseSummary = releaseTicketVehicles(ticket, { releaseMaintenanceVehicle, releaseSwapVehicle });
 
     ticket.status = 'Resolved';
+    ticket.resolvedOn = getTodayIstDateStr();
     ticket.sla = 'Resolved (Closed)';
     ticket.resolution = {
       note: resolutionNote,
@@ -1284,7 +1086,7 @@ router.post('/:id/resolve', (req, res) => {
       text: `Ticket marked as Resolved: "${resolutionNote}".${releaseSummary.length > 0 ? ` [${releaseSummary.join('; ')}]` : ''} Driver confirmed: ${driverConfirmed ? 'Yes' : 'No'}.`
     });
 
-    updateKpiCounts(data);
+    updateTicketKpis(data);
     saveEscalationsData(data);
 
     return res.json({
