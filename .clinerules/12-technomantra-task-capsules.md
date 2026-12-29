@@ -18,7 +18,7 @@ The extension refreshes this file automatically. Prefer its concise state over o
 - Workspace ID: tm-ws-804b969c581b33fe4b55bb1b
 - Window ID: tm-win-49f3f0570b37d942b412a8f2
 - Project: SIKHAR Nodejs app
-- Framework: react
+- Framework: 
 - Developer mode: smart
 - Model mode: eco
 - Active file: docs/KNOWLEDGE_MAP.md

@@ -1,0 +1,37 @@
+{
+  "expo": {
+    "name": "Sikhar Driver",
+    "slug": "sikhar-driver",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.sikharfleet.driver"
+    },
+    "android": {
+      "package": "com.sikharfleet.driver",
+      "adaptiveIcon": {
+        "backgroundColor": "#0d2140",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      }
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-secure-store",
+      "@react-native-community/datetimepicker",
+      "expo-sharing",
+      "expo-status-bar",
+      "expo-font"
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "bf3a39a0-4888-4287-8ea6-b67883eda01e"
+      }
+    }
+  }
+}

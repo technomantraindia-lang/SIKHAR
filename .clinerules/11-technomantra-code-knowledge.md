@@ -2,10 +2,10 @@
 
 > Structural local index. Read current source before editing. Secrets are intentionally excluded.
 
-- Indexed source files: 108
-- Structural edges: 337
+- Indexed source files: 129
+- Structural edges: 349
 - Matched end-to-end flows: 0
-- Updated: 2026-12-28T05:50:02.962Z
+- Updated: 2026-12-29T04:23:04.445Z
 
 ## Routes
 - ROUTE GET / -> handler @ server/routes/assignmentRoutes.js
@@ -14,6 +14,7 @@
 - ROUTE POST /:id/extend -> handler @ server/routes/assignmentRoutes.js
 - ROUTE POST /login -> handler @ server/routes/authRoutes.js
 - ROUTE GET /me -> handler @ server/routes/authRoutes.js
+- ROUTE POST /logout -> handler @ server/routes/authRoutes.js
 - ROUTE POST /driver/check-email -> handler @ server/routes/authRoutes.js
 - ROUTE POST /driver/register -> handler @ server/routes/authRoutes.js
 - ROUTE POST /driver/login -> handler @ server/routes/authRoutes.js
@@ -24,6 +25,7 @@
 - ROUTE POST /challan -> handler @ server/routes/complianceRoutes.js
 - ROUTE POST /challan/:id/pay -> handler @ server/routes/complianceRoutes.js
 - ROUTE PUT /challan/:id/deduct-wallet -> handler @ server/routes/complianceRoutes.js
+- ROUTE GET /status -> handler @ server/routes/dashboardRoutes.js
 - ROUTE GET / -> handler @ server/routes/dashboardRoutes.js
 - ROUTE POST /quick-action -> handler @ server/routes/dashboardRoutes.js
 - ROUTE GET / -> handler @ server/routes/driverRoutes.js
@@ -31,6 +33,7 @@
 - ROUTE GET /:id -> handler @ server/routes/driverRoutes.js
 - ROUTE PUT /:id -> handler @ server/routes/driverRoutes.js
 - ROUTE PUT /:id/status -> handler @ server/routes/driverRoutes.js
+- ROUTE POST /:id/reset-login -> handler @ server/routes/driverRoutes.js
 - ROUTE POST /:id/wallet/topup -> handler @ server/routes/driverRoutes.js
 - ROUTE POST /:id/wallet/deduct -> handler @ server/routes/driverRoutes.js
 - ROUTE POST / -> handler @ server/routes/driverRoutes.js
@@ -41,32 +44,30 @@
 - ROUTE PUT /:id/deal -> handler @ server/routes/driverRoutes.js
 - ROUTE GET /:id/documents -> handler @ server/routes/driverRoutes.js
 - ROUTE DELETE /:id -> handler @ server/routes/driverRoutes.js
-- ROUTE POST /:id/documents -> handler @ server/routes/driverRoutes.js
-- ROUTE PUT /:id/documents/:docId -> handler @ server/routes/driverRoutes.js
-- ROUTE DELETE /:id/documents/:docId -> handler @ server/routes/driverRoutes.js
 
 ## Frontend API calls
+- API POST /${API_BASE}/auth/logout <- src/services/api.js
 - API GET /${API_BASE}/options <- src/services/api.js
 - API POST /${API_BASE}/options <- src/services/api.js
 - API POST /${API_BASE}/auth/login <- src/services/api.js
 - API POST /${API_BASE}/auth/driver/check-email <- src/services/api.js
 - API POST /${API_BASE}/auth/driver/register <- src/services/api.js
 - API POST /${API_BASE}/auth/driver/login <- src/services/api.js
+- API GET /${API_BASE}/auth/driver/me <- src/services/api.js
 - API GET /${API_BASE}/dashboard <- src/services/api.js
+- API GET /${API_BASE}/dashboard/status <- src/services/api.js
 - API GET /${API_BASE}/finance/customer-soa/${encodeURIComponent(customerKey)} <- src/services/api.js
 - API GET /${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)} <- src/services/api.js
 - API POST /${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)}/action <- src/services/api.js
 - API POST /${API_BASE}/fleet/vehicles <- src/services/api.js
 - API PUT /${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)} <- src/services/api.js
 - API PUT /${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)}/status <- src/services/api.js
-- API DELETE /${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)} <- src/services/api.js
-- API GET /${API_BASE}/fleet/categories <- src/services/api.js
-- API POST /${API_BASE}/fleet/categories <- src/services/api.js
 - API GET /api/v1/fleet/integration-status <- scripts/test-endpoints.js
+- API GET / <- tests/helpers.js
 
 ## Dependency edges
 - IMPORT index.html -> src/main.jsx
-- IMPORT src/App.jsx -> src/components/layout/TopHeader.jsx, src/components/layout/Sidebar.jsx, src/components/dashboard/ExecutiveDashboard.jsx, src/components/dashboard/RapidoDashboardPage.jsx, src/components/fleet/FleetControlTower.jsx, src/components/drivers/DriverControlTower.jsx, src/components/vehicles/VehicleManager.jsx, src/components/rentals/BookingLeasePage.jsx
+- IMPORT src/App.jsx -> src/components/layout/TopHeader.jsx, src/components/layout/Sidebar.jsx, src/components/landing/LandingPage.jsx, src/services/api.js, src/components/driver-portal/driverPortal.css, src/App.css
 - IMPORT src/components/auth/AdminLogin.jsx -> src/services/api.js, src/components/common/Icons.jsx
 - IMPORT src/components/auth/AuthPage.jsx -> src/services/localStore.js
 - IMPORT src/components/common/AdminOptionSelect.jsx -> src/services/api.js
@@ -75,7 +76,7 @@
 - IMPORT src/components/dashboard/ExecutiveDashboard.jsx -> src/components/common/Icons.jsx, src/services/api.js
 - IMPORT src/components/dashboard/RapidoDashboardPage.jsx -> src/components/common/Icons.jsx, src/services/api.js
 - IMPORT src/components/driver-portal/DriverDashboardOverview.jsx -> src/components/common/Icons.jsx, src/services/api.js, src/components/driver-portal/driverPortalUtils.js, src/components/driver-portal/driverPortal.css, src/components/driver-portal/driverI18n.jsx
-- IMPORT src/components/driver-portal/DriverInvoicesView.jsx -> src/components/common/Icons.jsx, src/services/api.js, src/utils/invoiceChargeLabel.js, src/components/driver-portal/driverI18n.jsx
+- IMPORT src/components/driver-portal/DriverInvoicesView.jsx -> src/components/common/Icons.jsx, src/services/api.js, src/utils/invoiceChargeLabel.js, src/utils/escapeHtml.js, src/components/driver-portal/driverI18n.jsx
 - IMPORT src/components/driver-portal/DriverKycLockerView.jsx -> src/components/common/Icons.jsx, src/services/api.js
 - IMPORT src/components/driver-portal/DriverLeavesView.jsx -> src/components/common/Icons.jsx, src/services/api.js, src/components/driver-portal/driverPortalUtils.js, src/components/driver-portal/driverPortal.css, src/components/driver-portal/driverI18n.jsx
 - IMPORT src/components/driver-portal/DriverPortalShell.jsx -> src/components/driver-portal/DriverSidebar.jsx, src/components/driver-portal/DriverTopHeader.jsx, src/components/driver-portal/DriverDashboardOverview.jsx, src/components/driver-portal/DriverKycLockerView.jsx, src/components/driver-portal/DriverWalletView.jsx, src/components/driver-portal/DriverVehicleView.jsx, src/components/driver-portal/DriverInvoicesView.jsx, src/components/driver-portal/DriverShiftsView.jsx
@@ -135,14 +136,14 @@
 - DB src/components/driver-portal/DriverVehicleView.jsx -> react
 
 ## Symbols
-- SYMBOL src/App.jsx: App, syncing, getInitialRoute, handlePathChange, openLogin, openLanding, navigateTo, handleHashChange, handleLoginSuccess, handleLogout
-- SYMBOL src/components/auth/AdminLogin.jsx: AdminLogin, clearMessages, handleSelectPortal, handleAdminSubmit, handleDriverLoginSubmit, handleRequestOtp, handleJumpToResetPin, handleCheckEmailGate, handleCompleteRegistration, handlePrefillDriver
+- SYMBOL src/App.jsx: PageLoading, App, syncing, getInitialRoute, handlePathChange, handleSessionExpired, openLogin, openLanding, navigateTo, handleHashChange
+- SYMBOL src/components/auth/AdminLogin.jsx: PasswordField, IdentifierField, RememberBox, SubmitButton, AdminLogin, open, edit, run, signInAdmin, findDriver
 - SYMBOL src/components/auth/AuthPage.jsx: AuthPage, handleLoginSubmit, handleRegisterSubmit, setDemoAccount
 - SYMBOL src/components/common/AdminOptionSelect.jsx: AdminOptionSelect, handleChange
 - SYMBOL src/components/common/DocumentOcrScannerModal.jsx: preprocessImageForOcr, cleanIndianOcrAddress, parseIndianDocumentOcr, DocumentOcrScannerModal, clean, startCamera, stopCamera, handleSnapPhoto, handleFileChange, handleRotateSelectedImage
 - SYMBOL src/components/common/Icons.jsx: createIcon, Icon, SikharLogoMark
 - SYMBOL src/components/compliance/ComplianceMasterPage.jsx: ComplianceMasterPage, showToast, handleDocVehicleChange, handleChallanVehicleChange, handleAddDocSubmit, openRenewModal, handleRenewSubmit, handleLogChallanSubmit, handlePayChallanSubmit, handleDeductWallet
-- SYMBOL src/components/dashboard/ExecutiveDashboard.jsx: ExecutiveDashboard, loadDashboard
+- SYMBOL src/components/dashboard/ExecutiveDashboard.jsx: greeting, ChangePill, MiniBars, ExecutiveDashboard, loadDashboard, rupees, percentOf, formatDay, shortDay, toBars
 - SYMBOL src/components/dashboard/ModuleViewer.jsx: ModuleViewer
 - SYMBOL src/components/dashboard/RapidoDashboardPage.jsx: formatInr, getTodayIso, DeltaPill, FleetUtilizationDonut, FulfillmentTrendChart, RapidoDashboardPage, getX, getY, triggerRefresh
 - SYMBOL src/components/driver-portal/DriverDashboardOverview.jsx: DriverDashboardOverview, handleRefreshAll, toggleCheck

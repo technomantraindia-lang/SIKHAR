@@ -5,8 +5,8 @@
 - Workspace: SIKHAR Nodejs app
 - Technology: React, Vite, Express, MySQL, Node.js/npm
 - Active file at refresh: None
-- Local code graph: 108 files · 337 edges · 0 matched flows
-- Refreshed: 2026-12-28T05:50:02.976Z
+- Local code graph: 129 files · 349 edges · 0 matched flows
+- Refreshed: 2026-12-29T04:23:04.460Z
 
 ## Framework Intelligence (V4.7.8)
 - Profiles: react, node
@@ -38,13 +38,13 @@
 - src/components/driver-portal/DriverPortalShell.jsx
 
 ### React component symbols
-- src/App.jsx: App
-- src/components/auth/AdminLogin.jsx: AdminLogin
+- src/App.jsx: App, ExecutiveDashboard, RapidoDashboardPage, FleetControlTower, DriverControlTower
+- src/components/auth/AdminLogin.jsx: AdminLogin, MIN_PASSWORD, CURRENT_YEAR, HEADINGS, PasswordField
 - src/components/auth/AuthPage.jsx: AuthPage
 - src/components/common/AdminOptionSelect.jsx: AdminOptionSelect, ADD_NEW_VALUE
 - src/components/common/Icons.jsx: Compass, Home, Truck, Bus, Wrench
 - src/components/compliance/ComplianceMasterPage.jsx: ComplianceMasterPage
-- src/components/dashboard/ExecutiveDashboard.jsx: ExecutiveDashboard
+- src/components/dashboard/ExecutiveDashboard.jsx: ExecutiveDashboard, DONUT_LENGTH, FLEET_STATES, ChangePill, MiniBars
 - src/components/dashboard/ModuleViewer.jsx: ModuleViewer
 - src/components/dashboard/RapidoDashboardPage.jsx: RapidoDashboardPage, DeltaPill, FleetUtilizationDonut, FulfillmentTrendChart, TABS
 - src/components/driver-portal/DriverDashboardOverview.jsx: DriverDashboardOverview
@@ -70,14 +70,14 @@
 - src/components/finance/FinanceAssetFinancingPage.jsx: FinanceAssetFinancingPage, Stat
 
 ### React dependency / API chains
-- src/App.jsx: used by src/main.jsx · depends on src/components/layout/TopHeader.jsx, src/components/layout/Sidebar.jsx, src/components/dashboard/ExecutiveDashboard.jsx, src/components/dashboard/RapidoDashboardPage.jsx, src/components/fleet/FleetControlTower.jsx, src/components/drivers/DriverControlTower.jsx
+- src/App.jsx: used by src/main.jsx · depends on src/components/layout/TopHeader.jsx, src/components/layout/Sidebar.jsx, src/components/landing/LandingPage.jsx, src/services/api.js, src/components/driver-portal/driverPortal.css
 - src/components/auth/AdminLogin.jsx: depends on src/services/api.js, src/components/common/Icons.jsx
 - src/components/auth/AuthPage.jsx: depends on src/services/localStore.js
 - src/components/common/AdminOptionSelect.jsx: used by src/components/compliance/ComplianceMasterPage.jsx, src/components/drivers/AddDriverPage.jsx, src/components/drivers/DriverDocumentsModal.jsx, src/components/escalations/EscalationMasterPage.jsx · depends on src/services/api.js
 - src/components/common/Icons.jsx: used by src/components/auth/AdminLogin.jsx, src/components/compliance/ComplianceMasterPage.jsx, src/components/dashboard/ExecutiveDashboard.jsx, src/components/dashboard/RapidoDashboardPage.jsx
 - src/components/compliance/ComplianceMasterPage.jsx: depends on src/components/common/Icons.jsx, src/services/api.js, src/components/common/AdminOptionSelect.jsx
-- src/components/dashboard/ExecutiveDashboard.jsx: used by src/App.jsx · depends on src/components/common/Icons.jsx, src/services/api.js
-- src/components/dashboard/RapidoDashboardPage.jsx: used by src/App.jsx · depends on src/components/common/Icons.jsx, src/services/api.js
+- src/components/dashboard/ExecutiveDashboard.jsx: depends on src/components/common/Icons.jsx, src/services/api.js
+- src/components/dashboard/RapidoDashboardPage.jsx: depends on src/components/common/Icons.jsx, src/services/api.js
 - src/components/driver-portal/DriverDashboardOverview.jsx: used by src/components/driver-portal/DriverPortalShell.jsx · depends on src/components/common/Icons.jsx, src/services/api.js, src/components/driver-portal/driverPortalUtils.js, src/components/driver-portal/driverPortal.css, src/components/driver-portal/driverI18n.jsx
 - src/components/driver-portal/driverI18n.jsx: used by src/components/driver-portal/DriverDashboardOverview.jsx, src/components/driver-portal/DriverInvoicesView.jsx, src/components/driver-portal/DriverLeavesView.jsx, src/components/driver-portal/DriverSidebar.jsx
 - src/components/driver-portal/DriverInvoicesView.jsx: used by src/components/driver-portal/DriverPortalShell.jsx · depends on src/components/common/Icons.jsx, src/services/api.js, src/components/driver-portal/driverI18n.jsx
@@ -94,7 +94,7 @@
 - src/components/driver-portal/DriverWalletView.jsx: used by src/components/driver-portal/DriverPortalShell.jsx · depends on src/components/common/Icons.jsx, src/services/api.js, src/components/driver-portal/driverPortalUtils.js, src/components/driver-portal/driverPortal.css, src/components/driver-portal/driverI18n.jsx
 - src/components/drivers/AddDriverPage.jsx: used by src/components/drivers/DriverControlTower.jsx · depends on src/components/common/Icons.jsx, src/services/api.js, src/components/common/AdminOptionSelect.jsx
 - src/components/drivers/AllDriversListPage.jsx: used by src/components/drivers/DriverControlTower.jsx · depends on src/components/common/Icons.jsx, src/services/api.js
-- src/components/drivers/DriverControlTower.jsx: used by src/App.jsx · depends on src/components/common/Icons.jsx, src/services/api.js, src/components/drivers/DriverDetailPage.jsx, src/components/drivers/AddDriverPage.jsx, src/components/drivers/AllDriversListPage.jsx
+- src/components/drivers/DriverControlTower.jsx: depends on src/components/common/Icons.jsx, src/services/api.js, src/components/drivers/DriverDetailPage.jsx, src/components/drivers/AddDriverPage.jsx, src/components/drivers/AllDriversListPage.jsx
 - src/components/drivers/DriverDetailPage.jsx: used by src/components/drivers/DriverControlTower.jsx · depends on src/components/common/Icons.jsx, src/services/api.js
 - src/components/drivers/DriverDocumentsModal.jsx: depends on src/components/common/Icons.jsx, src/services/api.js, src/components/common/AdminOptionSelect.jsx, src/components/common/DocumentOcrScannerModal.jsx
 - src/components/drivers/FleetLiveLocationMap.jsx: depends on src/components/common/Icons.jsx
@@ -102,30 +102,31 @@
 - src/components/escalations/EscalationChatSection.jsx: depends on src/components/common/Icons.jsx, src/services/api.js
 
 ### Node route / backend symbols
-- src/services/api.js: fetchAdminOptionsApi, createAdminOptionApi, loginAdminApi, checkDriverEmailApi, registerDriverApi, loginDriverApi, getCachedDriverUser, logoutDriverApi, fetchDriverProfileApi, fetchDashboardApi, fetchFinanceReportApi, fetchReceivablesApi
+- src/services/api.js: SESSION_EXPIRED_EVENT, fetchAdminOptionsApi, createAdminOptionApi, loginAdminApi, checkDriverEmailApi, registerDriverApi, loginDriverApi, getCachedDriverUser, logoutDriverApi, fetchDriverProfileApi, fetchDashboardApi, fetchDashboardStatusApi
 - src/services/localStore.js: getRegisteredUsers, registerUser, authenticateUser, getCurrentUser, logoutUser, getDashboardData
-- server/routes/assignmentRoutes.js: GET /, POST /, POST /:id/revert, POST /:id/extend, readJson, writeJson, syncAndExpireAssignments, newVehStatus, isAlreadyAllocated, conflictingLease, asgIndex, assignment
-- server/routes/authRoutes.js: POST /login, GET /me, POST /driver/check-email, POST /driver/register, POST /driver/login, GET /driver/me, getAdminData, getDriversData, saveDriversData, normalizePhone10, findDriverByIdentifier, matchesDriverRecord
-- server/routes/complianceRoutes.js: GET /, POST /document, PUT /document/:id/renew, POST /challan, POST /challan/:id/pay, PUT /challan/:id/deduct-wallet, getComplianceData, saveComplianceData, calculateComplianceKpis, updateComplianceKpis, docCount, challanCount
-- server/routes/dashboardRoutes.js: GET /, POST /quick-action, getDashboardData
-- server/routes/driverRoutes.js: GET /, GET /wallet-health, GET /:id, PUT /:id, PUT /:id/status, POST /:id/wallet/topup, POST /:id/wallet/deduct, POST /, readJsonSafe, writeJsonSafe, normalizePhone10, matchesDriverRecord
+- server/routes/assignmentRoutes.js: GET /, POST /, POST /:id/revert, POST /:id/extend, syncAndExpireAssignments, readJson, writeJson, restoreOriginalVehicle, driver, newVehStatus, isAlreadyAllocated, conflictingLease
+- server/routes/authRoutes.js: POST /login, GET /me, POST /logout, POST /driver/check-email, POST /driver/register, POST /driver/login, GET /driver/me, getAdminFile, getDriversData, saveDriversData, findDriverByIdentifier, getDriverLease
+- server/routes/complianceRoutes.js: GET /, POST /document, PUT /document/:id/renew, POST /challan, POST /challan/:id/pay, PUT /challan/:id/deduct-wallet, getComplianceData, saveComplianceData, calculateComplianceKpis, deductChallanFromWallet, updateComplianceKpis, byName
+- server/routes/dashboardRoutes.js: GET /status, GET /, POST /quick-action, getDashboardData, lastDays, buildStatus, readCompliance, buildUtilization, buildReminders, buildLiveOverview, count, pendingChallans
+- server/routes/driverRoutes.js: GET /, GET /wallet-health, GET /:id, PUT /:id, PUT /:id/status, POST /:id/reset-login, POST /:id/wallet/topup, POST /:id/wallet/deduct, readJsonSafe, writeJsonSafe, recalculateInvoicesSummary, readDriversData
 - server/routes/escalationRoutes.js: GET /, GET /available-swap-vehicles, GET /:id, POST /, POST /:id/notes, GET /:id/messages, POST /:id/messages, PUT /:id, readJsonSafe, writeJsonSafe, getTodayIstDateStr, addDaysToYmd
-- server/routes/financeRoutes.js: GET /receivables, GET /customer-soa/:customerKey, GET /payables, GET /asset-financing, GET /reports/:reportType, readJson, amount, parseDate, dateKey, startOfDay, endOfDay, inPeriod
-- server/routes/fleetRoutes.js: GET /, GET /categories, POST /categories, PUT /categories/:id, GET /vehicles/:id, POST /vehicles/bulk, POST /vehicles, PUT /vehicles/:id, readJsonSafe, getFleetData, getTodayIstYmd, normalizePhone10
+- server/routes/financeRoutes.js: GET /receivables, GET /customer-soa/:customerKey, GET /payables, GET /asset-financing, GET /reports/:reportType, buildFinanceOverview, readJson, amount, parseDate, dateKey, isDepositInvoice, isWaived
+- server/routes/fleetRoutes.js: GET /, GET /categories, POST /categories, PUT /categories/:id, GET /vehicles/:id, POST /vehicles/bulk, POST /vehicles, PUT /vehicles/:id, getLiveFleetState, readJsonSafe, getFleetData, getTodayIstYmd
 - server/routes/fuelRoutes.js: GET /, POST /session/start, POST /session/:id/stop, POST /session/:id/settle, POST /log, PUT /log/:id/verify, getFuelData, saveFuelData, updateFuelKpis, activeSessions, _settledSessions, totalKwh
-- server/routes/maintenanceRoutes.js: GET /, GET /:id, POST /job-cards, PATCH /:id/advance-stage, POST /:id/estimate, POST /:id/qc, POST /:id/bill, POST /:id/payment, getMaintenanceData, saveMaintenanceData, updateMaintKpis
+- server/routes/maintenanceRoutes.js: GET /, GET /:id, POST /job-cards, PATCH /:id/advance-stage, POST /:id/estimate, POST /:id/qc, POST /:id/bill, POST /:id/payment, returnVehicleToService, getMaintenanceData, saveMaintenanceData, updateMaintKpis
 - server/routes/ocrRoutes.js: POST /gemini, GET /status, extractBase64
 - server/routes/optionsRoutes.js: GET /, POST /, readLocalOptions, writeLocalOptions, normalizeGroup, normalizeOption, localOptionsFor, ensureOptionsSchema, seedGroup
-- server/routes/rapidoRoutes.js: PUT /on_order_status, PUT /on_order_status/:orderId, PUT /prod/on_order_status, PUT /prod/on_order_status/:orderId, PUT /staging/on_order_status, PUT /staging/on_order_status/:orderId, PUT /stage/on_order_status, PUT /stage/on_order_status/:orderId, verifyRapidoApiKey, formatLocationString, handleOrderStatus, handleLoginHoursUpdate
-- server/routes/tripRoutes.js: GET /, GET /:id, POST /, POST /import, PATCH /:id/status, POST /:id/escalate, getTripsData, saveTripsData, updateKpiCounts, enrichedTrips, nextIdx
-- server.js: GET /api/health, GET /api/db-status, USE /api/auth, USE /api/dashboard, USE /api/fleet, USE /api/drivers, USE /api/assignments, USE /api/rentals
+- server/routes/rapidoRoutes.js: PUT /on_order_status, PUT /on_order_status/:orderId, PUT /prod/on_order_status, PUT /prod/on_order_status/:orderId, PUT /staging/on_order_status, PUT /staging/on_order_status/:orderId, PUT /stage/on_order_status, PUT /stage/on_order_status/:orderId, verifyRapidoApiKey, formatLocationString, environmentOf, handleOrderStatus
+- server/routes/tripRoutes.js: GET /, GET /:id, POST /, POST /import, PATCH /:id/status, POST /:id/escalate, nextTripId, getTripsData, saveTripsData, updateKpiCounts, enrichedTrips
+- server.js: onListening
+- server/middleware/auth.js: authMiddleware, readToken, findSession, setQuery
 
 ### Node route -> handler graph
 - server/routes/assignmentRoutes.js: GET / -> handler, POST / -> handler, POST /:id/revert -> handler, POST /:id/extend -> handler
-- server/routes/authRoutes.js: POST /login -> handler, GET /me -> handler, POST /driver/check-email -> handler, POST /driver/register -> handler, POST /driver/login -> handler, GET /driver/me -> handler
+- server/routes/authRoutes.js: POST /login -> handler, GET /me -> handler, POST /logout -> handler, POST /driver/check-email -> handler, POST /driver/register -> handler, POST /driver/login -> handler, GET /driver/me -> handler
 - server/routes/complianceRoutes.js: GET / -> handler, POST /document -> handler, PUT /document/:id/renew -> handler, POST /challan -> handler, POST /challan/:id/pay -> handler, PUT /challan/:id/deduct-wallet -> handler
-- server/routes/dashboardRoutes.js: GET / -> handler, POST /quick-action -> handler
-- server/routes/driverRoutes.js: GET / -> handler, GET /wallet-health -> handler, GET /:id -> handler, PUT /:id -> handler, PUT /:id/status -> handler, POST /:id/wallet/topup -> handler, POST /:id/wallet/deduct -> handler, POST / -> handler, PUT /:id/vehicle -> handler, PUT /:id/today-vehicle -> handler, PUT /:id/lease -> handler, POST /:id/leave -> handler, PUT /:id/deal -> handler, GET /:id/documents -> handler, DELETE /:id -> handler, POST /:id/documents -> handler, PUT /:id/documents/:docId -> handler, DELETE /:id/documents/:docId -> handler
+- server/routes/dashboardRoutes.js: GET /status -> handler, GET / -> handler, POST /quick-action -> handler
+- server/routes/driverRoutes.js: GET / -> handler, GET /wallet-health -> handler, GET /:id -> handler, PUT /:id -> handler, PUT /:id/status -> handler, POST /:id/reset-login -> handler, POST /:id/wallet/topup -> handler, POST /:id/wallet/deduct -> handler, POST / -> handler, PUT /:id/vehicle -> handler, PUT /:id/today-vehicle -> handler, PUT /:id/lease -> handler, POST /:id/leave -> handler, PUT /:id/deal -> handler, GET /:id/documents -> handler, DELETE /:id -> handler, POST /:id/documents -> handler, PUT /:id/documents/:docId -> handler, DELETE /:id/documents/:docId -> handler
 - server/routes/escalationRoutes.js: GET / -> handler, GET /available-swap-vehicles -> handler, GET /:id -> handler, POST / -> handler, POST /:id/notes -> handler, GET /:id/messages -> handler, POST /:id/messages -> handler, PUT /:id -> handler, POST /:id/send-maintenance -> handler, POST /:id/swap-vehicle -> handler, POST /:id/resolve -> handler
 - server/routes/financeRoutes.js: GET /receivables -> handler, GET /customer-soa/:customerKey -> handler, GET /payables -> handler, GET /asset-financing -> handler, GET /reports/:reportType -> handler
 - server/routes/fleetRoutes.js: GET / -> handler, GET /categories -> handler, POST /categories -> handler, PUT /categories/:id -> handler, GET /vehicles/:id -> handler, POST /vehicles/bulk -> handler, POST /vehicles -> handler, PUT /vehicles/:id -> handler, PUT /vehicles/:id/status -> handler, POST /vehicles/:id/action -> handler, DELETE /vehicles/:id -> handler
@@ -136,9 +137,9 @@
 - server/routes/rapidoRoutes.js: PUT /on_order_status -> handler, PUT /on_order_status/:orderId -> handler, PUT /prod/on_order_status -> handler, PUT /prod/on_order_status/:orderId -> handler, PUT /staging/on_order_status -> handler, PUT /staging/on_order_status/:orderId -> handler, PUT /stage/on_order_status -> handler, PUT /stage/on_order_status/:orderId -> handler, PUT /login_hours -> handler, POST /login_hours -> handler, PUT /staging/login_hours -> handler, POST /staging/login_hours -> handler, GET /integration-status -> handler
 - server/routes/rentalRoutes.js: GET /leases -> handler, GET /leases/:id -> handler, POST /leases -> handler, POST /leases/:id/sign -> handler, POST /leases/:id/deposit -> handler, POST /leases/:id/activate -> handler, POST /leases/:id/end -> handler, GET /invoices -> handler, POST /invoices -> handler, POST /invoices/:id/pay-wallet -> handler, POST /invoices/:id/pay-direct -> handler, POST /invoices/:id/waive -> handler, POST /invoices/:id/pay-razorpay-demo -> handler, GET /rapido-sharing -> handler, GET /rapido-dashboard -> handler, POST /rapido-sharing/generate-invoice -> handler, GET /driver-summary -> handler, POST /leases/:id/pay-escrow-wallet -> handler, GET /leaves -> handler, POST /leaves -> handler, POST /leaves/:id/approve -> handler, POST /leaves/:id/reject -> handler
 - server/routes/tripRoutes.js: GET / -> handler, GET /:id -> handler, POST / -> handler, POST /import -> handler, PATCH /:id/status -> handler, POST /:id/escalate -> handler
-- server.js: GET /api/health -> handler, GET /api/db-status -> handler
 
 ### Node handler/service/DB chains
+- server/routes/dashboardRoutes.js -> server/routes/financeRoutes.js, server/routes/fleetRoutes.js
 - server/routes/escalationRoutes.js -> server/routes/rentalRoutes.js
 
 ### Database drivers
@@ -151,13 +152,16 @@
 - server/config/db.js: mysql2, dotenv, path, url, project, mysql
 
 ### Frontend API contracts
+- src/services/api.js: POST /${API_BASE}/auth/logout
 - src/services/api.js: GET /${API_BASE}/options
 - src/services/api.js: POST /${API_BASE}/options
 - src/services/api.js: POST /${API_BASE}/auth/login
 - src/services/api.js: POST /${API_BASE}/auth/driver/check-email
 - src/services/api.js: POST /${API_BASE}/auth/driver/register
 - src/services/api.js: POST /${API_BASE}/auth/driver/login
+- src/services/api.js: GET /${API_BASE}/auth/driver/me
 - src/services/api.js: GET /${API_BASE}/dashboard
+- src/services/api.js: GET /${API_BASE}/dashboard/status
 - src/services/api.js: GET /${API_BASE}/finance/customer-soa/${encodeURIComponent(customerKey)}
 - src/services/api.js: GET /${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)}
 - src/services/api.js: POST /${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)}/action
@@ -172,9 +176,6 @@
 - src/services/api.js: GET /${API_BASE}/drivers/${encodeURIComponent(id)}
 - src/services/api.js: PUT /${API_BASE}/drivers/${encodeURIComponent(id)}
 - src/services/api.js: PUT /${API_BASE}/drivers/${encodeURIComponent(id)}/status
-- src/services/api.js: POST /${API_BASE}/drivers/${encodeURIComponent(id)}/wallet/topup
-- src/services/api.js: POST /${API_BASE}/drivers/${encodeURIComponent(id)}/wallet/deduct
-- src/services/api.js: POST /${API_BASE}/drivers
 
 ### Backend API contracts
 - server/routes/assignmentRoutes.js: GET / -> handler
@@ -183,6 +184,7 @@
 - server/routes/assignmentRoutes.js: POST /:id/extend -> handler
 - server/routes/authRoutes.js: POST /login -> handler
 - server/routes/authRoutes.js: GET /me -> handler
+- server/routes/authRoutes.js: POST /logout -> handler
 - server/routes/authRoutes.js: POST /driver/check-email -> handler
 - server/routes/authRoutes.js: POST /driver/register -> handler
 - server/routes/authRoutes.js: POST /driver/login -> handler
@@ -193,6 +195,7 @@
 - server/routes/complianceRoutes.js: POST /challan -> handler
 - server/routes/complianceRoutes.js: POST /challan/:id/pay -> handler
 - server/routes/complianceRoutes.js: PUT /challan/:id/deduct-wallet -> handler
+- server/routes/dashboardRoutes.js: GET /status -> handler
 - server/routes/dashboardRoutes.js: GET / -> handler
 - server/routes/dashboardRoutes.js: POST /quick-action -> handler
 - server/routes/driverRoutes.js: GET / -> handler
@@ -200,21 +203,12 @@
 - server/routes/driverRoutes.js: GET /:id -> handler
 - server/routes/driverRoutes.js: PUT /:id -> handler
 - server/routes/driverRoutes.js: PUT /:id/status -> handler
+- server/routes/driverRoutes.js: POST /:id/reset-login -> handler
 - server/routes/driverRoutes.js: POST /:id/wallet/topup -> handler
 - server/routes/driverRoutes.js: POST /:id/wallet/deduct -> handler
-- server/routes/driverRoutes.js: POST / -> handler
-- server/routes/driverRoutes.js: PUT /:id/vehicle -> handler
-- server/routes/driverRoutes.js: PUT /:id/today-vehicle -> handler
 
 ### Safe runtime configuration hints
 - server/config/db.js: MySQL · env DB_HOST, DB_USER, DB_PASSWORD, DB_NAME, DB_PORT
 - server/config/operationalStore.js: MySQL
-- server.js: MySQL · env PORT
-
-### Frontend routes
-- server/routes/assignmentRoutes.js
-- server/routes/authRoutes.js
-- server/routes/complianceRoutes.js
-- server/routes/dashboardRoutes.js
-- server/routes/driverRoutes.js
-- server/routes/escalationRoutes.js
+- server.js: env PORT
+-
