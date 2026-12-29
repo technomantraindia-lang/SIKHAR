@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { Image, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, Field, Notice, callPhone } from '../components/ui';
 import { HUB_PHONE } from '../config';
 import { useDriver } from '../context/DriverContext';
 import { useLanguage } from '../context/LanguageContext';
 import { checkDriver, loginDriver, registerDriver } from '../services/api';
-import { colors, radius, space, type } from '../theme';
+import { centred, colors, font, radius, space, type } from '../theme';
 
 const MIN_PASSWORD = 6;
 
@@ -115,12 +116,16 @@ export default function LoginScreen() {
 
   return (
     <KeyboardAvoidingView style={s.page} behavior="padding">
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[s.content, { paddingTop: insets.top + space.lg, paddingBottom: insets.bottom + space.xl }]}>
-        <Pressable accessibilityRole="button" onPress={() => setLang(lang === 'hi' ? 'en' : 'hi')} hitSlop={8} style={s.lang}>
-          <Text style={s.langText}>{lang === 'hi' ? 'English' : 'हिंदी'}</Text>
-        </Pressable>
-        <View style={s.form}>
-          <Image source={require('../../assets/logo.png')} style={s.logo} resizeMode="contain" accessibilityLabel="Sikhar Fleet" />
+      <Image source={require('../../assets/night-road.jpg')} style={s.photo} resizeMode="cover" />
+      <LinearGradient colors={['rgba(6,18,39,0.75)', 'rgba(6,18,39,0)', colors.night]} locations={[0, 0.55, 1]} style={s.photo} />
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={s.content}>
+        <View style={[s.top, { paddingTop: insets.top + space.lg }]}>
+          <Image source={require('../../assets/logo-white.png')} style={s.logo} resizeMode="contain" accessibilityLabel="Sikhar Fleet" />
+          <Pressable accessibilityRole="button" onPress={() => setLang(lang === 'hi' ? 'en' : 'hi')} hitSlop={8} style={s.lang}>
+            <Text style={s.langText}>{lang === 'hi' ? 'English' : 'हिंदी'}</Text>
+          </Pressable>
+        </View>
+        <View style={[s.form, { paddingBottom: insets.bottom + space.xl }]}>
           <Text style={s.title}>{title}</Text>
           <Text style={s.subtitle}>{subtitle}</Text>
           {expired && step === 'signin' && !notice && !error
@@ -162,7 +167,7 @@ export default function LoginScreen() {
                 '1. Call the fleet office and ask them to reset your password.\n2. Come back here and tap "My password was reset".\n3. Enter your email and set a new password.',
                 '1. फ्लीट ऑफिस को कॉल करके पासवर्ड रीसेट करने को कहें।\n2. यहां वापस आकर "मेरा पासवर्ड रीसेट हो गया" दबाएं।\n3. अपना ईमेल डालकर नया पासवर्ड बनाएं।'
               )}</Text>
-              <Button icon="phone-call" title={tx('Call the fleet office', 'फ्लीट ऑफिस को कॉल करें')} onPress={() => callPhone(HUB_PHONE)} />
+              <Button icon="call" title={tx('Call the fleet office', 'फ्लीट ऑफिस को कॉल करें')} onPress={() => callPhone(HUB_PHONE)} />
               <Button style={{ marginTop: space.md }} variant="outline" title={tx('My password was reset', 'मेरा पासवर्ड रीसेट हो गया')} onPress={() => open('find')} />
               <Link title={tx('Back to sign in', 'साइन इन पर वापस जाएं')} onPress={() => open('signin')} />
             </>
@@ -173,17 +178,21 @@ export default function LoginScreen() {
   );
 }
 
+const PHOTO_HEIGHT = 420;
+
 const s = StyleSheet.create({
-  page: { flex: 1, backgroundColor: colors.card },
-  content: { flexGrow: 1, paddingHorizontal: space.xl, width: '100%', maxWidth: 480, alignSelf: 'center' },
-  lang: { alignSelf: 'flex-end', minHeight: 40, justifyContent: 'center', paddingHorizontal: space.lg, borderRadius: radius.pill, borderWidth: 1, borderColor: colors.border },
-  langText: { fontSize: 14, fontWeight: '600', color: colors.ink },
-  form: { flex: 1, justifyContent: 'center', paddingVertical: space.xl },
-  logo: { width: 190, height: 64, marginLeft: -16, marginBottom: space.xl * 1.5 },
+  page: { flex: 1, backgroundColor: colors.night },
+  photo: { position: 'absolute', top: 0, left: 0, right: 0, width: '100%', height: PHOTO_HEIGHT },
+  content: { flexGrow: 1, width: '100%', maxWidth: 520, alignSelf: 'center', justifyContent: 'space-between' },
+  top: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', paddingHorizontal: space.xl, minHeight: 300 },
+  logo: { width: 172, height: 48 },
+  lang: { minHeight: 40, justifyContent: 'center', paddingHorizontal: space.lg, borderRadius: radius.md, borderWidth: 1, borderColor: 'rgba(255,255,255,0.4)', backgroundColor: 'rgba(6,18,39,0.4)' },
+  langText: { ...centred, fontFamily: font.medium, fontSize: 16, lineHeight: 22, color: colors.onNavy },
+  form: { flexGrow: 1, backgroundColor: colors.card, borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: space.xl, paddingTop: 28 },
   title: type.title,
-  subtitle: { ...type.body, marginTop: space.xs, marginBottom: space.xl },
-  notice: { marginBottom: space.md },
-  link: { minHeight: 44, justifyContent: 'center', alignItems: 'center' },
-  linkText: { color: colors.blue, fontWeight: '600', fontSize: 14 },
-  steps: { ...type.body, lineHeight: 24, marginBottom: space.lg }
+  subtitle: { ...type.body, marginBottom: 20 },
+  notice: { marginBottom: space.lg },
+  link: { minHeight: 48, justifyContent: 'center', alignItems: 'center' },
+  linkText: { fontFamily: font.semibold, fontSize: 16, lineHeight: 22, color: colors.blue },
+  steps: { ...type.body, lineHeight: 26, marginBottom: space.lg }
 });

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Image, Linking, StyleSheet, Text, View } from 'react-native';
-import { Button, Card, Empty, Icon, ListItem, Loading, Notice, Pill, Plate, Row, Screen, Sheet } from '../components/ui';
+import { Button, Card, Chips, Empty, Icon, ListItem, Loading, Notice, Pill, Row, Screen, Sheet, confirmAction } from '../components/ui';
 import { SERVER_URL } from '../config';
 import { useDriver } from '../context/DriverContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -40,8 +40,8 @@ const dateText = value => (/^\d{4}-\d{2}-\d{2}/.test(value || '') ? formatShortD
 const withCountryCode = phone => (String(phone).trim().startsWith('+') ? phone : `+91 ${phone}`);
 
 export default function ProfileScreen() {
-  const { driver } = useDriver();
-  const { t, tx } = useLanguage();
+  const { driver, signOut } = useDriver();
+  const { lang, setLang, t, tx } = useLanguage();
   const [documents, setDocuments] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -50,8 +50,6 @@ export default function ProfileScreen() {
   const [openError, setOpenError] = useState('');
 
   const kyc = driver.kyc || {};
-  const vehicle = driver.vehicle || {};
-  const deal = driver.deal || {};
 
   const loadDocuments = useCallback(async () => {
     if (!driver.id) {
@@ -121,22 +119,12 @@ export default function ProfileScreen() {
   const alert = licenceAlert();
 
   const personal = [
-    [tx('Name', 'नाम'), driver.name],
-    [tx('Driver ID', 'ड्राइवर ID'), driver.id],
-    [tx('Mobile', 'मोबाइल'), driver.phone ? withCountryCode(driver.phone) : ''],
     [tx('Other mobile', 'दूसरा मोबाइल'), driver.altPhone],
     [tx('Email', 'ईमेल'), driver.email],
     [tx('Date of birth', 'जन्म तारीख'), dateText(kyc.dob)],
     [tx('Father / Spouse', 'पिता / पति / पत्नी'), kyc.fatherName],
     [tx('Address', 'पता'), kyc.address]
-  ];
-
-  const vehicleValue = vehicle.registration ? (
-    <View style={s.vehicle}>
-      <View><Plate number={vehicle.registration} /></View>
-      {vehicle.model ? <Text style={[type.small, s.alignRight]}>{vehicle.model}</Text> : null}
-    </View>
-  ) : t('unassigned');
+  ].filter(([, value]) => value);
 
   const kycRows = [
     [tx('Licence number', 'लाइसेंस नंबर'), kyc.drivingLicence],
@@ -144,10 +132,17 @@ export default function ProfileScreen() {
     [tx('Aadhaar number', 'आधार नंबर'), kyc.aadhaar],
     [tx('PAN number', 'पैन नंबर'), kyc.panCard],
     [tx('Police verification', 'पुलिस सत्यापन'), kyc.policeVerification],
-    [tx('KYC status', 'KYC स्थिति'), kyc.status],
-    [t('vehicleLabel'), vehicleValue],
-    [tx('Lease plan', 'लीज़ प्लान'), deal.type ? [deal.type, deal.rate].filter(Boolean).join(' · ') : tx('No active plan', 'कोई चालू प्लान नहीं')]
-  ];
+    [tx('KYC status', 'KYC स्थिति'), kyc.status]
+  ].filter(([, value]) => value);
+
+  const askSignOut = async () => {
+    const yes = await confirmAction(
+      tx('Sign out?', 'लॉग आउट करें?'),
+      tx('You will need your password to sign in again.', 'दोबारा साइन इन करने के लिए पासवर्ड चाहिए होगा।'),
+      { ok: tx('Sign out', 'लॉग आउट'), cancel: tx('Cancel', 'रद्द करें') }
+    );
+    if (yes) signOut();
+  };
 
   const rows = items => items.map(([label, value], index) => (
     <Row key={label} label={label} value={value} last={index === items.length - 1} />
@@ -163,21 +158,21 @@ export default function ProfileScreen() {
             <Text style={s.name}>{driver.name || t('profile')}</Text>
             {driver.phone ? <Text style={s.heroText}>{withCountryCode(driver.phone)}</Text> : null}
             {driver.id ? <Text style={s.heroText}>{tx('Driver ID', 'ड्राइवर ID')}: {driver.id}</Text> : null}
-            {driver.status ? <Pill text={driver.status} tone={driver.status === 'On Duty' ? 'green' : 'gray'} /> : null}
+            {driver.status ? <Pill onNavy text={driver.status} tone={driver.status === 'On Duty' ? 'green' : 'gray'} /> : null}
           </View>
         </View>
       }
     >
       {alert ? <Notice tone={alert.tone} text={alert.text} /> : null}
 
-      <Card title={tx('Your details', 'आपकी जानकारी')}>{rows(personal)}</Card>
-      <Card title={tx('Licence, KYC and vehicle', 'लाइसेंस, KYC और वाहन')}>{rows(kycRows)}</Card>
+      {personal.length ? <Card title={tx('Your details', 'आपकी जानकारी')}>{rows(personal)}</Card> : null}
+      {kycRows.length ? <Card title={tx('Licence and KYC', 'लाइसेंस और KYC')}>{rows(kycRows)}</Card> : null}
 
-      <Card title={`${tx('Your documents', 'आपके दस्तावेज़')} (${docs.length})`}>
+      <Card title={tx('Documents', 'दस्तावेज़')}>
         {loadError ? (
           <View style={s.error}>
             <Notice tone="red" text={loadError} />
-            <Button title={tx('Try again', 'फिर कोशिश करें')} icon="refresh-cw" variant="outline" onPress={loadDocuments} loading={loading} />
+            <Button title={tx('Try again', 'फिर कोशिश करें')} icon="refresh" variant="outline" onPress={loadDocuments} loading={loading} />
           </View>
         ) : null}
         {openError ? <Notice tone="amber" text={openError} /> : null}
@@ -192,7 +187,7 @@ export default function ProfileScreen() {
           return (
             <ListItem
               key={doc.id || index}
-              icon={hasFile && isImageDoc(doc) ? 'image' : 'file-text'}
+              icon={hasFile && isImageDoc(doc) ? 'image-outline' : 'document-text-outline'}
               tone={hasFile ? 'blue' : 'gray'}
               title={docLabel(doc)}
               subtitle={[name, uploaded, hasFile ? '' : tx('No file uploaded', 'कोई फ़ाइल नहीं')].filter(Boolean).join('\n')}
@@ -200,7 +195,7 @@ export default function ProfileScreen() {
               right={
                 <View style={s.docRight}>
                   {isDocPending(doc) ? <Pill text={tx('Pending', 'बाकी')} tone="amber" /> : null}
-                  {hasFile ? <Icon name="eye" color={colors.blue} /> : null}
+                  {hasFile ? <Icon name="eye-outline" color={colors.blue} /> : null}
                 </View>
               }
               last={index === docs.length - 1}
@@ -208,6 +203,12 @@ export default function ProfileScreen() {
           );
         })}
       </Card>
+
+      <Card title={t('languageLabel')}>
+        <Chips value={lang} onChange={setLang} options={[{ value: 'en', label: 'English' }, { value: 'hi', label: 'हिंदी' }]} />
+      </Card>
+      <Button title={tx('Sign out', 'लॉग आउट')} icon="log-out-outline" variant="outline" onPress={askSignOut} />
+      <Text style={s.copyright}>© {new Date().getFullYear()} Sikhar Fleet Private Limited</Text>
 
       <Sheet visible={Boolean(preview)} title={preview ? docLabel(preview) : ''} onClose={() => setPreview(null)}>
         {previewFailed ? (
@@ -227,15 +228,14 @@ export default function ProfileScreen() {
 }
 
 const s = StyleSheet.create({
-  header: { flexDirection: 'row', alignItems: 'center', gap: space.lg },
+  header: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   headerText: { flex: 1, gap: space.xs },
-  avatar: { width: 64, height: 64, borderRadius: radius.pill, backgroundColor: colors.onNavy, alignItems: 'center', justifyContent: 'center' },
-  initial: { ...type.title, color: colors.navy },
-  name: { ...type.title, color: colors.onNavy },
-  heroText: { ...type.body, color: colors.onNavySoft },
-  vehicle: { flex: 1, alignItems: 'flex-end', gap: space.xs },
-  alignRight: { textAlign: 'right' },
+  avatar: { width: 48, height: 48, borderRadius: radius.md, backgroundColor: colors.blue, alignItems: 'center', justifyContent: 'center' },
+  initial: { top: 2, ...type.heading, color: colors.onNavy },
+  name: { ...type.heading, color: colors.onNavy },
+  heroText: { ...type.small, color: colors.onNavySoft },
   docRight: { alignItems: 'flex-end', gap: space.sm },
   error: { gap: space.md },
-  image: { width: '100%', height: 420 }
+  image: { width: '100%', height: 420 },
+  copyright: { ...type.small, textAlign: 'center' }
 });

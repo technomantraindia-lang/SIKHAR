@@ -1,10 +1,19 @@
 import { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
-import { Card, Chips, Empty, Notice, Pill, Plate, Row, Screen, SectionTitle } from '../components/ui';
+import { Pressable, StyleSheet, Text } from 'react-native';
+import { Card, Icon, Notice, Pill, Row, Screen, SectionTitle } from '../components/ui';
+import VehicleCard from '../components/VehicleCard';
 import { useDriver } from '../context/DriverContext';
 import { useLanguage } from '../context/LanguageContext';
-import { colors, space, type } from '../theme';
+import { centred, colors, space, type } from '../theme';
 import { cleanText, formatInr, formatShortDate } from '../utils/driverPortalUtils';
+
+const CHECKS = [
+  { key: 'tyres', en: 'Tyres and air pressure', hi: 'टायर और हवा' },
+  { key: 'brakes', en: 'Brakes and handbrake', hi: 'ब्रेक और हैंडब्रेक' },
+  { key: 'lights', en: 'Headlights and indicators', hi: 'हेडलाइट और इंडिकेटर' },
+  { key: 'battery', en: 'Battery / CNG level', hi: 'बैटरी / CNG लेवल' },
+  { key: 'cleanliness', en: 'Clean cabin', hi: 'साफ़ केबिन' }
+];
 
 const STATUS_TONE = {
   ongoing: 'green',
@@ -29,7 +38,6 @@ const RANK = { ongoing: 0, pending: 1, completed: 2, other: 2 };
 export default function LeasesScreen() {
   const { driver, summary } = useDriver();
   const { t, tx } = useLanguage();
-  const [filter, setFilter] = useState('all');
 
   const statusLabel = status => ({
     ongoing: tx('Ongoing', 'चालू'),
@@ -83,7 +91,6 @@ export default function LeasesScreen() {
     RANK[leaseStatus(a?.status).key] - RANK[leaseStatus(b?.status).key]
     || String(b?.startDate || '').localeCompare(String(a?.startDate || '')));
   const byKey = key => leases.filter(lease => leaseStatus(lease.status).key === key);
-  const shown = filter === 'all' ? leases : byKey(filter);
 
   const currentLease = byKey('ongoing')[0] || byKey('pending')[0]
     || (summary?.activeLease && leaseStatus(summary.activeLease.status).key !== 'completed' ? summary.activeLease : null);
@@ -95,110 +102,96 @@ export default function LeasesScreen() {
       type: currentLease.vehicleType || regular.type || active.type
     }
     : hasRegular ? regular : isTodayChanged ? active : regular;
-  const fuel = active.type || currentLease?.vehicleType;
-  const approvedLeaves = summary?.approvedLeaveDates?.length || 0;
-
-  const vehicleTitle = currentLease || hasRegular
-    ? t('currentAssignedVehicle')
-    : isTodayChanged ? t('replacementVehicleAssigned') : t('vehicleLabel');
-  const vehicleSubtitle = [
-    driver.city ? `${tx('Hub', 'हब')}: ${driver.city}` : '',
-    currentLease
-      ? [currentLease.leaseNumber, currentLease.dealType].filter(Boolean).join(' · ')
-      : hasRegular ? tx('Given to you directly', 'सीधे आपको दी गई')
-        : isTodayChanged ? tx('Temporary change', 'कुछ समय के लिए बदली')
-          : tx('No vehicle given yet', 'अभी कोई गाड़ी नहीं मिली')
-  ].filter(Boolean).join(' · ');
-  const vehiclePill = currentLease
-    ? { text: statusLabel(currentLease.status), tone: STATUS_TONE[leaseStatus(currentLease.status).kind] }
-    : hasRegular ? { text: cleanText(driver.status || tx('Assigned', 'आवंटित')), tone: 'green' }
-      : isTodayChanged ? { text: tx('Replacement', 'बदली गाड़ी'), tone: 'green' }
-        : { text: t('unassigned'), tone: 'gray' };
-
-  const filters = [
-    { value: 'all', label: `${tx('All', 'सभी')} (${leases.length})` },
-    { value: 'ongoing', label: `${tx('Ongoing', 'चालू')} (${byKey('ongoing').length})` },
-    { value: 'completed', label: `${tx('Completed', 'पूरी')} (${byKey('completed').length})` },
-    { value: 'pending', label: `${tx('Pending', 'लंबित')} (${byKey('pending').length})` }
-  ];
-
-  const emptyText = !summary && !leases.length
-    ? tx('Leases not loaded yet. Pull down to refresh.', 'लीज़ अभी लोड नहीं हुई। नीचे खींचकर रिफ़्रेश करें।')
-    : tx('No lease found here.', 'यहाँ कोई लीज़ नहीं है।');
-
-  const hasPlate = Boolean(primary.registration && primary.registration !== 'Unassigned');
-  const hero = (
-    <View style={s.hero}>
-      <Text style={[type.small, s.heroSoft]}>{vehicleTitle}</Text>
-      {hasPlate
-        ? <Plate number={primary.registration} large />
-        : <Text style={[type.heading, s.heroText]}>{tx('No vehicle is assigned to you right now.', 'अभी आपको कोई गाड़ी नहीं दी गई है।')}</Text>}
-      {primary.model ? <Text style={[type.heading, s.heroText]}>{primary.model}</Text> : null}
-      {vehicleSubtitle ? <Text style={[type.small, s.heroSoft]}>{vehicleSubtitle}</Text> : null}
-      <View style={s.pills}>
-        <Pill text={vehiclePill.text} tone={vehiclePill.tone} />
-        {primary.type ? <Pill text={primary.type} /> : null}
-        {approvedLeaves ? <Pill tone="green" text={tx(`${approvedLeaves} approved leave day${approvedLeaves === 1 ? '' : 's'}`, `${approvedLeaves} दिन की छुट्टी मंज़ूर`)} /> : null}
-      </View>
-    </View>
-  );
+  // The car in the driver's hands today comes first; the notice below names the regular one.
+  const car = isTodayChanged ? active : primary;
+  const otherLeases = leases.filter(lease => lease !== currentLease);
 
   return (
-    <Screen hero={hero}>
+    <Screen>
+      <VehicleCard
+        registration={car.registration && car.registration !== 'Unassigned' ? car.registration : ''}
+        model={car.model}
+        caption={[car.type, driver.city ? `${tx('Hub', 'हब')}: ${driver.city}` : ''].filter(Boolean).join(' • ')}
+        emptyText={tx('No vehicle is assigned to you right now.', 'अभी आपको कोई गाड़ी नहीं दी गई है।')}
+        pills={isTodayChanged ? [{ text: tx('Replacement car', 'बदली गाड़ी'), tone: 'amber' }] : []}
+      />
       {isTodayChanged || ticket
         ? <ReplacementNotice todayVehicle={isTodayChanged ? todayVehicle : null} ticket={ticket} regular={regular} />
         : null}
 
-      <Card title={currentLease ? tx('Current lease', 'मौजूदा लीज़') : tx('Lease details', 'लीज़ की जानकारी')}>
-        <Row
-          label={tx('Lease period', 'लीज़ की अवधि')}
-          value={currentLease ? `${formatShortDate(currentLease.startDate)} – ${endText(currentLease)}` : ''}
-        />
-        <Row label={tx('Plan / rate', 'प्लान / किराया')} value={currentLease ? rateText(currentLease) : cleanText(driver.deal?.rate || '')} />
-        <Row
-          label={t('securityDeposit')}
-          value={currentLease ? depositText(currentLease) : cleanText(driver.deal?.deposit || '')}
-          last={!fuel}
-        />
-        {fuel ? <Row label={tx('Fuel type', 'ईंधन')} value={fuel} last /> : null}
+      <TripCheck />
+
+      <Card
+        title={tx('My lease', 'मेरी लीज़')}
+        right={currentLease ? <Pill text={statusLabel(currentLease.status)} tone={STATUS_TONE[leaseStatus(currentLease.status).kind]} /> : null}
+      >
+        {currentLease ? (
+          <>
+            <Row label={tx('Rent', 'किराया')} value={rateText(currentLease)} />
+            <Row label={t('securityDeposit')} value={depositText(currentLease)} />
+            <Row label={t('leaveStartDate')} value={formatShortDate(currentLease.startDate)} />
+            <Row label={t('leaveEndDate')} value={endText(currentLease)} />
+            <Row label={tx('Plan', 'प्लान')} value={currentLease.dealType} />
+            <Row label={tx('Lease number', 'लीज़ नंबर')} value={currentLease.leaseNumber} last />
+          </>
+        ) : driver.deal?.rate || driver.deal?.deposit ? (
+          <>
+            <Row label={tx('Rent', 'किराया')} value={cleanText(driver.deal.rate || '')} />
+            <Row label={t('securityDeposit')} value={cleanText(driver.deal.deposit || '')} last />
+          </>
+        ) : (
+          <Text style={type.body}>
+            {summary ? tx('No active lease.', 'कोई चालू लीज़ नहीं।') : tx('Not loaded yet. Pull down to refresh.', 'अभी लोड नहीं हुआ। नीचे खींचकर रिफ़्रेश करें।')}
+          </Text>
+        )}
       </Card>
 
-      <SectionTitle title={tx('All your leases', 'आपकी सभी लीज़')} />
-      <Chips options={filters} value={filter} onChange={setFilter} />
-
-      {shown.length ? shown.map((lease, index) => {
-        const { key, kind } = leaseStatus(lease.status);
-        const vehicle = `${lease.vehicleRegistration || t('unassigned')}${lease.vehicleModel ? ` (${lease.vehicleModel})` : ''}`;
-        const reason = lease.endReason && key === 'completed' ? cleanText(lease.endReason) : '';
-        return (
-          <Card
-            key={lease.id || lease.leaseNumber || index}
-            title={lease.leaseNumber || lease.id}
-            subtitle={lease.dealType}
-            right={<Pill text={statusLabel(lease.status)} tone={STATUS_TONE[kind]} />}
-          >
-            {key === 'completed' ? (
-              <View style={s.past}>
-                <Text style={type.strong}>{vehicle}</Text>
-                <Text style={type.small}>{t('leaveStartDate')}: {formatShortDate(lease.startDate)}</Text>
-                <Text style={type.small}>{t('leaveEndDate')}: {endText(lease)}</Text>
-                <Text style={type.small}>{tx('Rate', 'किराया')}: {rateText(lease)}</Text>
-                <Text style={type.small}>{t('securityDeposit')}: {depositText(lease)}</Text>
-                {reason ? <Text style={type.small}>{tx('Why it ended', 'बंद होने का कारण')}: {reason}</Text> : null}
-              </View>
-            ) : (
-              <>
-                <Row label={t('vehicleLabel')} value={vehicle} />
-                <Row label={t('leaveStartDate')} value={formatShortDate(lease.startDate)} />
-                <Row label={t('leaveEndDate')} value={endText(lease)} />
-                <Row label={tx('Rate', 'किराया')} value={rateText(lease)} />
-                <Row label={t('securityDeposit')} value={depositText(lease)} last />
-              </>
-            )}
-          </Card>
-        );
-      }) : <Empty text={emptyText} />}
+      {otherLeases.length ? <SectionTitle title={tx('Other leases', 'दूसरी लीज़')} /> : null}
+      {otherLeases.map((lease, index) => (
+        <Card
+          key={lease.id || lease.leaseNumber || index}
+          title={lease.vehicleRegistration || t('unassigned')}
+          subtitle={lease.vehicleModel}
+          right={<Pill text={statusLabel(lease.status)} tone={STATUS_TONE[leaseStatus(lease.status).kind]} />}
+        >
+          <Row label={tx('Dates', 'तारीख')} value={`${formatShortDate(lease.startDate)} – ${endText(lease)}`} />
+          <Row label={tx('Rent', 'किराया')} value={rateText(lease)} />
+          <Row label={t('securityDeposit')} value={depositText(lease)} />
+          <Row label={tx('Plan', 'प्लान')} value={lease.dealType} />
+          <Row label={tx('Lease number', 'लीज़ नंबर')} value={lease.leaseNumber || lease.id} last={!lease.endReason} />
+          {lease.endReason ? <Row label={tx('Why it ended', 'बंद होने का कारण')} value={cleanText(lease.endReason)} last /> : null}
+        </Card>
+      ))}
     </Screen>
+  );
+}
+
+/** Pre-trip check. Kept on the phone only, until the app is closed. */
+function TripCheck() {
+  const { tx } = useLanguage();
+  const [done, setDone] = useState({});
+  const count = CHECKS.filter(item => done[item.key]).length;
+  return (
+    <Card
+      title={tx('Check before trip', 'ट्रिप से पहले जाँचें')}
+      right={<Text style={[type.strong, count === CHECKS.length && { color: colors.green }]}>{count}/{CHECKS.length}</Text>}
+    >
+      {CHECKS.map(item => {
+        const checked = Boolean(done[item.key]);
+        return (
+          <Pressable
+            key={item.key}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked }}
+            onPress={() => setDone(previous => ({ ...previous, [item.key]: !previous[item.key] }))}
+            style={s.check}
+          >
+            <Icon name={checked ? 'checkbox' : 'square-outline'} size={24} color={checked ? colors.green : colors.muted} />
+            <Text style={s.checkText}>{tx(item.en, item.hi)}</Text>
+          </Pressable>
+        );
+      })}
+    </Card>
   );
 }
 
@@ -221,7 +214,6 @@ function ReplacementNotice({ todayVehicle, ticket, regular }) {
   const original = todayVehicle.originalVehicle?.registration || regular.registration || '';
   const returnDate = todayVehicle.expectedReturnDate || state?.expectedReturnDate;
   const text = [
-    `${tx('Replacement vehicle', 'बदली गाड़ी')}: ${todayVehicle.registration}${todayVehicle.model ? ` (${todayVehicle.model})` : ''}`,
     original ? `${tx('Your regular vehicle', 'आपकी पुरानी गाड़ी')}: ${original}` : '',
     returnDate ? `${tx('In maintenance till', 'मरम्मत में')}: ${formatShortDate(returnDate)}` : '',
     todayVehicle.durationDays
@@ -233,9 +225,6 @@ function ReplacementNotice({ todayVehicle, ticket, regular }) {
 }
 
 const s = StyleSheet.create({
-  hero: { gap: space.sm },
-  heroText: { color: colors.onNavy },
-  heroSoft: { color: colors.onNavySoft },
-  pills: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, marginTop: space.xs },
-  past: { gap: space.xs }
+  check: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 46 },
+  checkText: { ...type.strong, ...centred, flex: 1 }
 });

@@ -3,6 +3,7 @@ export const cleanText = (value = '') =>
     .replaceAll('â‚¹', '₹')
     .replaceAll('âˆ’', '−')
     .replaceAll('Â·', '·')
+    .replaceAll(' · ', ' • ')
     .replaceAll('â€¢', '•')
     .replace(/Escrow Security Deposit/gi, 'Security Deposit')
     .replace(/Escrow Deposit/gi, 'Security Deposit')

@@ -80,7 +80,7 @@ export default function PaymentSheet({ invoice, onClose }) {
       />
       <Button
         title={`${tx('Demo pay', 'डेमो भुगतान करें')} ${formatInr(due, { decimals: 2 })}`}
-        icon="credit-card"
+        icon="card-outline"
         loading={busy}
         disabled={due <= 0}
         onPress={pay}

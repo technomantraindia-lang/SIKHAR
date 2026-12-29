@@ -13,7 +13,7 @@
     "android": {
       "package": "com.sikharfleet.driver",
       "adaptiveIcon": {
-        "backgroundColor": "#0d2140",
+        "backgroundColor": "#061227",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       }
@@ -26,7 +26,15 @@
       "@react-native-community/datetimepicker",
       "expo-sharing",
       "expo-status-bar",
-      "expo-font"
+      "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#061227",
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 240
+        }
+      ]
     ],
     "extra": {
       "eas": {

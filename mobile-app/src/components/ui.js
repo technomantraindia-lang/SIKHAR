@@ -3,11 +3,11 @@ import {
   ActivityIndicator, Alert, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, RefreshControl,
   ScrollView, StyleSheet, Text, TextInput, View
 } from 'react-native';
-import Feather from '@expo/vector-icons/Feather';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDriver } from '../context/DriverContext';
-import { colors, radius, space, type } from '../theme';
+import { centred, colors, font, onNavyTones, radius, space, type } from '../theme';
 import { formatShortDate } from '../utils/driverPortalUtils';
 
 const TONES = {
@@ -15,10 +15,10 @@ const TONES = {
   green: [colors.greenTint, colors.green],
   amber: [colors.amberTint, colors.amber],
   red: [colors.redTint, colors.red],
-  gray: ['#edf1f6', colors.inkSoft]
+  gray: [colors.bg, colors.inkSoft]
 };
 
-export const Icon = ({ name, size = 18, color = colors.inkSoft }) => <Feather name={name} size={size} color={color} />;
+export const Icon = ({ name, size = 20, color = colors.inkSoft }) => <Ionicons name={name} size={size} color={color} />;
 
 /**
  * Scrolling page. Pulling down refreshes the driver data; `onRefresh` can load more on top of that.
@@ -67,20 +67,25 @@ export const SectionTitle = ({ title, right }) => (
   <View style={s.section}><Text style={[type.heading, s.flex]} accessibilityRole="header">{title}</Text>{right}</View>
 );
 
-export function IconBadge({ name, tone = 'blue' }) {
-  const [bg, fg] = TONES[tone];
-  return <View style={[s.badge, { backgroundColor: bg }]}><Icon name={name} color={fg} /></View>;
-}
+/** Leading icon of a list line. */
+const LeadIcon = ({ name, tone = 'gray' }) => (
+  <View style={s.lead}><Icon name={name} size={22} color={tone === 'gray' ? colors.ink : TONES[tone][1]} /></View>
+);
 
-export function Pill({ text, tone = 'gray' }) {
-  const [bg, fg] = TONES[tone];
-  return <View style={[s.pill, { backgroundColor: bg }]}><Text style={[s.pillText, { color: fg }]}>{text}</Text></View>;
+/** Status: a coloured dot and a word. Set `onNavy` inside a hero. */
+export function Pill({ text, tone = 'gray', onNavy }) {
+  const color = onNavy ? onNavyTones[tone] : TONES[tone][1];
+  return (
+    <View style={s.pill}>
+      <View style={[s.dot, { backgroundColor: color }]} /><Text style={[s.pillText, { color: onNavy ? colors.onNavy : color }]}>{text}</Text>
+    </View>
+  );
 }
 
 /** Vehicle registration drawn like the car's own yellow commercial number plate. */
 export const Plate = ({ number, large }) => (
   <View style={[s.plate, large && s.plateLarge]} accessible accessibilityLabel={number}>
-    <Text style={[s.plateText, large && { fontSize: 24 }]} numberOfLines={1}>{number}</Text>
+    <Text style={[s.plateText, large && s.plateTextLarge]} numberOfLines={1}>{number}</Text>
   </View>
 );
 
@@ -91,19 +96,27 @@ export const TextButton = ({ title, onPress, color = colors.blue }) => (
   </Pressable>
 );
 
-/** Round icon with a label below. Place several in <ActionRow>. */
-export const Action = ({ icon, label, tone = 'blue', onPress }) => (
-  <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [s.action, pressed && { opacity: 0.6 }]}>
-    <View style={[s.actionIcon, { backgroundColor: TONES[tone][0] }]}><Icon name={icon} size={21} color={TONES[tone][1]} /></View>
-    <Text style={s.actionLabel} numberOfLines={2}>{label}</Text>
+/** Big menu button: icon, page name and one line of information. <Menu> lays them out two per row. */
+export const MenuTile = ({ icon, label, info, tone = 'gray', onPress }) => (
+  <Pressable
+    accessibilityRole="button"
+    accessibilityLabel={[label, info].filter(Boolean).join(', ')}
+    onPress={onPress}
+    style={({ pressed }) => [s.tile, pressed && { backgroundColor: colors.blueTint }]}
+  >
+    <Icon name={icon} size={28} color={colors.blue} />
+    <View>
+      <Text style={type.heading}>{label}</Text>
+      <Text style={[type.small, tone !== 'gray' && { color: TONES[tone][1] }]} numberOfLines={2}>{info}</Text>
+    </View>
   </Pressable>
 );
-export const ActionRow = ({ children }) => <View style={[s.card, s.actions]}>{children}</View>;
+export const Menu = ({ children }) => <View style={s.menu}>{children}</View>;
 
-/** variant: 'primary' | 'outline' | 'danger' */
-export function Button({ title, onPress, icon, variant = 'primary', loading, disabled, style }) {
+/** variant: 'primary' | 'outline' | 'danger' | 'light' (white, for navy backgrounds). `small` fits beside text. */
+export function Button({ title, onPress, icon, variant = 'primary', small, loading, disabled, style }) {
   const outline = variant === 'outline';
-  const color = outline ? colors.ink : '#fff';
+  const color = outline ? colors.ink : variant === 'light' ? colors.navy : '#fff';
   const off = disabled || loading;
   return (
     <Pressable
@@ -112,13 +125,15 @@ export function Button({ title, onPress, icon, variant = 'primary', loading, dis
       accessibilityState={{ disabled: Boolean(off), busy: Boolean(loading) }}
       disabled={off}
       onPress={onPress}
+      hitSlop={small ? 6 : undefined}
       style={({ pressed }) => [
-        s.button, outline && s.buttonOutline, variant === 'danger' && { backgroundColor: colors.red },
-        (pressed || off) && { opacity: 0.6 }, style
+        s.button, small && s.buttonSmall, outline && s.buttonOutline,
+        variant === 'danger' && { backgroundColor: colors.red }, variant === 'light' && { backgroundColor: '#fff' },
+        pressed && { opacity: 0.8 }, off && { opacity: 0.5 }, style
       ]}
     >
       {loading ? <ActivityIndicator color={color} /> : icon ? <Icon name={icon} color={outline ? colors.blue : color} /> : null}
-      <Text style={[s.buttonText, { color }]}>{title}</Text>
+      <Text style={[s.buttonText, small && s.buttonTextSmall, { color }]}>{title}</Text>
     </Pressable>
   );
 }
@@ -140,8 +155,9 @@ export function StatCard({ label, value, hint, valueColor = colors.ink, onPress 
 }
 export const StatGrid = ({ children }) => <View style={s.grid}>{children}</View>;
 
-/** Money line: optional icon, title and details on the left, amount and a note on the right. */
-export function MoneyRow({ icon, tone, title, subtitle, amount, amountColor = colors.ink, note, noteColor = colors.muted, onPress, last }) {
+/** Money line: optional icon, title and details on the left, amount and a note on the right.
+ * `right` replaces the chevron shown on tappable lines. */
+export function MoneyRow({ icon, tone, title, subtitle, amount, amountColor = colors.ink, note, noteColor = colors.muted, right, onPress, last }) {
   return (
     <Pressable
       accessibilityRole={onPress ? 'button' : undefined}
@@ -149,7 +165,7 @@ export function MoneyRow({ icon, tone, title, subtitle, amount, amountColor = co
       onPress={onPress}
       style={({ pressed }) => [s.item, last && s.last, pressed && { opacity: 0.6 }]}
     >
-      {icon ? <IconBadge name={icon} tone={tone} /> : null}
+      {icon ? <LeadIcon name={icon} tone={tone} /> : null}
       <View style={s.flex}>
         <Text style={type.strong}>{title}</Text>
         {subtitle ? <Text style={type.small}>{subtitle}</Text> : null}
@@ -158,6 +174,7 @@ export function MoneyRow({ icon, tone, title, subtitle, amount, amountColor = co
         <Text style={[type.amount, { color: amountColor }]}>{amount}</Text>
         {note ? <Text style={[type.small, { color: noteColor }]}>{note}</Text> : null}
       </View>
+      {right || (onPress ? <Icon name="chevron-forward" size={18} color={colors.faint} /> : null)}
     </Pressable>
   );
 }
@@ -184,12 +201,12 @@ export function ListItem({ icon, tone, title, subtitle, right, onPress, last }) 
       onPress={onPress}
       style={({ pressed }) => [s.item, last && s.last, pressed && { opacity: 0.6 }]}
     >
-      {icon ? <IconBadge name={icon} tone={tone} /> : null}
+      {icon ? <LeadIcon name={icon} tone={tone} /> : null}
       <View style={s.flex}>
         <Text style={type.strong}>{title}</Text>
         {subtitle ? <Text style={type.small}>{subtitle}</Text> : null}
       </View>
-      {right || (onPress ? <Icon name="chevron-right" color={colors.faint} /> : null)}
+      {right || (onPress ? <Icon name="chevron-forward" size={18} color={colors.faint} /> : null)}
     </Pressable>
   );
 }
@@ -198,13 +215,13 @@ export function Notice({ text, tone = 'blue' }) {
   const [bg, fg] = TONES[tone];
   return (
     <View accessibilityLiveRegion="polite" style={[s.notice, { backgroundColor: bg }]}>
-      <Icon name={tone === 'green' ? 'check-circle' : 'info'} color={fg} />
+      <Icon name={tone === 'green' ? 'checkmark-circle' : tone === 'blue' ? 'information-circle' : 'alert-circle'} color={fg} />
       <Text style={[s.noticeText, { color: fg }]}>{text}</Text>
     </View>
   );
 }
 
-export const Empty = ({ text, icon = 'inbox' }) => (
+export const Empty = ({ text, icon = 'file-tray-outline' }) => (
   <View style={s.empty}><Icon name={icon} size={26} color={colors.faint} /><Text style={s.emptyText}>{text}</Text></View>
 );
 
@@ -229,7 +246,7 @@ export function Field({ label, hint, secure, style, ...input }) {
         />
         {secure ? (
           <Pressable accessibilityRole="button" accessibilityLabel={hidden ? 'Show password' : 'Hide password'} onPress={() => setHidden(!hidden)} hitSlop={8} style={s.eye}>
-            <Icon name={hidden ? 'eye' : 'eye-off'} />
+            <Icon name={hidden ? 'eye-outline' : 'eye-off-outline'} />
           </Pressable>
         ) : null}
       </View>
@@ -238,7 +255,29 @@ export function Field({ label, hint, secure, style, ...input }) {
   );
 }
 
-/** Row of choices. options: [{ value, label }]. Used for filters and short pick lists. */
+/** Underlined tabs that filter a list. options: [{ value, label }]. */
+export function FilterTabs({ options, value, onChange }) {
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.tabs} contentContainerStyle={s.tabsContent}>
+      {options.map(option => {
+        const active = option.value === value;
+        return (
+          <Pressable
+            key={option.value}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+            onPress={() => onChange(option.value)}
+            style={[s.tab, active && s.tabActive]}
+          >
+            <Text style={[s.tabText, active && s.tabTextActive]}>{option.label}</Text>
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  );
+}
+
+/** Pick one of a few choices in a form. options: [{ value, label }]. */
 export function Chips({ label, options, value, onChange }) {
   return (
     <View style={label ? s.field : null}>
@@ -274,8 +313,8 @@ export function DateField({ label, value, onChange, min }) {
     <View style={s.field}>
       <Text style={s.label}>{label}</Text>
       <Pressable accessibilityRole="button" accessibilityLabel={`${label} ${value}`} onPress={() => setOpen(!open)} style={[s.input, s.date]}>
-        <Text style={{ fontSize: 16, color: colors.ink }}>{formatShortDate(value)}</Text>
-        <Icon name="calendar" />
+        <Text style={type.strong}>{formatShortDate(value)}</Text>
+        <Icon name="calendar-outline" />
       </Pressable>
       {open ? (
         <DateTimePicker
@@ -304,7 +343,7 @@ export function Sheet({ visible, title, onClose, children }) {
           <View style={s.grab} />
           <View style={s.sheetHead}>
             <Text style={[type.heading, s.flex]}>{title}</Text>
-            <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} hitSlop={12}><Icon name="x" size={22} /></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} hitSlop={12}><Icon name="close" size={24} /></Pressable>
           </View>
           <ScrollView keyboardShouldPersistTaps="handled">{children}</ScrollView>
         </View>
@@ -332,52 +371,60 @@ const s = StyleSheet.create({
   last: { borderBottomWidth: 0 },
   screen: { flex: 1, backgroundColor: colors.bg },
   screenContent: { paddingBottom: space.xl * 2 },
-  hero: { backgroundColor: colors.navy, paddingHorizontal: space.lg, paddingTop: space.sm, paddingBottom: space.xl },
-  content: { padding: space.lg, gap: space.md },
-  card: { backgroundColor: colors.card, borderRadius: radius.lg, padding: space.lg },
-  cardHead: { flexDirection: 'row', alignItems: 'center', gap: space.md, marginBottom: space.md },
-  section: { flexDirection: 'row', alignItems: 'center', gap: space.md, marginTop: space.md, paddingHorizontal: space.xs },
-  badge: { width: 38, height: 38, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
-  pill: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill, alignSelf: 'flex-start' },
-  pillText: { fontSize: 12, fontWeight: '600' },
-  plate: { alignSelf: 'flex-start', backgroundColor: colors.plate, borderRadius: 6, borderWidth: 1.5, borderColor: colors.ink, paddingHorizontal: 10, paddingVertical: 3 },
-  plateLarge: { borderRadius: radius.sm, borderWidth: 2, paddingHorizontal: space.lg, paddingVertical: 6 },
-  plateText: { fontSize: 15, fontWeight: '700', letterSpacing: 1.2, color: colors.ink },
-  textButton: { fontSize: 14, fontWeight: '600' },
-  actions: { flexDirection: 'row', paddingHorizontal: space.sm },
-  action: { flex: 1, alignItems: 'center', gap: space.sm },
-  actionIcon: { width: 48, height: 48, borderRadius: radius.pill, alignItems: 'center', justifyContent: 'center' },
-  actionLabel: { fontSize: 12, lineHeight: 16, fontWeight: '600', color: colors.inkSoft, textAlign: 'center' },
-  button: { minHeight: 50, borderRadius: radius.md, backgroundColor: colors.blue, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.sm, paddingHorizontal: space.lg },
+  hero: { backgroundColor: colors.navy, paddingHorizontal: space.lg, paddingTop: space.xs, paddingBottom: 20 },
+  content: { padding: space.lg, gap: space.lg },
+  card: { backgroundColor: colors.card, borderRadius: radius.lg, padding: space.lg, borderWidth: 1, borderColor: colors.line },
+  cardHead: { flexDirection: 'row', alignItems: 'center', gap: space.md, marginBottom: space.sm },
+  section: { flexDirection: 'row', alignItems: 'center', gap: space.md, marginTop: space.sm },
+  lead: { width: 28, alignItems: 'center' },
+  pill: { flexDirection: 'row', alignItems: 'center', gap: 7, alignSelf: 'flex-start' },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  pillText: { ...centred, fontFamily: font.medium, fontSize: 14, lineHeight: 20 },
+  plate: { alignSelf: 'flex-start', backgroundColor: colors.plate, borderRadius: radius.sm, borderWidth: 1.5, borderColor: colors.ink, paddingHorizontal: 10, paddingVertical: 2 },
+  plateLarge: { borderWidth: 2, paddingHorizontal: space.lg, paddingVertical: space.xs },
+  plateText: { ...centred, fontFamily: font.bold, fontSize: 17, lineHeight: 24, letterSpacing: 1.2, color: colors.ink },
+  plateTextLarge: { fontSize: 26, lineHeight: 34 },
+  textButton: { fontFamily: font.semibold, fontSize: 15, lineHeight: 22 },
+  menu: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md },
+  tile: { flexGrow: 1, flexBasis: '45%', minHeight: 124, gap: space.md, padding: space.lg, backgroundColor: colors.card, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line },
+  button: { minHeight: 48, borderRadius: radius.md, backgroundColor: colors.blue, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.sm, paddingHorizontal: space.lg },
+  buttonSmall: { minHeight: 40, paddingHorizontal: 14 },
   buttonOutline: { backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border },
-  buttonText: { fontSize: 15, fontWeight: '600' },
+  buttonText: { ...centred, fontFamily: font.semibold, fontSize: 16, lineHeight: 22 },
+  buttonTextSmall: { fontSize: 15, lineHeight: 22 },
   // The 1px gaps show the grid's own colour as dividing lines.
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 1, backgroundColor: colors.line, borderRadius: radius.lg, overflow: 'hidden' },
-  stat: { flexGrow: 1, flexBasis: '45%', padding: space.lg, backgroundColor: colors.card },
-  statValue: { fontSize: 21, fontWeight: '700', marginVertical: 2, fontVariant: ['tabular-nums'] },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 1, backgroundColor: colors.line, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' },
+  stat: { flexGrow: 1, flexBasis: '45%', paddingHorizontal: space.lg, paddingVertical: space.md, backgroundColor: colors.card },
+  statValue: { fontFamily: font.semibold, fontSize: 19, lineHeight: 27, fontVariant: ['tabular-nums'] },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: space.lg, paddingVertical: 11, borderBottomWidth: 1, borderBottomColor: colors.line },
-  rowLabel: { fontSize: 14, color: colors.muted, flexShrink: 0, maxWidth: '50%' },
-  rowValue: { fontSize: 14, fontWeight: '600', color: colors.ink, flex: 1, textAlign: 'right' },
+  rowLabel: { ...type.small, flexShrink: 0, maxWidth: '50%' },
+  rowValue: { fontFamily: font.medium, fontSize: 15, lineHeight: 21, color: colors.ink, flex: 1, textAlign: 'right' },
   item: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: space.md, minHeight: 60, borderBottomWidth: 1, borderBottomColor: colors.line },
   itemRight: { alignItems: 'flex-end', maxWidth: '45%' },
-  notice: { flexDirection: 'row', gap: space.sm, alignItems: 'center', padding: space.md, borderRadius: radius.md },
-  noticeText: { flex: 1, fontSize: 14, fontWeight: '500', lineHeight: 20 },
+  notice: { flexDirection: 'row', gap: 10, alignItems: 'center', padding: space.md, borderRadius: radius.md },
+  noticeText: { ...centred, flex: 1, fontFamily: font.medium, fontSize: 15, lineHeight: 21 },
   empty: { alignItems: 'center', gap: space.sm, padding: space.xl },
-  emptyText: { color: colors.muted, fontSize: 14, textAlign: 'center' },
-  field: { marginBottom: space.md, gap: 6 },
-  label: { fontSize: 14, fontWeight: '600', color: colors.inkSoft },
+  emptyText: { ...type.small, fontSize: 15, textAlign: 'center' },
+  field: { marginBottom: space.lg, gap: 6 },
+  label: { fontFamily: font.medium, fontSize: 15, lineHeight: 21, color: colors.ink },
   inputWrap: { justifyContent: 'center' },
-  input: { minHeight: 50, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: 14, fontSize: 16, color: colors.ink, backgroundColor: '#fff' },
-  inputFocused: { borderColor: colors.blue },
+  input: { minHeight: 48, borderWidth: 1, borderColor: colors.border, borderRadius: radius.md, paddingHorizontal: 14, fontFamily: font.regular, fontSize: 16, color: colors.ink, backgroundColor: '#fff' },
+  inputFocused: { borderColor: colors.blue, borderWidth: 2, paddingHorizontal: 13 },
   inputMulti: { minHeight: 96, paddingTop: space.md, textAlignVertical: 'top' },
   date: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   eye: { position: 'absolute', right: space.md, padding: 4 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
-  chip: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 14, borderRadius: radius.pill, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.border },
+  chip: { minHeight: 42, justifyContent: 'center', paddingHorizontal: 14, borderRadius: radius.md, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.border },
   chipActive: { backgroundColor: colors.navy, borderColor: colors.navy },
-  chipText: { fontSize: 13, fontWeight: '600', color: colors.inkSoft },
-  sheetBack: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(8,22,43,0.55)' },
-  sheet: { backgroundColor: '#fff', borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingHorizontal: space.lg, paddingTop: space.sm, maxHeight: '90%' },
+  chipText: { ...centred, fontFamily: font.medium, fontSize: 15, lineHeight: 21, color: colors.inkSoft },
+  tabs: { flexGrow: 0, borderBottomWidth: 1, borderBottomColor: colors.border },
+  tabsContent: { gap: space.xl },
+  tab: { minHeight: 44, justifyContent: 'center', borderBottomWidth: 3, borderBottomColor: 'transparent' },
+  tabActive: { borderBottomColor: colors.blue },
+  tabText: { fontFamily: font.medium, fontSize: 15, lineHeight: 22, color: colors.muted },
+  tabTextActive: { fontFamily: font.semibold, color: colors.ink },
+  sheetBack: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(6,18,39,0.6)' },
+  sheet: { backgroundColor: '#fff', borderTopLeftRadius: 20, borderTopRightRadius: 20, paddingHorizontal: 20, paddingTop: space.sm, maxHeight: '90%' },
   grab: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, backgroundColor: colors.border, marginBottom: space.md },
   sheetHead: { flexDirection: 'row', alignItems: 'center', marginBottom: space.md }
 });

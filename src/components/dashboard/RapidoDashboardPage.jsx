@@ -367,6 +367,7 @@ export default function RapidoDashboardPage({ onNavigate, onBackToDashboard }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [modelFilter, setModelFilter] = useState('ALL');
   const [vehicleFilter, setVehicleFilter] = useState('ALL');
+  const [showAllRows, setShowAllRows] = useState(false);
 
   const triggerRefresh = () => {
     setLoading(true);
@@ -1215,11 +1216,44 @@ export default function RapidoDashboardPage({ onNavigate, onBackToDashboard }) {
             </select>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
             <div style={{ fontSize: '12.5px', color: '#64748b', fontWeight: 500 }}>
-              Showing top <strong style={{ color: '#0f172a' }}>{Math.min(5, filteredRows.length)}</strong> of{' '}
-              <strong style={{ color: '#0f172a' }}>{filteredRows.length}</strong> records
+              {showAllRows ? (
+                <>
+                  Showing all <strong style={{ color: '#0f172a' }}>{filteredRows.length}</strong> records
+                </>
+              ) : (
+                <>
+                  Showing top <strong style={{ color: '#0f172a' }}>{Math.min(5, filteredRows.length)}</strong> of{' '}
+                  <strong style={{ color: '#0f172a' }}>{filteredRows.length}</strong> records
+                </>
+              )}
             </div>
+            {filteredRows.length > 5 && (
+              <button
+                type="button"
+                onClick={() => setShowAllRows((prev) => !prev)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '7px 14px',
+                  borderRadius: '8px',
+                  border: showAllRows ? '1px solid #cbd5e1' : '1px solid #1d4ed8',
+                  background: showAllRows ? '#ffffff' : '#1d4ed8',
+                  color: showAllRows ? '#0f172a' : '#ffffff',
+                  fontSize: '12.5px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                <span>
+                  {showAllRows
+                    ? 'Show Top 5 Only'
+                    : `Show All ${filteredRows.length} Drivers`}
+                </span>
+              </button>
+            )}
             {onNavigate && (
               <button
                 type="button"
@@ -1247,7 +1281,7 @@ export default function RapidoDashboardPage({ onNavigate, onBackToDashboard }) {
           </div>
         </div>
 
-        {/* Data Table (Preview top 5 records on dashboard) */}
+        {/* Data Table */}
         <div style={{ overflowX: 'auto' }}>
           {isInactiveTab ? (
             <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '13px' }}>
@@ -1269,7 +1303,7 @@ export default function RapidoDashboardPage({ onNavigate, onBackToDashboard }) {
                     </td>
                   </tr>
                 ) : (
-                  filteredRows.slice(0, 5).map((row, idx) => (
+                  (showAllRows ? filteredRows : filteredRows.slice(0, 5)).map((row, idx) => (
                     <tr key={`${row.registration}-${idx}`} style={{ borderBottom: '1px solid #f1f5f9' }}>
                       <td style={{ padding: '12px 16px', color: '#64748b', fontWeight: 600 }}>{idx + 1}</td>
                       <td style={{ padding: '12px 16px', fontWeight: 700, color: '#0f172a' }}>{row.registration}</td>
@@ -1356,7 +1390,7 @@ export default function RapidoDashboardPage({ onNavigate, onBackToDashboard }) {
                     </td>
                   </tr>
                 ) : (
-                  filteredRows.slice(0, 5).map((row, idx) => {
+                  (showAllRows ? filteredRows : filteredRows.slice(0, 5)).map((row, idx) => {
                     const isLeaseModel = row.businessModel === 'Lease';
                     return (
                       <tr key={row.key || idx} style={{ borderBottom: '1px solid #f1f5f9' }}>
@@ -1487,7 +1521,7 @@ export default function RapidoDashboardPage({ onNavigate, onBackToDashboard }) {
           )}
         </div>
 
-        {filteredRows.length > 5 && onNavigate && (
+        {filteredRows.length > 5 && (
           <div
             style={{
               padding: '12px 18px',
@@ -1501,33 +1535,68 @@ export default function RapidoDashboardPage({ onNavigate, onBackToDashboard }) {
             }}
           >
             <span style={{ fontSize: '12.5px', color: '#64748b' }}>
-              Showing top <strong>5</strong> drivers/vehicles on dashboard ·{' '}
-              <strong>{filteredRows.length - 5}</strong> more available on the dedicated page.
+              {showAllRows ? (
+                <>
+                  Showing all <strong>{filteredRows.length}</strong> drivers/vehicles on this page.
+                </>
+              ) : (
+                <>
+                  Showing top <strong>5</strong> drivers/vehicles on dashboard ·{' '}
+                  <strong>{filteredRows.length - 5}</strong> more records hidden.
+                </>
+              )}
             </span>
-            <button
-              type="button"
-              onClick={() => onNavigate(activeTab === 'cancellations' ? 'trips' : 'rapido-sharing')}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                padding: '7px 14px',
-                borderRadius: '8px',
-                border: '1px solid #1d4ed8',
-                background: '#1d4ed8',
-                color: '#ffffff',
-                fontSize: '12.5px',
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              <span>
-                {activeTab === 'cancellations'
-                  ? `View All ${filteredRows.length} Cancellations in Trips`
-                  : `View All ${filteredRows.length} Records in Rapido Sharing`}
-              </span>
-              <ArrowRight size={14} />
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => setShowAllRows((prev) => !prev)}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '7px 14px',
+                  borderRadius: '8px',
+                  border: '1px solid #1d4ed8',
+                  background: '#1d4ed8',
+                  color: '#ffffff',
+                  fontSize: '12.5px',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                <span>
+                  {showAllRows
+                    ? 'Show Top 5 Only'
+                    : `Show All ${filteredRows.length} Drivers Here`}
+                </span>
+              </button>
+              {onNavigate && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate(activeTab === 'cancellations' ? 'trips' : 'rapido-sharing')}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '7px 14px',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    background: '#ffffff',
+                    color: '#0f172a',
+                    fontSize: '12.5px',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  <span>
+                    {activeTab === 'cancellations'
+                      ? 'Open Trips & Cancellations'
+                      : 'Open Rapido Sharing Page'}
+                  </span>
+                  <ArrowRight size={14} />
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>

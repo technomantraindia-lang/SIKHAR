@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import {
-  Button, Card, Chips, DateField, Empty, Field, Loading, Notice, Pill, Row, Screen, SectionTitle, StatCard, StatGrid
+  Button, Card, Chips, DateField, Empty, Field, FilterTabs, Loading, Notice, Pill, Row, Screen, SectionTitle, StatCard, StatGrid
 } from '../components/ui';
 import { unconfirmedText } from '../components/PaymentSheet';
 import { useDriver } from '../context/DriverContext';
@@ -61,7 +61,6 @@ export default function LeavesScreen() {
 
   const leaves = Array.isArray(summary?.leaves) ? summary.leaves : [];
   const approved = leaves.filter(leave => statusOf(leave) === 'approved');
-  const pendingCount = leaves.filter(leave => statusOf(leave) === 'pending').length;
   const approvedDays = approved.reduce((sum, leave) => sum + Number(leave.daysCount || (leave.dates || []).length || 0), 0);
   const exemptedAmount = approved.reduce(
     (sum, leave) => sum + Number(leave.waivedAmount || Number(leave.dailyRate || dailyRate) * Number(leave.daysCount || 0)),
@@ -130,7 +129,7 @@ export default function LeavesScreen() {
   if (!summary) {
     return (
       <Screen>
-        {error ? <Empty text={tx('Pull down to try again.', 'फिर कोशिश के लिए नीचे खींचें।')} icon="refresh-cw" /> : <Loading />}
+        {error ? <Empty text={tx('Pull down to try again.', 'फिर कोशिश के लिए नीचे खींचें।')} icon="refresh" /> : <Loading />}
       </Screen>
     );
   }
@@ -142,7 +141,10 @@ export default function LeavesScreen() {
       {isFixedLease ? (
         <Card
           title={t('applyForLeave')}
-          subtitle={`${activeLease.leaseNumber || ''} · ${formatShortDate(activeLease.startDate)} – ${formatShortDate(activeLease.endDate)}`}
+          subtitle={tx(
+            `Lease dates: ${formatShortDate(activeLease.startDate)} – ${formatShortDate(activeLease.endDate)}`,
+            `लीज़ की तारीख: ${formatShortDate(activeLease.startDate)} – ${formatShortDate(activeLease.endDate)}`
+          )}
         >
           <View style={sideBySide ? s.dates : null}>
             <View style={sideBySide ? s.date : null}>
@@ -165,7 +167,7 @@ export default function LeavesScreen() {
           ) : null}
           <View style={s.submit}>
             {notice ? <Notice tone={notice.tone} text={notice.text} /> : null}
-            <Button title={tx('Send request', 'अनुरोध भेजें')} icon="send" onPress={submit} loading={submitting} disabled={selectedDays <= 0} />
+            <Button title={tx('Send request', 'अनुरोध भेजें')} icon="paper-plane-outline" onPress={submit} loading={submitting} disabled={selectedDays <= 0} />
           </View>
         </Card>
       ) : (
@@ -188,7 +190,6 @@ export default function LeavesScreen() {
 
       <StatGrid>
         <StatCard label={tx('Approved leave', 'मंज़ूर छुट्टी')} value={dayText(approvedDays)} />
-        <StatCard label={tx('Waiting for approval', 'मंज़ूरी बाकी')} value={pendingCount} />
         <StatCard
           label={tx('Rent not charged', 'बचा हुआ किराया')}
           value={formatInr(exemptedAmount)}
@@ -196,15 +197,16 @@ export default function LeavesScreen() {
         />
       </StatGrid>
 
+      <FilterTabs
+        value={filter}
+        onChange={setFilter}
+        options={[
+          { value: 'all', label: `${tx('All', 'सभी')} (${leaves.length})` },
+          ...Object.keys(STATUSES).map(value => ({ value, label: statusLabel(value) }))
+        ]}
+      />
+
       <Card>
-        <Chips
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { value: 'all', label: `${tx('All', 'सभी')} (${leaves.length})` },
-            ...Object.keys(STATUSES).map(value => ({ value, label: statusLabel(value) }))
-          ]}
-        />
         {shown.length === 0 ? <Empty text={tx('No leave requests here.', 'यहाँ कोई छुट्टी नहीं है।')} /> : null}
         {shown.map((leave, index) => {
           const key = statusOf(leave) || 'pending';
@@ -215,7 +217,7 @@ export default function LeavesScreen() {
           return (
             <View key={leave.id || index} style={[s.leave, index === shown.length - 1 && s.last]}>
               <View style={s.head}>
-                <Text style={s.range}>{range}{leave.daysCount ? ` · ${dayText(leave.daysCount)}` : ''}</Text>
+                <Text style={s.range}>{range}{leave.daysCount ? ` • ${dayText(leave.daysCount)}` : ''}</Text>
                 <Pill text={status ? statusLabel(key) : leave.status} tone={status?.tone || 'amber'} />
               </View>
               {leave.reason ? <Text style={type.body}>{reasonLabel(cleanText(leave.reason))}</Text> : null}

@@ -15,6 +15,18 @@ export function getInvoiceAmounts(inv) {
   return { total, paid, due, isPaid, isPartial: !isPaid && paid > 0 };
 }
 
+/** Everything the driver still owes. Dues without an invoice of their own are returned separately. */
+export function getDues(driver, summary) {
+  const wallet = driver.wallet || {};
+  const unpaid = (summary?.invoices || driver.invoices || []).filter(inv => !getInvoiceAmounts(inv).isPaid);
+  const invoiceDue = unpaid.reduce((sum, inv) => sum + getInvoiceAmounts(inv).due, 0);
+  const leaseDue = Math.max(0, Number(wallet.pendingLeaseDues || wallet.outstandingDues || 0) - invoiceDue);
+  const depositDue = unpaid.some(inv => inv.source === 'escrow-deposit')
+    ? 0
+    : Number(wallet.pendingDepositDues ?? summary?.activeLease?.depositPending ?? 0);
+  return { unpaid, leaseDue, depositDue, total: invoiceDue + leaseDue + depositDue };
+}
+
 export const isRapidoInvoice = inv => inv.source === 'rapido-sharing' || Boolean(inv.rapidoMeta);
 
 export function getGstSplit(inv) {

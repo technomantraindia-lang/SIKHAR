@@ -124,18 +124,17 @@ export default function SupportScreen() {
   ];
 
   const list = tickets || [];
-  const active = list.filter(ticket => !isClosed(ticket) && (ticket.maintenanceState?.active || ticket.swapAssignment?.active));
   const statusLabel = status => (STATUSES[status] ? tx(status, STATUSES[status]) : status);
   const swapDay = swap => tx(`Day ${swap.daysUsed || 1} of ${swap.durationDays || '—'}`, `दिन ${swap.daysUsed || 1} / ${swap.durationDays || '—'}`);
 
   return (
     <Screen onRefresh={loadTickets}>
       <Card title={tx('Emergency calls', 'आपातकालीन कॉल')}>
-        <Button title={tx('Call the hub', 'हब को कॉल करें')} icon="phone-call" variant="danger" onPress={() => callPhone(HUB_PHONE)} style={s.call} />
+        <Button title={tx('Call the hub', 'हब को कॉल करें')} icon="call-outline" variant="danger" onPress={() => callPhone(HUB_PHONE)} style={s.call} />
         {contacts.map((contact, index) => (
           <ListItem
             key={contact.title}
-            icon="phone"
+            icon="call-outline"
             title={contact.title}
             subtitle={contact.phone}
             onPress={() => callPhone(contact.phone)}
@@ -143,37 +142,6 @@ export default function SupportScreen() {
           />
         ))}
       </Card>
-
-      {active.map(ticket => {
-        const maintenance = ticket.maintenanceState?.active ? ticket.maintenanceState : null;
-        const swap = ticket.swapAssignment?.active ? ticket.swapAssignment : null;
-        return (
-          <Card
-            key={ticket.id}
-            title={maintenance
-              ? tx(`${ticket.vehicle} is in the workshop`, `${ticket.vehicle} वर्कशॉप में है`)
-              : tx('Replacement car given', 'बदली गाड़ी दी गई है')}
-            subtitle={ticket.id}
-            right={ticket.status ? <Pill text={statusLabel(ticket.status)} tone="amber" /> : null}
-          >
-            {maintenance ? (
-              <Text style={type.body}>
-                {[
-                  maintenance.severity && `${maintenance.severity} ${tx('maintenance', 'मरम्मत')}`,
-                  maintenance.workshop && `${tx('Workshop', 'वर्कशॉप')}: ${maintenance.workshop}`,
-                  maintenance.estimatedDays && tx(`About ${maintenance.estimatedDays} day(s)`, `लगभग ${maintenance.estimatedDays} दिन`),
-                  maintenance.expectedReturnDate && `${tx('Ready by', 'कब तक')}: ${maintenance.expectedReturnDate}`
-                ].filter(Boolean).join('\n')}
-              </Text>
-            ) : null}
-            {swap ? (
-              <Text style={s.swap}>
-                {tx('Your car now', 'अभी आपकी गाड़ी')}: {swap.vehicleRegistration}{swap.vehicleModel ? ` (${swap.vehicleModel})` : ''} · {swapDay(swap)}
-              </Text>
-            ) : null}
-          </Card>
-        );
-      })}
 
       <Card title={tx('Report a problem', 'समस्या बताएं')}>
         <Field
@@ -193,7 +161,7 @@ export default function SupportScreen() {
         <Field label={t('problemDescLabel')} value={problem} onChangeText={setProblem} multiline />
         <View style={s.submit}>
           {notice ? <Notice tone={notice.tone} text={notice.text} /> : null}
-          <Button title={tx('Send ticket', 'टिकट भेजें')} icon="send" onPress={submit} loading={submitting} />
+          <Button title={tx('Send ticket', 'टिकट भेजें')} icon="paper-plane-outline" onPress={submit} loading={submitting} />
         </View>
       </Card>
 
@@ -201,7 +169,7 @@ export default function SupportScreen() {
         {loadError ? (
           <View style={s.submit}>
             <Notice tone="red" text={loadError} />
-            <Button title={tx('Try again', 'फिर कोशिश करें')} icon="refresh-cw" variant="outline" onPress={loadTickets} loading={loading} />
+            <Button title={tx('Try again', 'फिर कोशिश करें')} icon="refresh" variant="outline" onPress={loadTickets} loading={loading} />
           </View>
         ) : null}
         {loading && !tickets ? <Loading /> : null}
@@ -220,7 +188,7 @@ export default function SupportScreen() {
                   tone={resolved ? 'green' : maintenance ? 'amber' : 'blue'}
                 />
               </View>
-              <Text style={type.small}>{[ticket.id, ticket.vehicle].filter(Boolean).join(' · ')}</Text>
+              <Text style={type.small}>{[ticket.id, ticket.vehicle].filter(Boolean).join(' • ')}</Text>
               {ticket.maintenanceType ? (
                 <Pill text={`${ticket.maintenanceType} ${tx('Maintenance', 'मरम्मत')}`} tone={ticket.maintenanceType === 'Major' ? 'red' : 'blue'} />
               ) : null}
@@ -228,13 +196,19 @@ export default function SupportScreen() {
               {maintenance ? (
                 <Text style={type.body}>
                   {[
-                    maintenance.workshop,
+                    maintenance.severity && maintenance.severity !== ticket.maintenanceType && `${maintenance.severity} ${tx('maintenance', 'मरम्मत')}`,
+                    ticket.status && `${tx('Status', 'स्थिति')}: ${statusLabel(ticket.status)}`,
+                    maintenance.workshop && `${tx('Workshop', 'वर्कशॉप')}: ${maintenance.workshop}`,
                     maintenance.estimatedDays && tx(`About ${maintenance.estimatedDays} day(s)`, `लगभग ${maintenance.estimatedDays} दिन`),
-                    maintenance.expectedReturnDate && `${tx('Ready by', 'कब तक')} ${maintenance.expectedReturnDate}`
-                  ].filter(Boolean).join(' · ')}
+                    maintenance.expectedReturnDate && `${tx('Ready by', 'कब तक')}: ${maintenance.expectedReturnDate}`
+                  ].filter(Boolean).join('\n')}
                 </Text>
               ) : null}
-              {swap ? <Text style={s.swap}>{tx('Replacement car', 'बदली गाड़ी')}: {swap.vehicleRegistration} · {swapDay(swap)}</Text> : null}
+              {swap ? (
+                <Text style={s.swap}>
+                  {tx('Replacement car', 'बदली गाड़ी')}: {swap.vehicleRegistration}{swap.vehicleModel ? ` (${swap.vehicleModel})` : ''} • {swapDay(swap)}
+                </Text>
+              ) : null}
               {resolved && ticket.resolution?.note ? <Text style={s.swap}>{ticket.resolution.note}</Text> : null}
             </View>
           );

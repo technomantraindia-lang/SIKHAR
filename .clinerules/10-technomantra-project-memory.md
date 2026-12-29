@@ -5,8 +5,8 @@
 - Workspace: SIKHAR Nodejs app
 - Technology: React, Vite, Express, MySQL, Node.js/npm
 - Active file at refresh: None
-- Local code graph: 129 files · 349 edges · 0 matched flows
-- Refreshed: 2026-12-29T04:23:04.460Z
+- Local code graph: 150 files · 489 edges · 0 matched flows
+- Refreshed: 2026-12-29T08:54:03.020Z
 
 ## Framework Intelligence (V4.7.8)
 - Profiles: react, node
@@ -118,8 +118,20 @@
 - server/routes/optionsRoutes.js: GET /, POST /, readLocalOptions, writeLocalOptions, normalizeGroup, normalizeOption, localOptionsFor, ensureOptionsSchema, seedGroup
 - server/routes/rapidoRoutes.js: PUT /on_order_status, PUT /on_order_status/:orderId, PUT /prod/on_order_status, PUT /prod/on_order_status/:orderId, PUT /staging/on_order_status, PUT /staging/on_order_status/:orderId, PUT /stage/on_order_status, PUT /stage/on_order_status/:orderId, verifyRapidoApiKey, formatLocationString, environmentOf, handleOrderStatus
 - server/routes/tripRoutes.js: GET /, GET /:id, POST /, POST /import, PATCH /:id/status, POST /:id/escalate, nextTripId, getTripsData, saveTripsData, updateKpiCounts, enrichedTrips
-- server.js: onListening
-- server/middleware/auth.js: authMiddleware, readToken, findSession, setQuery
+- tests/.tmp/run-2DMSat/server/routes/assignmentRoutes.js: GET /, POST /, POST /:id/revert, POST /:id/extend, syncAndExpireAssignments, readJson, writeJson, restoreOriginalVehicle, driver, newVehStatus, isAlreadyAllocated, conflictingLease
+- tests/.tmp/run-2DMSat/server/routes/authRoutes.js: POST /login, GET /me, POST /logout, POST /driver/check-email, POST /driver/register, POST /driver/login, GET /driver/me, getAdminFile, getDriversData, saveDriversData, findDriverByIdentifier, getDriverLease
+- tests/.tmp/run-2DMSat/server/routes/complianceRoutes.js: GET /, POST /document, PUT /document/:id/renew, POST /challan, POST /challan/:id/pay, PUT /challan/:id/deduct-wallet, getComplianceData, saveComplianceData, calculateComplianceKpis, deductChallanFromWallet, updateComplianceKpis, byName
+- tests/.tmp/run-2DMSat/server/routes/dashboardRoutes.js: GET /status, GET /, POST /quick-action, getDashboardData, lastDays, buildStatus, readCompliance, buildUtilization, buildReminders, buildLiveOverview, count, pendingChallans
+- tests/.tmp/run-2DMSat/server/routes/driverRoutes.js: GET /, GET /wallet-health, GET /:id, PUT /:id, PUT /:id/status, POST /:id/reset-login, POST /:id/wallet/topup, POST /:id/wallet/deduct, readJsonSafe, writeJsonSafe, recalculateInvoicesSummary, readDriversData
+- tests/.tmp/run-2DMSat/server/routes/escalationRoutes.js: GET /, GET /available-swap-vehicles, GET /:id, POST /, POST /:id/notes, GET /:id/messages, POST /:id/messages, PUT /:id, readJsonSafe, writeJsonSafe, getTodayIstDateStr, addDaysToYmd
+- tests/.tmp/run-2DMSat/server/routes/financeRoutes.js: GET /receivables, GET /customer-soa/:customerKey, GET /payables, GET /asset-financing, GET /reports/:reportType, buildFinanceOverview, readJson, amount, parseDate, dateKey, isDepositInvoice, isWaived
+- tests/.tmp/run-2DMSat/server/routes/fleetRoutes.js: GET /, GET /categories, POST /categories, PUT /categories/:id, GET /vehicles/:id, POST /vehicles/bulk, POST /vehicles, PUT /vehicles/:id, getLiveFleetState, readJsonSafe, getFleetData, getTodayIstYmd
+- tests/.tmp/run-2DMSat/server/routes/fuelRoutes.js: GET /, POST /session/start, POST /session/:id/stop, POST /session/:id/settle, POST /log, PUT /log/:id/verify, getFuelData, saveFuelData, updateFuelKpis, activeSessions, _settledSessions, totalKwh
+- tests/.tmp/run-2DMSat/server/routes/maintenanceRoutes.js: GET /, GET /:id, POST /job-cards, PATCH /:id/advance-stage, POST /:id/estimate, POST /:id/qc, POST /:id/bill, POST /:id/payment, returnVehicleToService, getMaintenanceData, saveMaintenanceData, updateMaintKpis
+- tests/.tmp/run-2DMSat/server/routes/ocrRoutes.js: POST /gemini, GET /status, extractBase64
+- tests/.tmp/run-2DMSat/server/routes/optionsRoutes.js: GET /, POST /, readLocalOptions, writeLocalOptions, normalizeGroup, normalizeOption, localOptionsFor, ensureOptionsSchema, seedGroup
+- tests/.tmp/run-2DMSat/server/routes/rapidoRoutes.js: PUT /on_order_status, PUT /on_order_status/:orderId, PUT /prod/on_order_status, PUT /prod/on_order_status/:orderId, PUT /staging/on_order_status, PUT /staging/on_order_status/:orderId, PUT /stage/on_order_status, PUT /stage/on_order_status/:orderId, verifyRapidoApiKey, formatLocationString, environmentOf, handleOrderStatus
+- tests/.tmp/run-2DMSat/server/routes/tripRoutes.js: GET /, GET /:id, POST /, POST /import, PATCH /:id/status, POST /:id/escalate, nextTripId, getTripsData, saveTripsData, updateKpiCounts, enrichedTrips
 
 ### Node route -> handler graph
 - server/routes/assignmentRoutes.js: GET / -> handler, POST / -> handler, POST /:id/revert -> handler, POST /:id/extend -> handler
@@ -137,78 +149,7 @@
 - server/routes/rapidoRoutes.js: PUT /on_order_status -> handler, PUT /on_order_status/:orderId -> handler, PUT /prod/on_order_status -> handler, PUT /prod/on_order_status/:orderId -> handler, PUT /staging/on_order_status -> handler, PUT /staging/on_order_status/:orderId -> handler, PUT /stage/on_order_status -> handler, PUT /stage/on_order_status/:orderId -> handler, PUT /login_hours -> handler, POST /login_hours -> handler, PUT /staging/login_hours -> handler, POST /staging/login_hours -> handler, GET /integration-status -> handler
 - server/routes/rentalRoutes.js: GET /leases -> handler, GET /leases/:id -> handler, POST /leases -> handler, POST /leases/:id/sign -> handler, POST /leases/:id/deposit -> handler, POST /leases/:id/activate -> handler, POST /leases/:id/end -> handler, GET /invoices -> handler, POST /invoices -> handler, POST /invoices/:id/pay-wallet -> handler, POST /invoices/:id/pay-direct -> handler, POST /invoices/:id/waive -> handler, POST /invoices/:id/pay-razorpay-demo -> handler, GET /rapido-sharing -> handler, GET /rapido-dashboard -> handler, POST /rapido-sharing/generate-invoice -> handler, GET /driver-summary -> handler, POST /leases/:id/pay-escrow-wallet -> handler, GET /leaves -> handler, POST /leaves -> handler, POST /leaves/:id/approve -> handler, POST /leaves/:id/reject -> handler
 - server/routes/tripRoutes.js: GET / -> handler, GET /:id -> handler, POST / -> handler, POST /import -> handler, PATCH /:id/status -> handler, POST /:id/escalate -> handler
-
-### Node handler/service/DB chains
-- server/routes/dashboardRoutes.js -> server/routes/financeRoutes.js, server/routes/fleetRoutes.js
-- server/routes/escalationRoutes.js -> server/routes/rentalRoutes.js
-
-### Database drivers
-- MySQL/mysql2
-
-### Database / connection files
-- server/config/db.js
-
-### Database table/query hints
-- server/config/db.js: mysql2, dotenv, path, url, project, mysql
-
-### Frontend API contracts
-- src/services/api.js: POST /${API_BASE}/auth/logout
-- src/services/api.js: GET /${API_BASE}/options
-- src/services/api.js: POST /${API_BASE}/options
-- src/services/api.js: POST /${API_BASE}/auth/login
-- src/services/api.js: POST /${API_BASE}/auth/driver/check-email
-- src/services/api.js: POST /${API_BASE}/auth/driver/register
-- src/services/api.js: POST /${API_BASE}/auth/driver/login
-- src/services/api.js: GET /${API_BASE}/auth/driver/me
-- src/services/api.js: GET /${API_BASE}/dashboard
-- src/services/api.js: GET /${API_BASE}/dashboard/status
-- src/services/api.js: GET /${API_BASE}/finance/customer-soa/${encodeURIComponent(customerKey)}
-- src/services/api.js: GET /${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)}
-- src/services/api.js: POST /${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)}/action
-- src/services/api.js: POST /${API_BASE}/fleet/vehicles
-- src/services/api.js: PUT /${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)}
-- src/services/api.js: PUT /${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)}/status
-- src/services/api.js: DELETE /${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)}
-- src/services/api.js: GET /${API_BASE}/fleet/categories
-- src/services/api.js: POST /${API_BASE}/fleet/categories
-- src/services/api.js: PUT /${API_BASE}/fleet/categories/${encodeURIComponent(categoryId)}
-- src/services/api.js: POST /${API_BASE}/fleet/vehicles/bulk
-- src/services/api.js: GET /${API_BASE}/drivers/${encodeURIComponent(id)}
-- src/services/api.js: PUT /${API_BASE}/drivers/${encodeURIComponent(id)}
-- src/services/api.js: PUT /${API_BASE}/drivers/${encodeURIComponent(id)}/status
-
-### Backend API contracts
-- server/routes/assignmentRoutes.js: GET / -> handler
-- server/routes/assignmentRoutes.js: POST / -> handler
-- server/routes/assignmentRoutes.js: POST /:id/revert -> handler
-- server/routes/assignmentRoutes.js: POST /:id/extend -> handler
-- server/routes/authRoutes.js: POST /login -> handler
-- server/routes/authRoutes.js: GET /me -> handler
-- server/routes/authRoutes.js: POST /logout -> handler
-- server/routes/authRoutes.js: POST /driver/check-email -> handler
-- server/routes/authRoutes.js: POST /driver/register -> handler
-- server/routes/authRoutes.js: POST /driver/login -> handler
-- server/routes/authRoutes.js: GET /driver/me -> handler
-- server/routes/complianceRoutes.js: GET / -> handler
-- server/routes/complianceRoutes.js: POST /document -> handler
-- server/routes/complianceRoutes.js: PUT /document/:id/renew -> handler
-- server/routes/complianceRoutes.js: POST /challan -> handler
-- server/routes/complianceRoutes.js: POST /challan/:id/pay -> handler
-- server/routes/complianceRoutes.js: PUT /challan/:id/deduct-wallet -> handler
-- server/routes/dashboardRoutes.js: GET /status -> handler
-- server/routes/dashboardRoutes.js: GET / -> handler
-- server/routes/dashboardRoutes.js: POST /quick-action -> handler
-- server/routes/driverRoutes.js: GET / -> handler
-- server/routes/driverRoutes.js: GET /wallet-health -> handler
-- server/routes/driverRoutes.js: GET /:id -> handler
-- server/routes/driverRoutes.js: PUT /:id -> handler
-- server/routes/driverRoutes.js: PUT /:id/status -> handler
-- server/routes/driverRoutes.js: POST /:id/reset-login -> handler
-- server/routes/driverRoutes.js: POST /:id/wallet/topup -> handler
-- server/routes/driverRoutes.js: POST /:id/wallet/deduct -> handler
-
-### Safe runtime configuration hints
-- server/config/db.js: MySQL · env DB_HOST, DB_USER, DB_PASSWORD, DB_NAME, DB_PORT
-- server/config/operationalStore.js: MySQL
-- server.js: env PORT
--
+- tests/.tmp/run-2DMSat/server/routes/assignmentRoutes.js: GET / -> handler, POST / -> handler, POST /:id/revert -> handler, POST /:id/extend -> handler
+- tests/.tmp/run-2DMSat/server/routes/authRoutes.js: POST /login -> handler, GET /me -> handler, POST /logout -> handler, POST /driver/check-email -> handler, POST /driver/register -> handler, POST /driver/login -> handler, GET /driver/me -> handler
+- tests/.tmp/run-2DMSat/server/routes/complianceRoutes.js: GET / -> handler, POST /document -> handler, PUT /document/:id/renew -> handler, POST /challan -> handler, POST /challan/:id/pay -> handler, PUT /challan/:id/deduct-wallet -> handler
+- tests/.tmp/run-2DMSat/serve

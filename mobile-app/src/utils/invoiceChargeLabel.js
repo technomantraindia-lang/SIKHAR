@@ -7,7 +7,7 @@ export function getInvoiceChargeInfo(inv = {}) {
     return {
       shortLabel: 'Security Deposit',
       title: 'Security Deposit Payment',
-      detail: `Cut for Security Deposit · ${inv.leaseNumber || inv.leaseId || 'Lease Agreement'}`,
+      detail: `Cut for Security Deposit • ${inv.leaseNumber || inv.leaseId || 'Lease Agreement'}`,
       bg: '#eff6ff',
       color: '#1d4ed8'
     };
@@ -16,12 +16,12 @@ export function getInvoiceChargeInfo(inv = {}) {
   if (src === 'rapido-sharing' || deal.includes('revenue')) {
     const dPct = inv.rapidoMeta?.driverSharePercent ?? 75;
     const sPct = inv.rapidoMeta?.sikharSharePercent ?? 25;
-    const slabNote = inv.rapidoMeta?.appliedSlab?.label ? ` · Slab ${inv.rapidoMeta.appliedSlab.label}` : '';
-    const tripsNote = inv.rapidoMeta?.tripCount ? `${inv.rapidoMeta.tripCount} trips · ` : '';
-    const loginNote = inv.rapidoMeta?.loginHoursLabel ? ` · Login: ${inv.rapidoMeta.loginHoursLabel}` : '';
+    const slabNote = inv.rapidoMeta?.appliedSlab?.label ? ` • Slab ${inv.rapidoMeta.appliedSlab.label}` : '';
+    const tripsNote = inv.rapidoMeta?.tripCount ? `${inv.rapidoMeta.tripCount} trips • ` : '';
+    const loginNote = inv.rapidoMeta?.loginHoursLabel ? ` • Login: ${inv.rapidoMeta.loginHoursLabel}` : '';
     return {
       shortLabel: 'Rapido Revenue Share',
-      title: `Rapido Revenue Share · Payable to Sikhar (${sPct}%)`,
+      title: `Rapido Revenue Share • Payable to Sikhar (${sPct}%)`,
       detail: `${tripsNote}Driver to pay Sikhar ${sPct}% (${dPct}% Driver / ${sPct}% Sikhar)${slabNote}${loginNote}`,
       bg: '#f5f3ff',
       color: '#6d28d9'
@@ -31,7 +31,7 @@ export function getInvoiceChargeInfo(inv = {}) {
   return {
     shortLabel: 'Daily Lease Rental',
     title: 'Daily Commercial Lease Rental Fee',
-    detail: `Cut as Daily Lease Fee · ${inv.leaseNumber || inv.leaseId || 'Lease'} (${inv.period || inv.invoiceDate || ''})`,
+    detail: `Cut as Daily Lease Fee • ${inv.leaseNumber || inv.leaseId || 'Lease'} (${inv.period || inv.invoiceDate || ''})`,
     bg: '#f0fdf4',
     color: '#15803d'
   };

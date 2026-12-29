@@ -2,10 +2,10 @@
 
 > Structural local index. Read current source before editing. Secrets are intentionally excluded.
 
-- Indexed source files: 129
-- Structural edges: 349
+- Indexed source files: 150
+- Structural edges: 489
 - Matched end-to-end flows: 0
-- Updated: 2026-12-29T04:23:04.445Z
+- Updated: 2026-12-29T08:54:03.019Z
 
 ## Routes
 - ROUTE GET / -> handler @ server/routes/assignmentRoutes.js
@@ -62,8 +62,8 @@
 - API POST /${API_BASE}/fleet/vehicles <- src/services/api.js
 - API PUT /${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)} <- src/services/api.js
 - API PUT /${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)}/status <- src/services/api.js
+- API GET /${API_BASE}${path} <- mobile-app/src/services/api.js
 - API GET /api/v1/fleet/integration-status <- scripts/test-endpoints.js
-- API GET / <- tests/helpers.js
 
 ## Dependency edges
 - IMPORT index.html -> src/main.jsx
@@ -175,8 +175,7 @@
 
 ## Safe configuration variable names
 - CONFIG server/config/db.js: DB_HOST, DB_USER, DB_PASSWORD, DB_NAME, DB_PORT
-- CONFIG server.js: PORT
-- CONFIG server/index.js: PORT
+- CONFIG tests/.tmp/run-2DMSat/server/config/db.js: DB_HOST, DB_USER, DB_PASSWORD, DB_NAME, DB_PORT
 
 ## UI/style selectors
 - UI index.html: #root
