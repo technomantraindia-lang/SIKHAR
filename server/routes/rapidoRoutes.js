@@ -4,9 +4,11 @@ import { fileURLToPath } from 'url';
 import { getTodayDateOnly, toDateOnly } from '../utils/dates.js';
 import { readJsonFile, writeJsonFile } from '../utils/jsonStore.js';
 import {
+  buildDailyTripCollections,
   calculateTripKpis,
   classifyTripStatus,
   enrichTripRecord,
+  enrichTripsCollection,
   loadDriverAndFleetLookups
 } from '../utils/tripNormalization.js';
 
@@ -143,7 +145,11 @@ function handleOrderStatus(req, res, requestedEnvironment = 'production') {
     };
 
     const lookups = loadDriverAndFleetLookups();
-    const enrichedRecord = enrichTripRecord(baseRecord, lookups);
+    const previewList = existingTripIndex >= 0
+      ? tripsData.trips.map((t, i) => (i === existingTripIndex ? { ...t, ...baseRecord } : t))
+      : [baseRecord, ...tripsData.trips];
+    const dailyTotals = buildDailyTripCollections(previewList, lookups);
+    const enrichedRecord = enrichTripRecord(baseRecord, lookups, dailyTotals);
 
     if (existingTripIndex >= 0) {
       tripsData.trips[existingTripIndex] = {
@@ -154,7 +160,7 @@ function handleOrderStatus(req, res, requestedEnvironment = 'production') {
       tripsData.trips.unshift(enrichedRecord);
     }
 
-    tripsData.kpis = calculateTripKpis(tripsData.trips);
+    tripsData.kpis = calculateTripKpis(enrichTripsCollection(tripsData.trips, lookups));
     writeJsonFile(targetFile, tripsData);
 
     return res.status(200).json({

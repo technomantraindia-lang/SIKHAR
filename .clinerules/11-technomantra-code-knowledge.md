@@ -3,9 +3,9 @@
 > Structural local index. Read current source before editing. Secrets are intentionally excluded.
 
 - Indexed source files: 150
-- Structural edges: 489
+- Structural edges: 488
 - Matched end-to-end flows: 0
-- Updated: 2026-12-29T08:54:03.019Z
+- Updated: 2026-12-29T12:17:01.074Z
 
 ## Routes
 - ROUTE GET / -> handler @ server/routes/assignmentRoutes.js
@@ -63,7 +63,6 @@
 - API PUT /${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)} <- src/services/api.js
 - API PUT /${API_BASE}/fleet/vehicles/${encodeURIComponent(vehicleId)}/status <- src/services/api.js
 - API GET /${API_BASE}${path} <- mobile-app/src/services/api.js
-- API GET /api/v1/fleet/integration-status <- scripts/test-endpoints.js
 
 ## Dependency edges
 - IMPORT index.html -> src/main.jsx

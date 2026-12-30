@@ -10,7 +10,9 @@ import {
   calculateTripKpis,
   classifyTripStatus,
   enrichTripRecord,
-  loadDriverAndFleetLookups
+  enrichTripsCollection,
+  loadDriverAndFleetLookups,
+  resolveDailySlabSplit
 } from '../utils/tripNormalization.js';
 
 const router = express.Router();
@@ -37,7 +39,8 @@ function saveTripsData(data) {
 
 // Helper to recalculate KPIs
 function updateKpiCounts(data) {
-  data.kpis = calculateTripKpis(data.trips || []);
+  const enriched = enrichTripsCollection(data.trips || []);
+  data.kpis = calculateTripKpis(enriched);
 }
 
 // GET /api/trips - List trips with filters & KPIs
@@ -45,7 +48,7 @@ router.get('/', (req, res) => {
   try {
     const data = getTripsData();
     const lookups = loadDriverAndFleetLookups();
-    const enrichedTrips = (data.trips || []).map(t => enrichTripRecord(t, lookups));
+    const enrichedTrips = enrichTripsCollection(data.trips || [], lookups);
     const { status, source, search, vehicle, driver } = req.query;
 
     let filtered = [...enrichedTrips];
@@ -120,7 +123,7 @@ router.get('/:id', (req, res) => {
     if (!rawTrip) {
       return res.status(404).json({ success: false, message: 'Trip not found' });
     }
-    const trip = enrichTripRecord(rawTrip, loadDriverAndFleetLookups());
+    const trip = enrichTripsCollection(data.trips || [], loadDriverAndFleetLookups()).find(t => t.id === req.params.id);
     res.json({ success: true, trip });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -144,16 +147,17 @@ router.post('/', (req, res) => {
     const partnerFee = Number(body.partnerFee) || 0;
     const netFare = Math.max(0, grossFare - tollTax - partnerFee);
 
-    const splitType = body.splitType || 'Revenue Share (75/25)';
+    const splitType = body.splitType || 'Daily Earning Slabs';
     let driverShare = 0;
     let sikharShare = 0;
 
-    if (splitType === 'Revenue Share (75/25)') {
-      driverShare = Number((netFare * 0.75).toFixed(2));
-      sikharShare = Number((netFare * 0.25).toFixed(2));
-    } else {
+    if (String(splitType).toLowerCase().includes('fixed lease')) {
       driverShare = netFare;
       sikharShare = 0;
+    } else {
+      const resolved = resolveDailySlabSplit(grossFare || netFare);
+      driverShare = Number((netFare * (resolved.driverPercent / 100)).toFixed(2));
+      sikharShare = Number((netFare - driverShare).toFixed(2));
     }
 
     const newTrip = {
@@ -233,9 +237,11 @@ router.post('/import', (req, res) => {
       const tollTax = Number(item.tollTax) || 0;
       const partnerFee = Number(item.partnerFee) || 0;
       const netFare = Math.max(0, grossFare - tollTax - partnerFee);
-      const splitType = item.splitType || 'Revenue Share (75/25)';
-      const driverShare = splitType === 'Revenue Share (75/25)' ? Number((netFare * 0.75).toFixed(2)) : netFare;
-      const sikharShare = splitType === 'Revenue Share (75/25)' ? Number((netFare * 0.25).toFixed(2)) : 0;
+      const splitType = item.splitType || 'Daily Earning Slabs';
+      const isFixed = String(splitType).toLowerCase().includes('fixed lease');
+      const resolved = resolveDailySlabSplit(grossFare || netFare);
+      const driverShare = isFixed ? netFare : Number((netFare * (resolved.driverPercent / 100)).toFixed(2));
+      const sikharShare = isFixed ? 0 : Number((netFare - driverShare).toFixed(2));
 
       const formatted = {
         id: nextTripId(data.trips),

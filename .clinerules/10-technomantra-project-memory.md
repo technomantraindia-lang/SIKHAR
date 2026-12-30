@@ -5,8 +5,8 @@
 - Workspace: SIKHAR Nodejs app
 - Technology: React, Vite, Express, MySQL, Node.js/npm
 - Active file at refresh: None
-- Local code graph: 150 files · 489 edges · 0 matched flows
-- Refreshed: 2026-12-29T08:54:03.020Z
+- Local code graph: 150 files · 488 edges · 0 matched flows
+- Refreshed: 2026-12-29T12:17:01.084Z
 
 ## Framework Intelligence (V4.7.8)
 - Profiles: react, node

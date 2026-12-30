@@ -1,6 +1,63 @@
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { toDateOnly } from './dates.js';
+import { matchesDriver } from './driverMatch.js';
 import { readJsonCached } from './jsonStore.js';
+
+export const DEFAULT_DAILY_SLABS = [
+  { minAmount: 0, maxAmount: 2499, driverPercent: 20, sikharPercent: 80 },
+  { minAmount: 2500, maxAmount: 2999, driverPercent: 25, sikharPercent: 75 },
+  { minAmount: 3000, maxAmount: 3499, driverPercent: 28, sikharPercent: 72 },
+  { minAmount: 3500, maxAmount: 3999, driverPercent: 35, sikharPercent: 65 },
+  { minAmount: 4000, maxAmount: null, driverPercent: 40, sikharPercent: 60 }
+];
+
+export function resolveDailySlabSplit(dailyAmount, slabs = DEFAULT_DAILY_SLABS, fallbackDriverPct = 20, fallbackSikharPct = 80) {
+  const list = Array.isArray(slabs)
+    ? slabs
+        .filter((s) => s && (s.driverPercent !== undefined || s.sikharPercent !== undefined))
+        .map((s) => {
+          const minAmount = Math.max(0, Number(s.minAmount) || 0);
+          const maxAmount =
+            s.maxAmount === '' || s.maxAmount === null || s.maxAmount === undefined
+              ? null
+              : Number(s.maxAmount);
+          const driverPercent = Math.min(
+            100,
+            Math.max(0, Number(s.driverPercent ?? 100 - Number(s.sikharPercent || 0)) || 0)
+          );
+          const sikharPercent = Math.round((100 - driverPercent) * 100) / 100;
+          return { minAmount, maxAmount, driverPercent, sikharPercent };
+        })
+        .sort((a, b) => a.minAmount - b.minAmount)
+    : [];
+
+  if (list.length === 0) {
+    return {
+      driverPercent: Number(fallbackDriverPct) || 20,
+      sikharPercent: Number(fallbackSikharPct) || 80,
+      appliedSlab: null
+    };
+  }
+
+  const amt = Math.max(0, Number(dailyAmount) || 0);
+  // Reverse lookup guarantees decimal collections like ₹2,499.50 stay in the ₹0–₹2,499 slab cleanly.
+  const matched = [...list].reverse().find((s) => amt >= s.minAmount) || list[0];
+  const label =
+    matched.maxAmount === null
+      ? `₹${matched.minAmount.toLocaleString('en-IN')}+`
+      : `₹${matched.minAmount.toLocaleString('en-IN')}–₹${matched.maxAmount.toLocaleString('en-IN')}`;
+
+  return {
+    driverPercent: matched.driverPercent,
+    sikharPercent: matched.sikharPercent,
+    appliedSlab: { ...matched, label }
+  };
+}
+
+export function getTripDateOnly(trip) {
+  return toDateOnly(trip?.createdAt || trip?.updatedAt || trip?.invoiceDate || trip?.startTime || trip?.endTime);
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -57,6 +114,7 @@ function readJsonList(filename, rootKey) {
 export function loadDriverAndFleetLookups() {
   const drivers = readJsonList('drivers.json', 'drivers');
   const vehicles = readJsonList('fleet.json', 'vehicles');
+  const leases = readJsonList('leases.json', 'leases');
 
   const driverByPhone = new Map();
   for (const d of drivers) {
@@ -73,7 +131,7 @@ export function loadDriverAndFleetLookups() {
     if (plateKey) fleetByPlate.set(plateKey, v);
   }
 
-  return { driverByPhone, fleetByPhone, fleetByPlate };
+  return { driverByPhone, fleetByPhone, fleetByPlate, leases };
 }
 
 function formatIstTimestamp(isoValue) {
@@ -103,9 +161,70 @@ function extractVehiclePlate(val) {
   return String(val).trim();
 }
 
-export function enrichTripRecord(trip, lookups = null) {
+function getTripSlabKey(trip, matchedDriver, rawPlate) {
+  const dateOnly = getTripDateOnly(trip) || 'undated';
+  const phoneKey = normalizePhone10(trip?.driverPhone || matchedDriver?.phone);
+  if (phoneKey) return `${dateOnly}::phone:${phoneKey}`;
+  if (rawPlate) return `${dateOnly}::plate:${rawPlate}`;
+  const drvName = String(trip?.driver || matchedDriver?.name || trip?.id || '').trim().toLowerCase();
+  return `${dateOnly}::driver:${drvName}`;
+}
+
+function findCustomSlabsForTrip(leases, trip, matchedDriver, dateOnly) {
+  if (!Array.isArray(leases) || leases.length === 0) return DEFAULT_DAILY_SLABS;
+  const driverRef = {
+    id: matchedDriver?.id || trip?.driverId,
+    phone: trip?.driverPhone || matchedDriver?.phone,
+    name: matchedDriver?.name || trip?.driver
+  };
+  const revLease = leases.find((l) => {
+    if (!l || String(l.dealType || '').toLowerCase().includes('fixed')) return false;
+    if (!String(l.dealType || '').toLowerCase().includes('revenue')) return false;
+    if (l.status !== 'Active' && l.status !== 'Ended') return false;
+    if (!matchesDriver(driverRef, l)) return false;
+    const start = toDateOnly(l.startDate);
+    const end = toDateOnly(l.endDate);
+    if (dateOnly && start && dateOnly < start) return false;
+    if (dateOnly && end && dateOnly > end) return false;
+    return true;
+  });
+  return Array.isArray(revLease?.revenueSlabs) && revLease.revenueSlabs.length > 0
+    ? revLease.revenueSlabs
+    : DEFAULT_DAILY_SLABS;
+}
+
+export function buildDailyTripCollections(trips = [], lookups = null) {
+  const resolvedLookups = lookups || loadDriverAndFleetLookups();
+  const { driverByPhone } = resolvedLookups;
+  const totalsByKey = new Map();
+
+  for (const trip of trips) {
+    if (!trip || typeof trip !== 'object') continue;
+    const cat = classifyTripStatus(trip.status);
+    if (cat !== 'completed') continue;
+    if (String(trip.splitType || '').toLowerCase().includes('fixed lease')) continue;
+
+    const phoneKey = normalizePhone10(trip.driverPhone);
+    const matchedDriver = phoneKey ? driverByPhone.get(phoneKey) : null;
+    const tripPlate = extractVehiclePlate(trip.vehicle);
+    const driverVehiclePlate = extractVehiclePlate(matchedDriver?.vehicle);
+    const rawPlate = String(extractVehiclePlate(trip.vehicleNumber) || tripPlate || driverVehiclePlate || '')
+      .toUpperCase()
+      .replace(/\s+/g, '');
+
+    const key = getTripSlabKey(trip, matchedDriver, rawPlate);
+    const gross = Number(trip.grossFare ?? trip.tripFare ?? trip.netFare ?? 0) || 0;
+    totalsByKey.set(key, Math.round(((totalsByKey.get(key) || 0) + gross) * 100) / 100);
+  }
+
+  return totalsByKey;
+}
+
+export function enrichTripRecord(trip, lookups = null, dailyTotalsByKey = null) {
   if (!trip || typeof trip !== 'object') return trip;
 
+  const resolvedLookups = lookups || loadDriverAndFleetLookups();
+  const { driverByPhone, fleetByPhone, fleetByPlate, leases } = resolvedLookups;
   const tripPlate = extractVehiclePlate(trip.vehicle);
 
   const isRapidoWebhook =
@@ -114,46 +233,83 @@ export function enrichTripRecord(trip, lookups = null) {
     String(trip.id || '').startsWith('RD') ||
     String(trip.id || '').startsWith('ORD-');
 
-  if (!isRapidoWebhook) {
-    return {
-      ...trip,
-      vehicle: tripPlate || extractVehiclePlate(trip.vehicleNumber) || 'Rapido Fleet',
-      distanceKm: Number.isFinite(Number(trip.distanceKm)) ? Number(Number(trip.distanceKm).toFixed(2)) : 0
-    };
-  }
-
-  const { driverByPhone, fleetByPhone, fleetByPlate } = lookups || loadDriverAndFleetLookups();
   const phoneKey = normalizePhone10(trip.driverPhone);
   const matchedDriver = phoneKey ? driverByPhone.get(phoneKey) : null;
   const driverVehiclePlate = extractVehiclePlate(matchedDriver?.vehicle);
-  const rawPlate = String(extractVehiclePlate(trip.vehicleNumber) || tripPlate || driverVehiclePlate || '').toUpperCase().replace(/\s+/g, '');
+  const rawPlate = String(extractVehiclePlate(trip.vehicleNumber) || tripPlate || driverVehiclePlate || '')
+    .toUpperCase()
+    .replace(/\s+/g, '');
   const matchedFleet = (rawPlate && fleetByPlate.get(rawPlate)) || (phoneKey && fleetByPhone.get(phoneKey)) || null;
 
   const category = classifyTripStatus(trip.status);
   const grossFare = Number(trip.grossFare ?? trip.tripFare ?? 0) || 0;
   const tollTax = Number(trip.tollTax ?? trip.tollCharges ?? 0) || 0;
   const partnerFee = Number(trip.partnerFee ?? 0) || 0;
+  const explicitFixedLease = String(trip.splitType || '').toLowerCase().includes('fixed lease');
 
-  let netFare = Number(trip.netFare);
-  let driverShare = Number(trip.driverShare);
-  let sikharShare = Number(trip.sikharShare);
+  let netFare = category === 'cancelled'
+    ? 0
+    : Number(Math.max(0, grossFare - tollTax - partnerFee).toFixed(2));
+  let driverShare = 0;
+  let sikharShare = 0;
+  let driverSharePercent = 0;
+  let sikharSharePercent = 0;
+  let appliedSlab = null;
+  let splitType = trip.splitType || '';
 
-  if (!Number.isFinite(netFare) || !Number.isFinite(driverShare) || !Number.isFinite(sikharShare)) {
-    if (category === 'cancelled') {
-      netFare = 0;
+  const dateOnly = getTripDateOnly(trip);
+  const slabKey = getTripSlabKey(trip, matchedDriver, rawPlate);
+  const dailyGrossCollection = dailyTotalsByKey
+    ? Number(dailyTotalsByKey.get(slabKey) ?? (category === 'completed' ? grossFare : 0))
+    : (category === 'completed' ? grossFare : 0);
+
+  if (category === 'cancelled') {
+    netFare = 0;
+    driverShare = 0;
+    sikharShare = 0;
+    splitType = 'Cancelled';
+  } else if (explicitFixedLease) {
+    driverShare = category === 'live' ? 0 : netFare;
+    sikharShare = 0;
+    driverSharePercent = 100;
+    sikharSharePercent = 0;
+    splitType = 'Fixed Lease (100% Driver)';
+  } else {
+    const slabs = findCustomSlabsForTrip(leases, trip, matchedDriver, dateOnly);
+    const resolved = resolveDailySlabSplit(dailyGrossCollection > 0 ? dailyGrossCollection : grossFare, slabs);
+    driverSharePercent = resolved.driverPercent;
+    sikharSharePercent = resolved.sikharPercent;
+    appliedSlab = resolved.appliedSlab;
+
+    if (category === 'live') {
       driverShare = 0;
       sikharShare = 0;
+      splitType = `Pending Completion (${driverSharePercent}% / ${sikharSharePercent}% Slab)`;
     } else {
-      netFare = Number(Math.max(0, grossFare - tollTax - partnerFee).toFixed(2));
-      const captainEarnings = Number(trip.captainEarnings) || 0;
-      if (captainEarnings > 0) {
-        driverShare = Number(captainEarnings.toFixed(2));
-        sikharShare = Number(Math.max(0, netFare - driverShare).toFixed(2));
-      } else {
-        driverShare = Number((netFare * 0.75).toFixed(2));
-        sikharShare = Number((netFare * 0.25).toFixed(2));
-      }
+      const shareBase = isRapidoWebhook ? grossFare : Math.max(0, netFare || grossFare);
+      driverShare = Math.round(shareBase * (driverSharePercent / 100) * 100) / 100;
+      sikharShare = Math.round((shareBase - driverShare) * 100) / 100;
+      splitType = `Daily Slab (${driverSharePercent}% / ${sikharSharePercent}%)`;
     }
+  }
+
+  if (!isRapidoWebhook) {
+    return {
+      ...trip,
+      vehicle: tripPlate || extractVehiclePlate(trip.vehicleNumber) || 'Rapido Fleet',
+      distanceKm: Number.isFinite(Number(trip.distanceKm)) ? Number(Number(trip.distanceKm).toFixed(2)) : 0,
+      grossFare,
+      tollTax,
+      partnerFee,
+      netFare,
+      splitType,
+      driverShare,
+      sikharShare,
+      driverSharePercent,
+      sikharSharePercent,
+      appliedSlab,
+      dailyGrossCollection
+    };
   }
 
   const distanceKm = computeDistanceKm(trip.estimatedDistance, trip.distanceKm);
@@ -176,12 +332,22 @@ export function enrichTripRecord(trip, lookups = null) {
     tollTax,
     partnerFee,
     netFare,
-    splitType: trip.splitType || (Number(trip.captainEarnings) > 0 ? 'Rapido Settlement' : 'Revenue Share (75/25)'),
+    splitType,
     driverShare,
     sikharShare,
-    settlementStatus: trip.settlementStatus || (category === 'completed' && Number(trip.captainEarnings) > 0 ? 'Settled' : category === 'cancelled' ? 'Cancelled' : 'Pending'),
+    driverSharePercent,
+    sikharSharePercent,
+    appliedSlab,
+    dailyGrossCollection,
+    settlementStatus: trip.settlementStatus || (category === 'cancelled' ? 'Cancelled' : category === 'completed' ? 'Completed (Slab)' : 'Pending'),
     notes: trip.notes || (trip.reason ? `Reason: ${trip.reason}` : 'Live Rapido / Zaptric webhook feed')
   };
+}
+
+export function enrichTripsCollection(trips = [], lookups = null) {
+  const resolvedLookups = lookups || loadDriverAndFleetLookups();
+  const dailyTotalsByKey = buildDailyTripCollections(trips, resolvedLookups);
+  return (trips || []).map((t) => enrichTripRecord(t, resolvedLookups, dailyTotalsByKey));
 }
 
 /**
@@ -207,11 +373,11 @@ export function calculateTripKpis(trips = []) {
     const dist = Number(t.distanceKm);
     if (Number.isFinite(dist) && dist > 0) totalDistanceKm += dist;
 
-    if (cat !== 'cancelled') {
+    if (cat === 'completed' || cat === 'disputed') {
       grossRevenue += Number(t.grossFare ?? t.tripFare ?? 0) || 0;
+      driverEarnings += Number(t.driverShare) || 0;
+      sikharShare += Number(t.sikharShare) || 0;
     }
-    driverEarnings += Number(t.driverShare) || 0;
-    sikharShare += Number(t.sikharShare) || 0;
   }
 
   return {

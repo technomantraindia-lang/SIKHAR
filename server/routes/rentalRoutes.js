@@ -176,11 +176,9 @@ function resolveRevenueSplit(slabs, dailyAmount, fallbackDriverPct = 75, fallbac
     };
   }
 
-  const amt = Number(dailyAmount) || 0;
-  let matched = list.find((s) => amt >= s.minAmount && (s.maxAmount === null || amt <= s.maxAmount));
-  if (!matched) {
-    matched = amt < list[0].minAmount ? list[0] : list[list.length - 1];
-  }
+  const amt = Math.max(0, Number(dailyAmount) || 0);
+  // Reverse lookup guarantees decimal collections like ₹2,499.50 stay in ₹0–₹2,499 instead of falling out.
+  const matched = [...list].reverse().find((s) => amt >= s.minAmount) || list[0];
 
   const label = matched.maxAmount === null
     ? `₹${matched.minAmount.toLocaleString('en-IN')}+`
@@ -285,6 +283,18 @@ function expandLeaveDates(startDate, endDate) {
 function isFixedLeaseRecord(lease) {
   if (!lease) return false;
   return !String(lease.dealType || '').toLowerCase().includes('revenue');
+}
+
+// The revenue-share lease the driver held on a date. Without one, Rapido trips are not billed.
+function findRevenueLeaseForDate(leases, driver, dateOnly) {
+  const covering = (leases || []).filter((lease) => {
+    if (lease.status !== 'Active' && lease.status !== 'Ended') return false;
+    if (isFixedLeaseRecord(lease) || !matchesDriverSafe(driver, lease)) return false;
+    const start = toDateOnly(lease.startDate);
+    const ends = [toDateOnly(lease.endDate), lease.status === 'Ended' ? toDateOnly(lease.endedAt) : ''].filter(Boolean);
+    return (!start || start <= dateOnly) && ends.every((end) => dateOnly <= end);
+  });
+  return covering.find((lease) => lease.status === 'Active') || covering[0] || null;
 }
 
 function getLeaseLeaves(lease, allLeaves = []) {
@@ -2435,6 +2445,7 @@ router.get('/rapido-sharing', (req, res) => {
     }
   }
 
+  const consumedTripIds = new Set();
   for (const lease of (leasesData.leases || [])) {
     if (lease.status !== 'Active') continue;
     if (!String(lease.dealType || '').toLowerCase().includes('revenue')) continue;
@@ -2446,6 +2457,10 @@ router.get('/rapido-sharing', (req, res) => {
       ? lease.revenueSlabs
       : DEFAULT_RAPIDO_REVENUE_SLABS;
     const stats = computeRapidoSummaryForDriver(completedTrips, p10, lease.vehicleRegistration, dPct, sPct, leaseSlabs);
+    for (const tr of (stats.trips || [])) {
+      if (tr?.id) consumedTripIds.add(tr.id);
+      if (tr?.orderId && tr.orderId !== '—') consumedTripIds.add(tr.orderId);
+    }
     const loginStats = computeLoginHoursForDriver(allTripsForDate, p10, lease.vehicleRegistration, selectedDate);
     const existingInvoice = (invoicesData.invoices || []).find(
       inv =>
@@ -2465,6 +2480,7 @@ router.get('/rapido-sharing', (req, res) => {
       leaseId: lease.id,
       leaseNumber: lease.leaseNumber,
       leaseStatus: lease.status,
+      billable: Boolean(findRevenueLeaseForDate([lease], { id: lease.driverId, phone: lease.driverPhone || lease.customerPhone, name: lease.driverName || lease.customerName }, selectedDate)),
       driverSharePercent: dPct,
       sikharSharePercent: sPct,
       ...stats,
@@ -2483,6 +2499,9 @@ router.get('/rapido-sharing', (req, res) => {
 
   const groupedByTripPhone = new Map();
   for (const t of completedTrips) {
+    const tId = t.id || t.tripId || t.rapidoOrderId;
+    const oId = t.rapidoOrderId || t.orderId;
+    if ((tId && consumedTripIds.has(tId)) || (oId && consumedTripIds.has(oId))) continue;
     const p10 = normalizePhone10(t.driverPhone);
     const vRegUpper = String(t.vehicleNumber || t.vehicle || '').trim().toUpperCase();
     if (vRegUpper && fixedLeaseRegs.has(vRegUpper)) continue;
@@ -2499,14 +2518,27 @@ router.get('/rapido-sharing', (req, res) => {
     const sample = list[0];
     const p10 = normalizePhone10(sample.driverPhone);
     const matchedDriver = (driversData.drivers || []).find(d => normalizePhone10(d.phone) === p10);
-    const stats = computeRapidoSummaryForDriver(list, p10, sample.vehicleNumber || sample.vehicle, 20, 80, DEFAULT_RAPIDO_REVENUE_SLABS);
+    const lease = findRevenueLeaseForDate(
+      leasesData.leases,
+      { id: matchedDriver?.id, phone: matchedDriver?.phone || sample.driverPhone, name: matchedDriver?.name },
+      selectedDate
+    );
+    const stats = computeRapidoSummaryForDriver(
+      list,
+      p10,
+      sample.vehicleNumber || sample.vehicle,
+      Number(lease?.driverSharePercent || 20),
+      Number(lease?.sikharSharePercent || 80),
+      lease?.revenueSlabs?.length ? lease.revenueSlabs : DEFAULT_RAPIDO_REVENUE_SLABS
+    );
     const loginStats = computeLoginHoursForDriver(allTripsForDate, p10, sample.vehicleNumber || sample.vehicle, selectedDate);
     const existingInvoice = (invoicesData.invoices || []).find(
       inv =>
         inv.source !== 'escrow-deposit' &&
         toDateOnly(inv.invoiceDate) === selectedDate &&
-        ((p10 && normalizePhone10(inv.driverPhone || inv.customerPhone) === p10) ||
-          (sample.vehicleNumber && String(inv.vehicleRegistration || '').toUpperCase() === String(sample.vehicleNumber).toUpperCase()))
+        (p10
+          ? normalizePhone10(inv.driverPhone || inv.customerPhone) === p10
+          : (sample.vehicleNumber && String(inv.vehicleRegistration || '').toUpperCase() === String(sample.vehicleNumber).toUpperCase()))
     );
 
     entriesMap.set(key, {
@@ -2516,9 +2548,10 @@ router.get('/rapido-sharing', (req, res) => {
       driverPhone: matchedDriver?.phone || sample.driverPhone || '—',
       vehicleRegistration: sample.vehicleNumber || sample.vehicle || '—',
       vehicleModel: sample.vehicleModel || 'Partner Fleet Vehicle',
-      leaseId: null,
-      leaseNumber: null,
-      leaseStatus: 'Rapido Sharing',
+      leaseId: lease?.id || null,
+      leaseNumber: lease?.leaseNumber || null,
+      leaseStatus: lease?.status || 'No Lease',
+      billable: Boolean(lease),
       driverSharePercent: stats.driverSharePercent,
       sikharSharePercent: stats.sikharSharePercent,
       ...stats,
@@ -3169,8 +3202,6 @@ router.post('/rapido-sharing/generate-invoice', (req, res) => {
     driverPhone = '',
     vehicleRegistration = '',
     vehicleModel = 'Partner Fleet Vehicle',
-    leaseId = null,
-    leaseNumber = null,
     grossEarnings = 0,
     driverShare = 0,
     sikharShare = 0,
@@ -3211,11 +3242,16 @@ router.post('/rapido-sharing/generate-invoice', (req, res) => {
 
   const invoicesData = readJson(INVOICES_FILE, { summary: {}, invoices: [] });
   const p10 = normalizePhone10(driverPhone);
+  const lease = findRevenueLeaseForDate(
+    readJson(LEASES_FILE, { leases: [] }).leases,
+    { id: driverId, phone: driverPhone, name: driverName },
+    billDate
+  );
   const existing = (invoicesData.invoices || []).find(
     inv =>
       toDateOnly(inv.invoiceDate) === billDate &&
       inv.source === 'rapido-sharing' &&
-      ((leaseId && inv.leaseId === leaseId) ||
+      ((lease && inv.leaseId === lease.id) ||
         (p10 && normalizePhone10(inv.driverPhone || inv.customerPhone) === p10))
   );
   if (existing) {
@@ -3226,14 +3262,21 @@ router.post('/rapido-sharing/generate-invoice', (req, res) => {
       data: existing
     });
   }
+  if (!lease) {
+    return res.status(409).json({
+      success: false,
+      code: 'NO_REVENUE_LEASE',
+      message: `${driverName} had no revenue-share lease on ${formatDisplayDate(billDate)}, so no Rapido invoice can be generated.`
+    });
+  }
 
   const invNumber = `INV-26-${uniqueSuffix()}`;
 
   const newInvoice = {
     id: invNumber,
     invoiceNumber: invNumber,
-    leaseId: leaseId || null,
-    leaseNumber: leaseNumber || null,
+    leaseId: lease.id,
+    leaseNumber: lease.leaseNumber || null,
     customerName: driverName,
     customerId: `CUST-26-${uniqueSuffix()}`,
     driverId: driverId || null,

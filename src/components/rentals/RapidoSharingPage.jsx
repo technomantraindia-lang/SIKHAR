@@ -42,6 +42,9 @@ const formatTime = (iso) => {
   return d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) + ' IST';
 };
 
+// Only trips made under a revenue-share lease can be invoiced.
+const isReadyToBill = (row) => Boolean(row?.billable) && !row.existingInvoice && Number(row.sikharShare || 0) > 0;
+
 export default function RapidoSharingPage({ onNavigate }) {
   const [selectedDate, setSelectedDate] = useState(getLocalToday);
   const [data, setData] = useState({ date: getLocalToday(), totals: {}, drivers: [] });
@@ -108,7 +111,7 @@ export default function RapidoSharingPage({ onNavigate }) {
   const allDrivers = useMemo(() => data.drivers || [], [data.drivers]);
 
   const pendingRows = useMemo(
-    () => allDrivers.filter((r) => Number(r.sikharShare || 0) > 0 && !r.existingInvoice),
+    () => allDrivers.filter(isReadyToBill),
     [allDrivers]
   );
 
@@ -120,7 +123,7 @@ export default function RapidoSharingPage({ onNavigate }) {
     for (const r of allDrivers) {
       if (Number(r.tripCount || 0) > 0) withTrips += 1;
       if (r.existingInvoice) invoiced += 1;
-      else if (Number(r.sikharShare || 0) > 0) ready += 1;
+      else if (isReadyToBill(r)) ready += 1;
       else zero += 1;
     }
     return { all: allDrivers.length, todayTrips: withTrips, ready, invoiced, zero };
@@ -169,9 +172,9 @@ export default function RapidoSharingPage({ onNavigate }) {
   const filteredDrivers = useMemo(() => {
     return allDrivers.filter((r) => {
       if (statusFilter === 'todayTrips' && Number(r.tripCount || 0) <= 0) return false;
-      if (statusFilter === 'ready' && (r.existingInvoice || Number(r.sikharShare || 0) <= 0)) return false;
+      if (statusFilter === 'ready' && !isReadyToBill(r)) return false;
       if (statusFilter === 'invoiced' && !r.existingInvoice) return false;
-      if (statusFilter === 'zero' && (r.existingInvoice || Number(r.sikharShare || 0) > 0)) return false;
+      if (statusFilter === 'zero' && (r.existingInvoice || isReadyToBill(r))) return false;
 
       if (!searchTerm.trim()) return true;
       const q = searchTerm.toLowerCase();
@@ -219,8 +222,10 @@ export default function RapidoSharingPage({ onNavigate }) {
           value: (r) =>
             r.existingInvoice
               ? r.existingInvoice.status || 'Pending'
-              : Number(r.sikharShare || 0) > 0
+              : isReadyToBill(r)
               ? 'Ready to Bill'
+              : Number(r.sikharShare || 0) > 0
+              ? 'No Lease'
               : 'No Trips'
         },
         { label: 'Invoice Number', value: (r) => r.existingInvoice?.invoiceNumber || '-' }
@@ -671,7 +676,7 @@ export default function RapidoSharingPage({ onNavigate }) {
             {!loading && filteredDrivers.map((row) => {
               const hasInv = Boolean(row.existingInvoice);
               const isPaid = row.existingInvoice?.status === 'Paid' || row.existingInvoice?.status === 'Waived';
-              const canGenerate = !hasInv && Number(row.sikharShare || 0) > 0;
+              const canGenerate = isReadyToBill(row);
               return (
                 <tr key={row.key} style={{ borderBottom: '1px solid #f1f5f9' }}>
                   <td style={{ padding: '11px 14px' }}>
@@ -788,11 +793,11 @@ export default function RapidoSharingPage({ onNavigate }) {
                           borderRadius: '999px',
                           fontSize: '11px',
                           fontWeight: 650,
-                          background: Number(row.sikharShare || 0) > 0 ? '#eff6ff' : '#f1f5f9',
-                          color: Number(row.sikharShare || 0) > 0 ? '#1d4ed8' : '#64748b'
+                          background: canGenerate ? '#eff6ff' : '#f1f5f9',
+                          color: canGenerate ? '#1d4ed8' : '#64748b'
                         }}
                       >
-                        {Number(row.sikharShare || 0) > 0 ? 'Ready to Bill' : 'No Billable Trips'}
+                        {canGenerate ? 'Ready to Bill' : Number(row.sikharShare || 0) > 0 ? 'No Lease - Not Billed' : 'No Billable Trips'}
                       </span>
                     )}
                   </td>
@@ -1006,8 +1011,10 @@ export default function RapidoSharingPage({ onNavigate }) {
               <div style={{ fontSize: '12px', color: '#475569' }}>
                 {inspectedDriver.existingInvoice
                   ? `Invoice ${inspectedDriver.existingInvoice.invoiceNumber} (${inspectedDriver.existingInvoice.status})`
-                  : Number(inspectedDriver.sikharShare || 0) > 0
+                  : isReadyToBill(inspectedDriver)
                     ? `Ready to generate invoice for ${formatInr(inspectedDriver.sikharShare)}`
+                    : Number(inspectedDriver.sikharShare || 0) > 0
+                    ? 'No revenue-share lease on this date, so these trips are not billed'
                     : 'No billable amount for this date'}
               </div>
               <div style={{ display: 'flex', gap: '8px' }}>
@@ -1027,7 +1034,7 @@ export default function RapidoSharingPage({ onNavigate }) {
                 >
                   Close
                 </button>
-                {!inspectedDriver.existingInvoice && Number(inspectedDriver.sikharShare || 0) > 0 && (
+                {isReadyToBill(inspectedDriver) && (
                   <button
                     type="button"
                     disabled={generatingKey === inspectedDriver.key}

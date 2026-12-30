@@ -135,7 +135,7 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
     grossFare: '320',
     tollTax: '0',
     partnerFee: '40',
-    splitType: 'Revenue Share (75/25)',
+    splitType: 'Daily Earning Slabs (As per Driver Lease)',
     status: 'Live',
     notes: ''
   });
@@ -270,7 +270,7 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
           grossFare: '320',
           tollTax: '0',
           partnerFee: '40',
-          splitType: 'Revenue Share (75/25)',
+          splitType: 'Daily Earning Slabs (As per Driver Lease)',
           status: 'Live',
           notes: ''
         });
@@ -389,7 +389,7 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
             Trips Control Tower
           </h1>
           <div className="executive-subline">
-            Real-time commercial trip telemetry · Automated 75/25 revenue share reconciliation · Partner dispatch feeds
+            Real-time commercial trip telemetry · Automated daily slab revenue share reconciliation (20%–40% Driver / 60%–80% Sikhar) · Partner dispatch feeds
           </div>
         </div>
 
@@ -695,9 +695,19 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
                           <div style={{ fontWeight: 800, color: '#0f172a' }}>
                             ₹{trip.grossFare}
                           </div>
-                          <div style={{ fontSize: '10.5px', color: '#16a34a', fontWeight: 700 }}>
-                            D: ₹{trip.driverShare} · S: ₹{trip.sikharShare}
-                          </div>
+                          {isLive ? (
+                            <div style={{ fontSize: '10.5px', color: '#0284c7', fontWeight: 650 }}>
+                              Pending Completion ({trip.driverSharePercent ?? 20}%/{trip.sikharSharePercent ?? 80}% Slab)
+                            </div>
+                          ) : isCancelled ? (
+                            <div style={{ fontSize: '10.5px', color: '#94a3b8', fontWeight: 600 }}>
+                              Cancelled · ₹0
+                            </div>
+                          ) : (
+                            <div style={{ fontSize: '10.5px', color: '#16a34a', fontWeight: 700 }}>
+                              D: ₹{trip.driverShare} ({trip.driverSharePercent ?? 20}%) · S: ₹{trip.sikharShare} ({trip.sikharSharePercent ?? 80}%)
+                            </div>
+                          )}
                         </td>
 
                         {/* Status */}
@@ -883,6 +893,15 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
                   <span>Split Formula</span>
                   <span className="pill purple">{selectedTrip.splitType}</span>
                 </div>
+                {Number(selectedTrip.dailyGrossCollection || 0) > 0 && (
+                  <div className="row">
+                    <span>Driver Daily Collection (Slab)</span>
+                    <b>
+                      ₹{Number(selectedTrip.dailyGrossCollection).toLocaleString('en-IN')}
+                      {selectedTrip.appliedSlab?.label ? ` (${selectedTrip.appliedSlab.label})` : ''}
+                    </b>
+                  </div>
+                )}
                 <div className="row">
                   <span>Gross Passenger Fare</span>
                   <b>₹{selectedTrip.grossFare}</b>
@@ -900,11 +919,15 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
                   <b>₹{selectedTrip.netFare}</b>
                 </div>
                 <div className="row" style={{ background: '#f0fdf4', padding: '6px 10px', borderRadius: '6px', marginTop: '6px' }}>
-                  <span style={{ color: '#16a34a', fontWeight: 700 }}>Driver Entitlement (75%)</span>
+                  <span style={{ color: '#16a34a', fontWeight: 700 }}>
+                    Driver Entitlement ({selectedTrip.driverSharePercent ?? 20}%)
+                  </span>
                   <b style={{ color: '#16a34a', fontSize: '14px' }}>₹{selectedTrip.driverShare}</b>
                 </div>
                 <div className="row" style={{ background: '#eff6ff', padding: '6px 10px', borderRadius: '6px', marginTop: '4px' }}>
-                  <span style={{ color: '#1769ff', fontWeight: 700 }}>Sikhar Retained Share (25%)</span>
+                  <span style={{ color: '#1769ff', fontWeight: 700 }}>
+                    Sikhar Retained Share ({selectedTrip.sikharSharePercent ?? 80}%)
+                  </span>
                   <b style={{ color: '#1769ff', fontSize: '14px' }}>₹{selectedTrip.sikharShare}</b>
                 </div>
               </div>
@@ -1150,8 +1173,7 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
                   value={tripForm.splitType}
                   onChange={(e) => setTripForm({ ...tripForm, splitType: e.target.value })}
                 >
-                  <option value="Daily Earning Slabs (As per Driver Lease)">Daily Earning Slabs (As per Driver&apos;s Today Total)</option>
-                  <option value="Revenue Share (75/25)">Revenue Share: 75% Driver Entitlement / 25% Sikhar Retained</option>
+                  <option value="Daily Earning Slabs (As per Driver Lease)">Daily Collection Slabs (&lt;₹2.5k 20/80 · ₹2.5k–2.9k 25/75 · ₹3k–3.4k 28/72 · ₹3.5k–3.9k 35/65 · ₹4k+ 40/60)</option>
                   <option value="Fixed Lease (100% Driver)">Fixed Lease: 100% Driver Entitlement (Subscription Deal)</option>
                 </AdminOptionSelect>
               </div>
@@ -1163,19 +1185,19 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
                 </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px', flexWrap: 'wrap', gap: '8px' }}>
                   <span>Net Fare: <strong>₹{Math.max(0, (Number(tripForm.grossFare) || 0) - (Number(tripForm.partnerFee) || 0))}</strong></span>
-                  {tripForm.splitType?.includes('Slab') ? (
-                    <span style={{ color: '#6d28d9', fontWeight: 700, fontSize: '12px' }}>
-                      Split applied dynamically as per Driver&apos;s Daily Earning Slabs (see Rental Invoices → Rapido Sharing)
-                    </span>
-                  ) : (
+                  {tripForm.splitType?.includes('Fixed') ? (
                     <>
                       <span style={{ color: '#16a34a', fontWeight: 700 }}>
-                        Driver Share: ₹{(Math.max(0, (Number(tripForm.grossFare) || 0) - (Number(tripForm.partnerFee) || 0)) * (tripForm.splitType?.includes('Fixed') ? 1 : 0.75)).toFixed(1)}
+                        Driver Share: ₹{Math.max(0, (Number(tripForm.grossFare) || 0) - (Number(tripForm.partnerFee) || 0)).toFixed(1)} (100%)
                       </span>
                       <span style={{ color: '#1769ff', fontWeight: 700 }}>
-                        Sikhar Share: ₹{(Math.max(0, (Number(tripForm.grossFare) || 0) - (Number(tripForm.partnerFee) || 0)) * (tripForm.splitType?.includes('Fixed') ? 0 : 0.25)).toFixed(1)}
+                        Sikhar Share: ₹0.0 (0%)
                       </span>
                     </>
+                  ) : (
+                    <span style={{ color: '#6d28d9', fontWeight: 700, fontSize: '12px' }}>
+                      Split applied automatically as per Driver&apos;s Daily Collection Slab (&lt;₹2,500: 20/80 · ₹2,500–2,999: 25/75 · ₹3,000–3,499: 28/72 · ₹3,500–3,999: 35/65 · ₹4,000+: 40/60)
+                    </span>
                   )}
                 </div>
               </div>
@@ -1221,7 +1243,7 @@ export default function TripsMasterPage({ onNavigate, onBackToDashboard }) {
                 Rapido &amp; Uber Settlement Statement Feed
               </div>
               <div style={{ fontSize: '12px', color: '#64748b', maxWidth: '400px', margin: '4px auto 18px', lineHeight: 1.5 }}>
-                Parses partner driver IDs, trip distance, gross revenue, deductions, and calculates 75/25 entitlements automatically.
+                Parses partner driver IDs, trip distance, gross revenue, deductions, and calculates Daily Collection Slab splits (20/80 to 40/60) automatically.
               </div>
               <label className="btn primary" style={{ cursor: 'pointer' }}>
                 Choose CSV statement

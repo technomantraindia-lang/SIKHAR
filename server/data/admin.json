@@ -3,7 +3,7 @@
     "id": "ADM-001",
     "name": "Fleet Administrator",
     "email": "admin@sikharfleet.com",
-    "password": "admin123",
+    "password": "scrypt$83ee32ca7708e875f9886a85adfc8126$a063a6087b655e995a3c5f631d7336f85c44af56737741692669c8414c84acbf",
     "role": "Administrator",
     "designation": "Fleet Operations",
     "initials": "FA",
@@ -15,7 +15,53 @@
       "ASSIGNMENT_LOCK",
       "ESTIMATE_APPROVAL"
     ],
-    "lastLogin": "28/12/2026, 10:29:25 am",
-    "sessionToken": "sikhar_auth_token_live_99420"
-  }
+    "lastLogin": "30/12/2026, 10:14:46 am"
+  },
+  "sessions": [
+    {
+      "tokenHash": "25c38cee87a060723eef4cfa1605554281ca737903b2ad1e1ca7ee0ae23ee532",
+      "createdAt": "2026-12-30T04:44:46.849Z",
+      "expiresAt": "2027-01-29T04:44:46.849Z"
+    },
+    {
+      "tokenHash": "141a354239bd946b824d03afabfdfb034d5513f90914497784fcf3b954376e0f",
+      "createdAt": "2026-12-29T12:15:43.629Z",
+      "expiresAt": "2027-01-28T12:15:43.629Z"
+    },
+    {
+      "tokenHash": "e1ad7d6281bb50e41fb7df028240a26b4a008eb201ad303cb5db516dcf8faa03",
+      "createdAt": "2026-12-29T10:21:17.153Z",
+      "expiresAt": "2027-01-28T10:21:17.153Z"
+    },
+    {
+      "tokenHash": "540584641de5c9b9f1a00a2d4f3517594046110e795a680837ce92dfec197cfc",
+      "createdAt": "2026-12-29T09:05:27.972Z",
+      "expiresAt": "2027-01-28T09:05:27.972Z"
+    },
+    {
+      "tokenHash": "2a72ce052b66d9d0c0b62f908824cef40f47bb3a7d603d67ba9a945a8f748902",
+      "createdAt": "2026-12-29T05:12:52.979Z",
+      "expiresAt": "2027-01-28T05:12:52.979Z"
+    },
+    {
+      "tokenHash": "ad6da037e1d4f8b55219f273b82b2e8bbdba0fa08955b59aa26a0b66c118442b",
+      "createdAt": "2026-12-29T04:19:04.577Z",
+      "expiresAt": "2027-01-28T04:19:04.577Z"
+    },
+    {
+      "tokenHash": "7917e3c7367b267535a696c96141a25f2d29754ada66f3e36b786e58a7a74608",
+      "createdAt": "2026-12-28T16:34:57.439Z",
+      "expiresAt": "2027-01-27T16:34:57.439Z"
+    },
+    {
+      "tokenHash": "537a3e109e9b82abd2fb95f07696d8496ddcc919b8278798244ff0358aab5a35",
+      "createdAt": "2026-12-28T11:06:01.795Z",
+      "expiresAt": "2027-01-27T11:06:01.795Z"
+    },
+    {
+      "tokenHash": "05d340b84979d48b0d280d99c6218420d71db522be39509dd9eac6844fa6dd8e",
+      "createdAt": "2026-12-28T10:25:25.316Z",
+      "expiresAt": "2027-01-27T10:25:25.316Z"
+    }
+  ]
 }

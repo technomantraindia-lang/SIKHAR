@@ -86,6 +86,25 @@ test("another driver's trips in the same vehicle are not billed to the leasehold
   assert.equal(invoicesOf('9000000002').find(i => i.source === 'rapido-sharing').totalAmount, 1875);
 });
 
+test('Rapido trips without a revenue-share lease are not billed', async () => {
+  const rows = (await admin.get(`/api/rentals/rapido-sharing?date=${ist()}`)).body.data.drivers;
+  const rowOf = phone => rows.find(r => String(r.driverPhone).slice(-10) === phone);
+  assert.equal(rowOf('9000000003').billable, false);
+  assert.equal(rowOf('9000000002').billable, true);
+
+  const bill = (phone, name, date, extra) => admin.post('/api/rentals/rapido-sharing/generate-invoice', {
+    date, driverName: name, driverPhone: phone, grossEarnings: 500, tripCount: 1, ...extra
+  });
+  const wallet = driverOf('drv-3').wallet;
+  assert.equal((await bill('9000000003', 'Imran', ist())).status, 409);
+  // Neither another driver's lease nor a date before the own lease is enough.
+  assert.equal((await bill('9000000003', 'Imran', ist(), { leaseId: rowOf('9000000002').leaseId })).status, 409);
+  assert.equal((await bill('9000000002', 'Asha', ist(-1))).status, 409);
+  assert.equal(invoicesOf('9000000003').length, 0);
+  assert.deepEqual(driverOf('drv-3').wallet, wallet);
+  assert.equal((await bill('9000000002', 'Asha', ist())).body.alreadyExists, true);
+});
+
 test('partial, late and staging webhooks keep a finished trip intact', async () => {
   await server.request('PUT', '/api/v1/fleet/on_order_status/RD1', { body: { status: 'started' } });
   const trip = server.read('trips').trips.find(t => t.id === 'RD1');
