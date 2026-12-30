@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Users,
   User,
@@ -6,10 +6,16 @@ import {
   CheckCircle2,
   FileUp,
   FileText,
-  Trash2
+  Trash2,
+  AlertTriangle
 } from '../common/Icons';
-import { onboardDriverApi, updateDriverApi } from '../../services/api';
+import { fetchDriversApi, onboardDriverApi, updateDriverApi } from '../../services/api';
 import AdminOptionSelect from '../common/AdminOptionSelect';
+
+const normPhone10 = (value = '') => {
+  const digits = String(value || '').replace(/\D/g, '');
+  return digits.length >= 10 ? digits.slice(-10) : digits;
+};
 
 function detectFileCategory(fileName = '') {
   const lower = fileName.toLowerCase();
@@ -56,8 +62,53 @@ export default function AddDriverPage({ onBack, onDriverCreated, onDriverUpdated
   const [mobileVerified, setMobileVerified] = useState(Boolean(driver?.phone));
   const fileInputRef = useRef(null);
   const [uploadedFiles, setUploadedFiles] = useState([]);
+  const [existingDrivers, setExistingDrivers] = useState([]);
+  const [formError, setFormError] = useState('');
 
   const [formData, setFormData] = useState(createEmptyFormData);
+
+  useEffect(() => {
+    let active = true;
+    fetchDriversApi()
+      .then((res) => {
+        if (!active) return;
+        const list = res?.data?.drivers || res?.drivers || [];
+        if (Array.isArray(list)) setExistingDrivers(list);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const findExistingByNumber = (numStr) => {
+    const p10 = normPhone10(numStr);
+    if (p10.length < 10) return null;
+    return (
+      existingDrivers.find(
+        (d) =>
+          (!driver?.id || d.id !== driver.id) &&
+          (normPhone10(d.phone) === p10 || normPhone10(d.altPhone) === p10)
+      ) || null
+    );
+  };
+
+  const duplicatePrimaryOwner = useMemo(
+    () => findExistingByNumber(formData.phone),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [existingDrivers, formData.phone, driver?.id]
+  );
+
+  const duplicateAltOwner = useMemo(
+    () => findExistingByNumber(formData.altPhone),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [existingDrivers, formData.altPhone, driver?.id]
+  );
+
+  const samePrimaryAndAlt =
+    normPhone10(formData.phone).length >= 10 &&
+    normPhone10(formData.altPhone).length >= 10 &&
+    normPhone10(formData.phone) === normPhone10(formData.altPhone);
 
   useEffect(() => {
     if (!driver) {
@@ -176,8 +227,29 @@ export default function AddDriverPage({ onBack, onDriverCreated, onDriverUpdated
 
   const handleSubmit = async (e) => {
     if (e && e.preventDefault) e.preventDefault();
+    setFormError('');
     if (!formData.name.trim() || !formData.phone.trim() || !formData.drivingLicence.trim()) {
-      alert('Please fill in required fields: Full Name, Mobile Phone, and Commercial Driving Licence.');
+      const msg = 'Please fill in required fields: Full Name, Mobile Phone, and Commercial Driving Licence.';
+      setFormError(msg);
+      alert(msg);
+      return;
+    }
+    if (duplicatePrimaryOwner) {
+      const msg = `Driver already exists: ${duplicatePrimaryOwner.name} (${duplicatePrimaryOwner.id}) is already registered with mobile number ${formData.phone.trim()}.`;
+      setFormError(msg);
+      alert(msg);
+      return;
+    }
+    if (duplicateAltOwner) {
+      const msg = `Driver already exists: ${duplicateAltOwner.name} (${duplicateAltOwner.id}) is already registered with alternate number ${formData.altPhone.trim()}.`;
+      setFormError(msg);
+      alert(msg);
+      return;
+    }
+    if (samePrimaryAndAlt) {
+      const msg = 'Alternate mobile number cannot be the same as primary mobile number.';
+      setFormError(msg);
+      alert(msg);
       return;
     }
 
@@ -221,7 +293,9 @@ export default function AddDriverPage({ onBack, onDriverCreated, onDriverUpdated
         onBack();
       }
     } catch (err) {
-      alert(err.message || 'Failed to onboard driver. Please try again.');
+      const msg = err.message || 'Failed to onboard driver. Please try again.';
+      setFormError(msg);
+      alert(msg);
     } finally {
       setLoading(false);
     }
@@ -269,6 +343,35 @@ export default function AddDriverPage({ onBack, onDriverCreated, onDriverUpdated
           </div>
         </div>
       </div>
+
+      {/* Duplicate / Validation Alert Banner */}
+      {(formError || duplicatePrimaryOwner || duplicateAltOwner || samePrimaryAndAlt) && (
+        <div
+          style={{
+            marginBottom: '14px',
+            padding: '12px 16px',
+            borderRadius: '10px',
+            background: '#fef2f2',
+            border: '1.5px solid #fca5a5',
+            color: '#991b1b',
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            fontSize: '13px',
+            fontWeight: 700
+          }}
+        >
+          <AlertTriangle size={18} />
+          <span>
+            {formError ||
+              (duplicatePrimaryOwner
+                ? `Driver already exists: ${duplicatePrimaryOwner.name} (${duplicatePrimaryOwner.id}) is already registered with mobile number ${formData.phone.trim()}.`
+                : duplicateAltOwner
+                ? `Driver already exists: ${duplicateAltOwner.name} (${duplicateAltOwner.id}) is already registered with alternate number ${formData.altPhone.trim()}.`
+                : 'Alternate mobile number cannot be the same as primary mobile number.')}
+          </span>
+        </div>
+      )}
 
       {/* Full-Width Two-Column Clean Form Layout */}
       <form onSubmit={handleSubmit} noValidate autoComplete="off" className="adp-clean-form">
@@ -373,6 +476,11 @@ export default function AddDriverPage({ onBack, onDriverCreated, onDriverUpdated
                     {mobileVerified ? '✓ Verified' : otpSent ? 'Resend' : 'Verify'}
                   </button>
                 </div>
+                {duplicatePrimaryOwner && (
+                  <div style={{ color: '#dc2626', fontSize: '11.5px', fontWeight: 700, marginTop: '4px' }}>
+                    Driver already exists: {duplicatePrimaryOwner.name} ({duplicatePrimaryOwner.id})
+                  </div>
+                )}
               </div>
 
               <div className="adp-form-group">
@@ -387,6 +495,16 @@ export default function AddDriverPage({ onBack, onDriverCreated, onDriverUpdated
                     onChange={(e) => updateField('altPhone', e.target.value)}
                   />
                 </div>
+                {duplicateAltOwner && (
+                  <div style={{ color: '#dc2626', fontSize: '11.5px', fontWeight: 700, marginTop: '4px' }}>
+                    Driver already exists: {duplicateAltOwner.name} ({duplicateAltOwner.id})
+                  </div>
+                )}
+                {!duplicateAltOwner && samePrimaryAndAlt && (
+                  <div style={{ color: '#dc2626', fontSize: '11.5px', fontWeight: 700, marginTop: '4px' }}>
+                    Alternate number must differ from primary number.
+                  </div>
+                )}
               </div>
 
               <div className="adp-form-group full-width">

@@ -1,9 +1,9 @@
 {
   "kpis": {
-    "openTickets": 0,
-    "p1Critical": 0,
+    "openTickets": 1,
+    "p1Critical": 1,
     "slaBreached": 0,
-    "resolvedToday": 5,
+    "resolvedToday": 0,
     "avgResolution": "2h 18m"
   },
   "categories": [
@@ -81,6 +81,116 @@
     }
   ],
   "tickets": [
+    {
+      "id": "ESC-1029",
+      "driver": "Vikas Kumar",
+      "driverId": "drv-61",
+      "driverPhone": "8920241652",
+      "vehicle": "MP07AD9239",
+      "vehicleModel": "Fleet Vehicle",
+      "category": "Vehicle Breakdown",
+      "priority": "P1",
+      "status": "In Review",
+      "owner": "Mohit",
+      "team": "Fleet Operations",
+      "createdAt": "2026-12-30T12:25:20.174Z",
+      "location": "Gurgaon Hub #1",
+      "problem": "VEHICLE GOT BREAKDOWN ON ROAD",
+      "impact": "Maintenance ticket raised by driver from 24/7 SOS portal.",
+      "source": "Driver App SOS",
+      "maintenanceType": "Minor",
+      "evidence": [],
+      "messages": [
+        {
+          "id": "msg-init-ESC-1029",
+          "sender": "driver",
+          "senderName": "Driver: Vikas Kumar",
+          "type": "text",
+          "text": "[Vehicle: MP07AD9239] VEHICLE GOT BREAKDOWN ON ROAD",
+          "timestamp": "05:55 PM",
+          "fullTime": "30 Dec, 05:55 PM",
+          "status": "delivered"
+        },
+        {
+          "id": "msg-maint-MYA3ZDSK",
+          "sender": "admin",
+          "senderName": "Admin (Mohit)",
+          "type": "text",
+          "text": "Update: Vehicle MP07AD9239 has been checked into Krishna Automobiles for Minor Maintenance (estimated 1 day, expected till 2026-12-31).",
+          "timestamp": "05:56 PM",
+          "fullTime": "30 Dec, 05:56 PM",
+          "status": "delivered"
+        }
+      ],
+      "journey": [
+        {
+          "step": 1,
+          "title": "Raise and triage",
+          "desc": "Ticket raised from Driver App SOS. Triaged to P1 (Fleet Operations).",
+          "status": "completed",
+          "timestamp": "30 Dec, 05:55 PM",
+          "actor": "Vikas Kumar"
+        },
+        {
+          "step": 2,
+          "title": "Assign and respond",
+          "desc": "Routed to Fleet Operations; assigned to Mohit. SLA timer started.",
+          "status": "completed",
+          "timestamp": "30 Dec, 05:55 PM",
+          "actor": "Mohit"
+        },
+        {
+          "step": 3,
+          "title": "Investigate and act",
+          "desc": "Investigation and operational resolution pending.",
+          "status": "in_progress",
+          "timestamp": "In Progress",
+          "actor": "Mohit"
+        },
+        {
+          "step": 4,
+          "title": "Resolve, confirm and close",
+          "desc": "Awaiting resolution actions and driver confirmation.",
+          "status": "pending",
+          "timestamp": "Pending",
+          "actor": "Mohit"
+        }
+      ],
+      "linkedRecords": {
+        "vehicle": "MP07AD9239",
+        "maintenanceJobId": "JC-2026-00131"
+      },
+      "timeline": [
+        {
+          "time": "30 Dec, 05:56 PM",
+          "user": "Admin",
+          "text": "Vehicle MP07AD9239 sent to Minor Maintenance (Krishna Automobiles) for est. 1 day(s) until 2026-12-31. Job Card: JC-2026-00131. Locked in maintenance until Admin resolves ticket."
+        },
+        {
+          "time": "30 Dec, 05:55 PM",
+          "user": "Vikas Kumar (Driver App)",
+          "text": "Ticket ESC-1029 created for Vikas Kumar (MP07AD9239) under category \"Vehicle Breakdown\"."
+        }
+      ],
+      "slaBreached": false,
+      "sla": "1h 00m remaining",
+      "maintenanceState": {
+        "active": true,
+        "severity": "Minor",
+        "estimatedDays": 1,
+        "sentAt": "2026-12-30T12:26:00.980Z",
+        "sentDate": "2026-12-30",
+        "expectedReturnDate": "2026-12-31",
+        "workshop": "Krishna Automobiles",
+        "note": "",
+        "jobCardId": "JC-2026-00131",
+        "vehicleFoundInFleet": true,
+        "previousStatus": "On Road",
+        "previousDriver": "Unassigned",
+        "previousDriverPhone": "",
+        "lockedUntilAdminResolves": true
+      }
+    },
     {
       "id": "ESC-1028",
       "driver": "vaibhav",

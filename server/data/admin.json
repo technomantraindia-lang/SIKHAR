@@ -15,9 +15,14 @@
       "ASSIGNMENT_LOCK",
       "ESTIMATE_APPROVAL"
     ],
-    "lastLogin": "30/12/2026, 10:14:46 am"
+    "lastLogin": "30/12/2026, 1:44:16 pm"
   },
   "sessions": [
+    {
+      "tokenHash": "1775a8f7f5d8979ab29b5002a72a1d05a866f4395f24cc0131177d7e13114f4e",
+      "createdAt": "2026-12-30T08:14:16.768Z",
+      "expiresAt": "2027-01-29T08:14:16.768Z"
+    },
     {
       "tokenHash": "25c38cee87a060723eef4cfa1605554281ca737903b2ad1e1ca7ee0ae23ee532",
       "createdAt": "2026-12-30T04:44:46.849Z",

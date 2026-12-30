@@ -5,7 +5,7 @@
 - Indexed source files: 150
 - Structural edges: 488
 - Matched end-to-end flows: 0
-- Updated: 2026-12-29T12:17:01.074Z
+- Updated: 2026-12-30T10:09:04.756Z
 
 ## Routes
 - ROUTE GET / -> handler @ server/routes/assignmentRoutes.js
@@ -159,7 +159,7 @@
 - SYMBOL src/components/driver-portal/DriverTopHeader.jsx: DriverTopHeader
 - SYMBOL src/components/driver-portal/DriverVehicleView.jsx: DriverVehicleView, mapLeaseDisplayStatus, handleSync, rank
 - SYMBOL src/components/driver-portal/DriverWalletView.jsx: DriverWalletView, handleConfirmRazorpayDemo
-- SYMBOL src/components/drivers/AddDriverPage.jsx: detectFileCategory, createEmptyFormData, AddDriverPage, formatFileSize, handleFilesSelected, handleUpdateFileCategory, handleRemoveUploadedFile, updateField, handleSendOtp, handleSubmit
+- SYMBOL src/components/drivers/AddDriverPage.jsx: detectFileCategory, createEmptyFormData, AddDriverPage, normPhone10, findExistingByNumber, formatFileSize, handleFilesSelected, handleUpdateFileCategory, handleRemoveUploadedFile, updateField
 - SYMBOL src/components/drivers/AllDriversListPage.jsx: AllDriversListPage, showToast, handleDeleteDriver
 - SYMBOL src/components/drivers/DriverControlTower.jsx: DriverControlTower, triggerToast, handleSelectDriver, handleBackToTower, handleDeleteDriver, handleOpenAddDriver, handleOpenEditDriver, selectFilter, getDriverStatusDisplay
 - SYMBOL src/components/drivers/DriverDetailPage.jsx: detectFileCategory, hasRealFile, isImageDoc, isPdfDoc, getStatusDisplay, formatPhoneClean, DriverDetailPage, showToast, formatFileSize, handleMultiFileUpload

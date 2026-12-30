@@ -572,6 +572,34 @@ export async function topupDriverWalletApi(id, amount, method = 'Admin Credit Vo
   }
 }
 
+export async function topupDriverWalletRazorpayDemoApi(
+  id,
+  { amount, paymentMode = 'UPI', upiId = '', razorpayPaymentId = '' } = {}
+) {
+  try {
+    const payload = { amount: Number(amount), paymentMode };
+    if (upiId && String(upiId).trim()) {
+      payload.upiId = String(upiId).trim();
+    }
+    if (razorpayPaymentId) {
+      payload.razorpayPaymentId = razorpayPaymentId;
+    }
+    const response = await apiFetch(`${API_BASE}/drivers/${encodeURIComponent(id)}/wallet/topup-razorpay-demo`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.message || 'Failed to add money to wallet.');
+    }
+    return data;
+  } catch (err) {
+    console.error('Driver wallet Razorpay demo topup error:', err);
+    throw err;
+  }
+}
+
 export async function deductDriverWalletApi(id, { amount, category = 'Lease / Rental Charge', reason = '', reference = '', invoiceId = '' }) {
   try {
     const response = await apiFetch(`${API_BASE}/drivers/${encodeURIComponent(id)}/wallet/deduct`, {

@@ -1,3 +1,6 @@
+import { toDateOnly } from './dates.js';
+import { matchesDriver } from './driverMatch.js';
+
 export function roundMoney(value) {
   return Math.round((Number(value) || 0) * 100) / 100;
 }
@@ -16,6 +19,49 @@ export function invoiceDue(invoice) {
     ? Number(invoice.balanceDue)
     : (Number(invoice.totalAmount) || 0) - (Number(invoice.amountPaid) || 0);
   return Math.max(0, roundMoney(due));
+}
+
+// Checks whether an automated invoice is backed by a started (Active or Ended) lease covering its date.
+export function hasStartedCoveringLease(invoice, leases = [], driverRef = null) {
+  if (!invoice) return false;
+  if (invoice.source === 'manual' || invoice.manualOverride) return true;
+
+  const ref = driverRef || {
+    id: invoice.driverId || invoice.customerId,
+    phone: invoice.driverPhone || invoice.customerPhone,
+    name: invoice.driverName || invoice.customerName
+  };
+
+  if (invoice.source === 'escrow-deposit') {
+    const matched = (leases || []).find(
+      (l) =>
+        (invoice.leaseId && l.id === invoice.leaseId) ||
+        (invoice.leaseNumber && l.leaseNumber === invoice.leaseNumber) ||
+        matchesDriver(ref, l)
+    );
+    return Boolean(matched && !['Cancelled', 'Terminated'].includes(matched.status));
+  }
+
+  const dateOnly = toDateOnly(invoice.invoiceDate || invoice.startDate);
+  const isRapidoInv = invoice.source === 'rapido-sharing';
+
+  return (leases || []).some((l) => {
+    if (!l || (l.status !== 'Active' && l.status !== 'Ended')) return false;
+    if (isRapidoInv && !String(l.dealType || '').toLowerCase().includes('revenue')) return false;
+
+    const idOrNoMatch =
+      (invoice.leaseId && l.id === invoice.leaseId) ||
+      (invoice.leaseNumber && l.leaseNumber === invoice.leaseNumber);
+    if (!idOrNoMatch && !matchesDriver(ref, l)) return false;
+
+    const startOnly = toDateOnly(l.startDate);
+    const endOnly = toDateOnly(l.endDate);
+    const endedOnly = l.status === 'Ended' ? toDateOnly(l.endedAt) : '';
+    if (dateOnly && startOnly && dateOnly < startOnly) return false;
+    if (dateOnly && endOnly && dateOnly > endOnly) return false;
+    if (dateOnly && endedOnly && dateOnly > endedOnly) return false;
+    return true;
+  });
 }
 
 // Wallet dues are the wallet's own record of the same unpaid invoices, so the two are

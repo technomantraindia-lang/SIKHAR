@@ -6,7 +6,7 @@
 - Technology: React, Vite, Express, MySQL, Node.js/npm
 - Active file at refresh: None
 - Local code graph: 150 files · 488 edges · 0 matched flows
-- Refreshed: 2026-12-29T12:17:01.084Z
+- Refreshed: 2026-12-30T10:09:04.769Z
 
 ## Framework Intelligence (V4.7.8)
 - Profiles: react, node
@@ -117,7 +117,7 @@
 - server/routes/ocrRoutes.js: POST /gemini, GET /status, extractBase64
 - server/routes/optionsRoutes.js: GET /, POST /, readLocalOptions, writeLocalOptions, normalizeGroup, normalizeOption, localOptionsFor, ensureOptionsSchema, seedGroup
 - server/routes/rapidoRoutes.js: PUT /on_order_status, PUT /on_order_status/:orderId, PUT /prod/on_order_status, PUT /prod/on_order_status/:orderId, PUT /staging/on_order_status, PUT /staging/on_order_status/:orderId, PUT /stage/on_order_status, PUT /stage/on_order_status/:orderId, verifyRapidoApiKey, formatLocationString, environmentOf, handleOrderStatus
-- server/routes/tripRoutes.js: GET /, GET /:id, POST /, POST /import, PATCH /:id/status, POST /:id/escalate, nextTripId, getTripsData, saveTripsData, updateKpiCounts, enrichedTrips
+- server/routes/tripRoutes.js: GET /, GET /:id, POST /, POST /import, PATCH /:id/status, POST /:id/escalate, nextTripId, getTripsData, saveTripsData, updateKpiCounts
 - tests/.tmp/run-2DMSat/server/routes/assignmentRoutes.js: GET /, POST /, POST /:id/revert, POST /:id/extend, syncAndExpireAssignments, readJson, writeJson, restoreOriginalVehicle, driver, newVehStatus, isAlreadyAllocated, conflictingLease
 - tests/.tmp/run-2DMSat/server/routes/authRoutes.js: POST /login, GET /me, POST /logout, POST /driver/check-email, POST /driver/register, POST /driver/login, GET /driver/me, getAdminFile, getDriversData, saveDriversData, findDriverByIdentifier, getDriverLease
 - tests/.tmp/run-2DMSat/server/routes/complianceRoutes.js: GET /, POST /document, PUT /document/:id/renew, POST /challan, POST /challan/:id/pay, PUT /challan/:id/deduct-wallet, getComplianceData, saveComplianceData, calculateComplianceKpis, deductChallanFromWallet, updateComplianceKpis, byName
@@ -152,4 +152,4 @@
 - tests/.tmp/run-2DMSat/server/routes/assignmentRoutes.js: GET / -> handler, POST / -> handler, POST /:id/revert -> handler, POST /:id/extend -> handler
 - tests/.tmp/run-2DMSat/server/routes/authRoutes.js: POST /login -> handler, GET /me -> handler, POST /logout -> handler, POST /driver/check-email -> handler, POST /driver/register -> handler, POST /driver/login -> handler, GET /driver/me -> handler
 - tests/.tmp/run-2DMSat/server/routes/complianceRoutes.js: GET / -> handler, POST /document -> handler, PUT /document/:id/renew -> handler, POST /challan -> handler, POST /challan/:id/pay -> handler, PUT /challan/:id/deduct-wallet -> handler
-- tests/.tmp/run-2DMSat/serve
+- tests/.tmp/run-2DMSat/server/routes/dashbo

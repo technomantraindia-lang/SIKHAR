@@ -68,3 +68,10 @@ export const createTicket = payload => post('/escalations', payload);
 export const payInvoiceFromWallet = (id, amount) => post(`${invoicePath(id)}/pay-wallet`, { amount });
 export const payInvoiceDemo = (id, { amount, paymentMode, razorpayPaymentId }) =>
   post(`${invoicePath(id)}/pay-razorpay-demo`, { amount, paymentMode, razorpayPaymentId });
+export const topupWalletDemo = (driverId, { amount, paymentMode = 'UPI', upiId = '', razorpayPaymentId } = {}) =>
+  post(`/drivers/${encodeURIComponent(driverId)}/wallet/topup-razorpay-demo`, {
+    amount,
+    paymentMode,
+    ...(upiId ? { upiId } : {}),
+    ...(razorpayPaymentId ? { razorpayPaymentId } : {})
+  });

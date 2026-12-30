@@ -1,6 +1,6 @@
 {
   "summary": {
-    "totalDrivers": 42,
+    "totalDrivers": 43,
     "activeContracts": 57,
     "onDuty": 8,
     "onLeave": 0,
@@ -56,6 +56,100 @@
   ],
   "drivers": [
     {
+      "id": "drv-61",
+      "name": "Vikas Kumar",
+      "email": "",
+      "phone": "8920241652",
+      "altPhone": "",
+      "city": "",
+      "photo": "",
+      "mobileVerified": true,
+      "status": "Ready",
+      "rating": 5,
+      "shift": "",
+      "shiftType": "",
+      "coDriver": null,
+      "location": "",
+      "vehicle": null,
+      "todayGross": "₹0",
+      "todayTrips": 0,
+      "wallet": {
+        "postedBalance": 0,
+        "activeHolds": 0,
+        "spendableBalance": 0,
+        "outstandingDues": 0,
+        "status": "Zero Balance",
+        "autoTopup": false,
+        "lastTopup": "Awaiting First Recharge",
+        "recentTransactions": [
+          {
+            "id": "WTX-MY9UQC76",
+            "date": "30 Dec 2026, 10:00 AM",
+            "type": "Account Created",
+            "amount": "₹0.00",
+            "method": "System Onboarding",
+            "status": "Ready for Recharge"
+          }
+        ]
+      },
+      "kyc": {
+        "dob": "02/08/1994",
+        "gender": "Male",
+        "fatherName": "",
+        "aadhaar": "",
+        "aadhaarVerified": true,
+        "panCard": "",
+        "panVerified": true,
+        "drivingLicence": "GHAJGKHA",
+        "dlExpiry": "",
+        "dlCategory": "",
+        "dlStatus": "Valid",
+        "status": "Submitted",
+        "policeVerification": "Pending Review",
+        "emergencyContact": "",
+        "reference": null,
+        "address": ""
+      },
+      "documents": [
+        {
+          "id": "doc-dl-drv-61",
+          "type": "Driving Licence",
+          "category": "dl",
+          "title": "Commercial Motor Vehicle Driving Licence (LMV-TR)",
+          "docNumber": "GHAJGKHA",
+          "issueDate": "2025-07-08",
+          "expiryDate": "2047-04-08",
+          "verified": true,
+          "uploadedAt": "2026-12-30T08:07:02.469Z",
+          "uploadedBy": "Admin Authority",
+          "fileUrl": "",
+          "fileName": "",
+          "mimeType": "",
+          "fileSize": "",
+          "status": "Verified",
+          "notes": "",
+          "source": "Admin upload"
+        }
+      ],
+      "deal": null,
+      "attendance": {
+        "presentDays": 1,
+        "leaveDays": 0,
+        "punctuality": "100%"
+      },
+      "password": "scrypt$f35140cc2ebbde2ab071efc2e13e8675$5a1836c13de2f03179348341db8f0e02a1a2cbeec4d6cd06ea056b5472feb5da",
+      "sessions": [
+        {
+          "tokenHash": "3d07348a7703f5f244e24d980bc5affd81e047de579fbe93ae84eb5fa38b3ae5",
+          "createdAt": "2026-12-30T12:19:45.862Z",
+          "expiresAt": "2027-01-29T12:19:45.862Z"
+        }
+      ],
+      "isRegistered": true,
+      "registeredAt": "2026-12-30T12:19:45.861Z",
+      "lastLogin": "30/12/2026, 5:49:45 pm"
+    },
+    {
       "id": "drv-60",
       "name": "Lakki Swami",
       "email": "",
@@ -90,7 +184,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "02/08/1993",
@@ -173,7 +268,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1993",
@@ -256,7 +352,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "02/08/1993",
@@ -339,7 +436,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "02/08/1993",
@@ -422,7 +520,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "02/08/1993",
@@ -505,7 +604,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "02/08/1993",
@@ -588,7 +688,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "02/08/1993",
@@ -752,6 +853,11 @@
       "password": "scrypt$482010f7dcd07255a3e36e03849c4dcf$bf0153bd92d9592e2102396adb375db362d57f131d7e7342cdbe8f2e95405fa6",
       "sessions": [
         {
+          "tokenHash": "f0e8f32871d12fb21f2d3301333a7e6f5a08a2bfa14b92034d6e1fbc958b7724",
+          "createdAt": "2026-12-30T12:23:35.446Z",
+          "expiresAt": "2027-01-29T12:23:35.446Z"
+        },
+        {
           "tokenHash": "48e05b8f7129607250b2006d73aad3da0e4c5cfcff29935d69a739ae454d7405",
           "createdAt": "2026-12-29T09:10:08.643Z",
           "expiresAt": "2027-01-28T09:10:08.643Z"
@@ -769,7 +875,7 @@
       ],
       "isRegistered": true,
       "registeredAt": "2026-12-29T05:15:06.322Z",
-      "lastLogin": "29/12/2026, 2:40:08 pm"
+      "lastLogin": "30/12/2026, 5:53:35 pm"
     },
     {
       "id": "drv-52",
@@ -798,7 +904,7 @@
         "postedBalance": 0,
         "activeHolds": 0,
         "spendableBalance": 0,
-        "outstandingDues": 8737.6,
+        "outstandingDues": 8923.2,
         "status": "Pending Payment",
         "autoTopup": false,
         "lastTopup": "Awaiting First Recharge",
@@ -812,7 +918,7 @@
             "status": "Ready for Recharge"
           }
         ],
-        "pendingLeaseDues": 3737.6,
+        "pendingLeaseDues": 3923.2,
         "pendingLeases": [
           {
             "leaseId": "ORD-26-694325",
@@ -859,9 +965,9 @@
             "leaseNumber": "LSE-2026-0021",
             "invoiceNumber": "INV-26-MY9L6YGP",
             "vehicleRegistration": "DL52GD6233",
-            "totalAmount": 249.6,
+            "totalAmount": 435.2,
             "paidAmount": 0,
-            "pendingAmount": 249.6,
+            "pendingAmount": 435.2,
             "date": "2026-12-30"
           }
         ]
@@ -1001,7 +1107,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/19993",
@@ -1071,8 +1178,8 @@
         "postedBalance": 0,
         "activeHolds": 0,
         "spendableBalance": 0,
-        "outstandingDues": 762.4,
-        "status": "Pending Payment",
+        "outstandingDues": 0,
+        "status": "Zero Balance",
         "autoTopup": false,
         "lastTopup": "Awaiting First Recharge",
         "recentTransactions": [
@@ -1085,19 +1192,8 @@
             "status": "Ready for Recharge"
           }
         ],
-        "pendingLeaseDues": 762.4,
-        "pendingLeases": [
-          {
-            "leaseId": null,
-            "leaseNumber": null,
-            "invoiceNumber": "INV-26-571620",
-            "vehicleRegistration": "HR38AK6587",
-            "totalAmount": 762.4,
-            "paidAmount": 0,
-            "pendingAmount": 762.4,
-            "date": "2026-12-24"
-          }
-        ]
+        "pendingLeaseDues": 0,
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1993",
@@ -1180,7 +1276,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1993",
@@ -1263,7 +1360,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1993",
@@ -1738,7 +1836,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1993",
@@ -1821,7 +1920,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1993",
@@ -1904,7 +2004,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1993",
@@ -1987,7 +2088,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1993",
@@ -2247,7 +2349,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1993",
@@ -2330,7 +2433,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1993",
@@ -2413,7 +2517,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1993",
@@ -2483,8 +2588,8 @@
         "postedBalance": 0,
         "activeHolds": 0,
         "spendableBalance": 0,
-        "outstandingDues": 244.8,
-        "status": "Pending Payment",
+        "outstandingDues": 0,
+        "status": "Zero Balance",
         "autoTopup": false,
         "lastTopup": "Awaiting First Recharge",
         "recentTransactions": [
@@ -2497,19 +2602,8 @@
             "status": "Ready for Recharge"
           }
         ],
-        "pendingLeaseDues": 244.8,
-        "pendingLeases": [
-          {
-            "leaseId": null,
-            "leaseNumber": null,
-            "invoiceNumber": "INV-26-575689",
-            "vehicleRegistration": "DL52GD6686",
-            "totalAmount": 244.8,
-            "paidAmount": 0,
-            "pendingAmount": 244.8,
-            "date": "2026-12-24"
-          }
-        ]
+        "pendingLeaseDues": 0,
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1993",
@@ -2592,7 +2686,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1993",
@@ -2662,8 +2757,8 @@
         "postedBalance": 0,
         "activeHolds": 0,
         "spendableBalance": 0,
-        "outstandingDues": 1912,
-        "status": "Pending Payment",
+        "outstandingDues": 0,
+        "status": "Zero Balance",
         "autoTopup": false,
         "lastTopup": "Awaiting First Recharge",
         "recentTransactions": [
@@ -2676,19 +2771,8 @@
             "status": "Ready for Recharge"
           }
         ],
-        "pendingLeaseDues": 1912,
-        "pendingLeases": [
-          {
-            "leaseId": null,
-            "leaseNumber": null,
-            "invoiceNumber": "INV-26-563584",
-            "vehicleRegistration": "DL52GD6534",
-            "totalAmount": 1912,
-            "paidAmount": 0,
-            "pendingAmount": 1912,
-            "date": "2026-12-24"
-          }
-        ]
+        "pendingLeaseDues": 0,
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1993",
@@ -2758,8 +2842,8 @@
         "postedBalance": 0,
         "activeHolds": 0,
         "spendableBalance": 0,
-        "outstandingDues": 256,
-        "status": "Pending Payment",
+        "outstandingDues": 0,
+        "status": "Zero Balance",
         "autoTopup": false,
         "lastTopup": "Awaiting First Recharge",
         "recentTransactions": [
@@ -2772,19 +2856,8 @@
             "status": "Ready for Recharge"
           }
         ],
-        "pendingLeaseDues": 256,
-        "pendingLeases": [
-          {
-            "leaseId": null,
-            "leaseNumber": null,
-            "invoiceNumber": "INV-26-575238",
-            "vehicleRegistration": "HR55BC5141",
-            "totalAmount": 256,
-            "paidAmount": 0,
-            "pendingAmount": 256,
-            "date": "2026-12-24"
-          }
-        ]
+        "pendingLeaseDues": 0,
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1993",
@@ -2867,7 +2940,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1993",
@@ -2950,7 +3024,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1993",
@@ -3033,7 +3108,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1993",
@@ -3244,7 +3320,7 @@
         "postedBalance": 0,
         "activeHolds": 0,
         "spendableBalance": 0,
-        "outstandingDues": 6982.7,
+        "outstandingDues": 8069.1,
         "status": "Pending Payment",
         "autoTopup": false,
         "lastTopup": "Awaiting First Recharge",
@@ -3258,7 +3334,7 @@
             "status": "Ready for Recharge"
           }
         ],
-        "pendingLeaseDues": 6982.7,
+        "pendingLeaseDues": 8069.1,
         "pendingLeases": [
           {
             "leaseId": "ORD-26-245861",
@@ -3345,9 +3421,9 @@
             "leaseNumber": "LSE-2026-0020",
             "invoiceNumber": "INV-26-MY94KYRZ",
             "vehicleRegistration": "HR55AZ5858",
-            "totalAmount": 390.4,
+            "totalAmount": 1476.8,
             "paidAmount": 0,
-            "pendingAmount": 390.4,
+            "pendingAmount": 1476.8,
             "date": "2026-12-30"
           }
         ]
@@ -3562,7 +3638,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1993",
@@ -3645,7 +3722,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1993",
@@ -3715,8 +3793,8 @@
         "postedBalance": 0,
         "activeHolds": 0,
         "spendableBalance": 0,
-        "outstandingDues": 996.8,
-        "status": "Pending Payment",
+        "outstandingDues": 0,
+        "status": "Zero Balance",
         "autoTopup": false,
         "lastTopup": "Awaiting First Recharge",
         "recentTransactions": [
@@ -3729,19 +3807,8 @@
             "status": "Ready for Recharge"
           }
         ],
-        "pendingLeaseDues": 996.8,
-        "pendingLeases": [
-          {
-            "leaseId": null,
-            "leaseNumber": null,
-            "invoiceNumber": "INV-26-568670",
-            "vehicleRegistration": "HR55AZ9722",
-            "totalAmount": 996.8,
-            "paidAmount": 0,
-            "pendingAmount": 996.8,
-            "date": "2026-12-24"
-          }
-        ]
+        "pendingLeaseDues": 0,
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1993",
@@ -3811,8 +3878,8 @@
         "postedBalance": 0,
         "activeHolds": 0,
         "spendableBalance": 0,
-        "outstandingDues": 644,
-        "status": "Pending Payment",
+        "outstandingDues": 0,
+        "status": "Zero Balance",
         "autoTopup": false,
         "lastTopup": "Awaiting First Recharge",
         "recentTransactions": [
@@ -3825,19 +3892,8 @@
             "status": "Ready for Recharge"
           }
         ],
-        "pendingLeaseDues": 644,
-        "pendingLeases": [
-          {
-            "leaseId": null,
-            "leaseNumber": null,
-            "invoiceNumber": "INV-26-571997",
-            "vehicleRegistration": "DL52GD7298",
-            "totalAmount": 644,
-            "paidAmount": 0,
-            "pendingAmount": 644,
-            "date": "2026-12-24"
-          }
-        ]
+        "pendingLeaseDues": 0,
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1994",
@@ -3912,7 +3968,7 @@
         "postedBalance": 0,
         "activeHolds": 0,
         "spendableBalance": 0,
-        "outstandingDues": 9213.63,
+        "outstandingDues": 10869.39,
         "status": "Pending Payment",
         "autoTopup": false,
         "lastTopup": "Awaiting First Recharge",
@@ -3926,7 +3982,7 @@
             "status": "Ready for Recharge"
           }
         ],
-        "pendingLeaseDues": 9213.63,
+        "pendingLeaseDues": 10869.39,
         "pendingLeases": [
           {
             "leaseId": "ORD-26-851565",
@@ -4077,9 +4133,9 @@
             "leaseNumber": "LSE-2026-0014",
             "invoiceNumber": "INV-26-MY9LQ901",
             "vehicleRegistration": "HR55AZ5576",
-            "totalAmount": 578.4,
+            "totalAmount": 2234.16,
             "paidAmount": 0,
-            "pendingAmount": 578.4,
+            "pendingAmount": 2234.16,
             "date": "2026-12-30"
           }
         ]
@@ -4551,17 +4607,8 @@
             "status": "Ready for Recharge"
           }
         ],
-        "pendingLeaseDues": 5000,
-        "pendingLeases": [
-          {
-            "leaseId": "ORD-26-258873",
-            "leaseNumber": "LSE-2026-0012",
-            "invoiceNumber": "INV-26-258953",
-            "vehicleRegistration": "HR55AZ5167",
-            "pendingAmount": 5000,
-            "date": "2026-12-10"
-          }
-        ]
+        "pendingLeaseDues": 0,
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1993",
@@ -4948,7 +4995,8 @@
             "method": "System Onboarding",
             "status": "Ready for Recharge"
           }
-        ]
+        ],
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "09/05/2001",
@@ -5121,16 +5169,7 @@
           }
         ],
         "pendingLeaseDues": 79.25,
-        "pendingLeases": [
-          {
-            "leaseId": null,
-            "leaseNumber": null,
-            "invoiceNumber": "INV-26-988725",
-            "vehicleRegistration": "HR55AZ5576",
-            "pendingAmount": 79.25,
-            "date": "2026-12-10"
-          }
-        ]
+        "pendingLeases": []
       },
       "kyc": {
         "dob": "04/08/1994",

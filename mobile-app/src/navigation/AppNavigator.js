@@ -49,8 +49,19 @@ function Tabs() {
         ...header,
         tabBarActiveTintColor: colors.blue,
         tabBarInactiveTintColor: colors.muted,
-        tabBarStyle: { height: 62 + insets.bottom, paddingTop: 6, backgroundColor: colors.card, borderTopColor: colors.line, elevation: 0 },
-        tabBarLabelStyle: { fontFamily: font.medium, fontSize: 13, lineHeight: 18 },
+        tabBarStyle: {
+          height: 60 + Math.max(8, insets.bottom),
+          paddingTop: 6,
+          paddingBottom: Math.max(8, insets.bottom),
+          backgroundColor: colors.card,
+          borderTopColor: colors.line,
+          elevation: 8,
+          shadowColor: colors.night,
+          shadowOpacity: 0.06,
+          shadowRadius: 8,
+          shadowOffset: { width: 0, height: -2 }
+        },
+        tabBarLabelStyle: { fontFamily: font.medium, fontSize: 12, lineHeight: 16 },
         tabBarIcon: ({ color, focused }) => <Icon name={focused ? TAB_ICONS[route.name] : `${TAB_ICONS[route.name]}-outline`} size={23} color={color} />
       })}
     >

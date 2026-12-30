@@ -7,7 +7,7 @@ import { readJsonFile, writeJsonFile } from '../utils/jsonStore.js';
 import { getTodayDateOnly, toDateOnly } from '../utils/dates.js';
 import { matchesDriver as matchesDriverRecord, normalizePhone10 } from '../utils/driverMatch.js';
 import { withoutSecrets } from '../utils/sessions.js';
-import { findPendingItem, invoiceDue, parseRupees, reduceWalletDues, postWalletDeduction, roundMoney, summarizeInvoices, totalOutstanding } from '../utils/wallet.js';
+import { findPendingItem, hasStartedCoveringLease, invoiceDue, parseRupees, reduceWalletDues, postWalletDeduction, roundMoney, summarizeInvoices, totalOutstanding } from '../utils/wallet.js';
 
 const router = express.Router();
 const __filename = fileURLToPath(import.meta.url);
@@ -111,7 +111,13 @@ function syncVehicleAssignmentInFleet(driver, previousRegistration = '') {
 function findPhoneOwner(drivers, phone, exceptDriver = null) {
   const phone10 = normalizePhone10(phone);
   if (phone10.length < 10) return null;
-  return (drivers || []).find(d => d !== exceptDriver && normalizePhone10(d.phone) === phone10) || null;
+  return (
+    (drivers || []).find(
+      (d) =>
+        d !== exceptDriver &&
+        (normalizePhone10(d.phone) === phone10 || normalizePhone10(d.altPhone) === phone10)
+    ) || null
+  );
 }
 
 // The phone number links a driver to leases, invoices, leave, assignments and tickets.
@@ -276,7 +282,7 @@ router.get('/wallet-health', (req, res) => {
       .filter(inv => {
         if (inv.status === 'Paid' || inv.status === 'Waived') return false;
         const due = Number(inv.balanceDue !== undefined ? inv.balanceDue : (inv.totalAmount - (inv.amountPaid || 0)));
-        return due > 0 && matchesDriverRecord(d, inv);
+        return due > 0 && matchesDriverRecord(d, inv) && hasStartedCoveringLease(inv, allLeases, d);
       })
       .map(inv => ({
         id: inv.id,
@@ -314,7 +320,7 @@ router.get('/wallet-health', (req, res) => {
     const threshold = Number(w.lowBalanceThreshold || (outstanding > 5000 ? 2000 : outstanding > 1000 ? 1000 : 500));
 
     let statusComputed = 'Healthy';
-    if (w.status === 'Breached' || spendable < 0 || outstanding > 0) {
+    if ((w.status === 'Breached' && outstanding > 0) || spendable < 0 || outstanding > 0) {
       statusComputed = 'Breached';
       breachedCount++;
       breachedOutstanding += outstanding;
@@ -455,14 +461,37 @@ router.put('/:id', (req, res) => {
   const has = (field) => Object.prototype.hasOwnProperty.call(input, field);
   const clean = (value) => String(value ?? '').trim();
   const previousPhone = driver.phone;
+  const nextPhone = has('phone') ? clean(input.phone) : driver.phone;
+  const nextAltPhone = has('altPhone') ? clean(input.altPhone) : driver.altPhone;
 
-  if (has('phone') && normalizePhone10(input.phone) !== normalizePhone10(previousPhone)) {
-    if (normalizePhone10(input.phone).length < 10) {
+  if (has('phone')) {
+    const phone10 = normalizePhone10(nextPhone);
+    if (phone10.length < 10) {
       return res.status(400).json({ success: false, message: 'Please enter a valid 10-digit mobile number.' });
     }
-    const owner = findPhoneOwner(data.drivers, input.phone, driver);
+    const owner = findPhoneOwner(data.drivers, nextPhone, driver);
     if (owner) {
-      return res.status(409).json({ success: false, message: `This mobile number already belongs to ${owner.name} (${owner.id}).` });
+      return res.status(409).json({
+        success: false,
+        message: `Driver already exists: ${owner.name} (${owner.id}) is already registered with mobile number ${nextPhone}.`
+      });
+    }
+  }
+
+  if (has('altPhone') && nextAltPhone) {
+    const alt10 = normalizePhone10(nextAltPhone);
+    if (alt10.length < 10) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid 10-digit alternate mobile number.' });
+    }
+    if (alt10 === normalizePhone10(nextPhone)) {
+      return res.status(400).json({ success: false, message: 'Alternate mobile number cannot be the same as primary mobile number.' });
+    }
+    const altOwner = findPhoneOwner(data.drivers, nextAltPhone, driver);
+    if (altOwner) {
+      return res.status(409).json({
+        success: false,
+        message: `Driver already exists: ${altOwner.name} (${altOwner.id}) is already registered with number ${nextAltPhone}.`
+      });
     }
   }
 
@@ -629,14 +658,34 @@ router.post('/:id/reset-login', (req, res) => {
   });
 });
 
-// POST /api/drivers/:id/wallet/topup - Instant Wallet Credit / Top-Up & Outstanding Clearance
-router.post('/:id/wallet/topup', (req, res) => {
+// Shared wallet top-up + FIFO settlement helper (used by admin topup & driver UPI/Razorpay demo topup)
+function handleWalletTopup(req, res, {
+  defaultMethod = 'Admin Credit Voucher',
+  defaultReferencePrefix = 'ADM-',
+  txType = 'Wallet Top-up',
+  maxAmount = null,
+  isGatewayDemo = false
+} = {}) {
   const { id } = req.params;
-  const { amount, method = 'Admin Credit Voucher', reference = `ADM-${Date.now()}` } = req.body || {};
+  const body = req.body || {};
+  const {
+    amount,
+    paymentMode = 'UPI',
+    upiId = '',
+    razorpayPaymentId = '',
+    method,
+    reference
+  } = body;
 
   const numAmount = roundMoney(amount);
   if (!Number.isFinite(numAmount) || numAmount <= 0) {
     return res.status(400).json({ success: false, message: 'Amount must be greater than zero.' });
+  }
+  if (maxAmount && numAmount > maxAmount) {
+    return res.status(400).json({
+      success: false,
+      message: `Single wallet recharge cannot exceed ₹${maxAmount.toLocaleString('en-IN')}.`
+    });
   }
 
   const data = readDriversData();
@@ -650,14 +699,20 @@ router.post('/:id/wallet/topup', (req, res) => {
     driver.wallet = { postedBalance: 0, activeHolds: 0, spendableBalance: 0, status: 'Healthy', recentTransactions: [] };
   }
 
+  const normalizedMode = ['UPI', 'Card', 'NetBanking'].includes(paymentMode) ? paymentMode : 'UPI';
+  const cleanUpi = normalizedMode === 'UPI' && String(upiId || '').trim() ? ` · ${String(upiId).trim()}` : '';
+  const payMethod = method || (isGatewayDemo ? `Razorpay (${normalizedMode} Demo)${cleanUpi}` : defaultMethod);
+  const payReference = String(razorpayPaymentId || reference || '').trim() || `${defaultReferencePrefix}${isGatewayDemo ? uniqueSuffix() : Date.now()}`;
+
   const dateStr = new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) + ', ' + new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' });
 
   const newTopupTxn = {
     id: `WTX-${uniqueSuffix()}`,
     date: dateStr,
-    type: 'Wallet Top-up',
+    type: txType,
     amount: `+₹${numAmount.toLocaleString('en-IN')}`,
-    method: `${method} (${reference})`,
+    category: 'credit',
+    method: `${payMethod} (${payReference})`,
     status: 'Success'
   };
 
@@ -710,7 +765,7 @@ router.post('/:id/wallet/topup', (req, res) => {
             ? inv.balanceDue
             : (Number(inv.totalAmount) || 0) - (Number(inv.amountPaid) || 0)
         );
-        return due > 0;
+        return due > 0 && hasStartedCoveringLease(inv, leasesData.leases || [], driver);
       })
       .sort((a, b) => {
         const da = String(a.invoiceDate || a.startDate || '').slice(0, 10);
@@ -937,14 +992,33 @@ router.post('/:id/wallet/topup', (req, res) => {
 
   writeDriversData(data);
 
-  res.json({
+  const sourceLabel = isGatewayDemo ? ` via Razorpay (${normalizedMode} Demo)` : '';
+  return res.json({
     success: true,
     message: totalFifoCut > 0
-      ? `₹${numAmount.toLocaleString('en-IN')} credited & ₹${totalFifoCut.toLocaleString('en-IN')} auto-deducted via FIFO (${fifoEvents.join('; ')}).`
-      : `₹${numAmount.toLocaleString('en-IN')} successfully credited to ${driver.name}'s wallet.`,
-    data: withoutSecrets(driver)
+      ? `₹${numAmount.toLocaleString('en-IN')} added${sourceLabel} & ₹${totalFifoCut.toLocaleString('en-IN')} auto-deducted via FIFO (${fifoEvents.join('; ')}).`
+      : `₹${numAmount.toLocaleString('en-IN')} successfully credited${sourceLabel} to ${driver.name}'s wallet.`,
+    data: withoutSecrets(driver),
+    ...(isGatewayDemo
+      ? { gateway: 'razorpay-demo', paymentMode: normalizedMode, paymentRef: payReference, autoSettledAmount: totalFifoCut }
+      : {})
   });
-});
+}
+
+// POST /api/drivers/:id/wallet/topup - Admin Wallet Credit / Top-Up & Outstanding Clearance
+router.post('/:id/wallet/topup', (req, res) => handleWalletTopup(req, res, {
+  defaultMethod: 'Admin Credit Voucher',
+  defaultReferencePrefix: 'ADM-',
+  txType: 'Wallet Top-up'
+}));
+
+// POST /api/drivers/:id/wallet/topup-razorpay-demo - Driver Self-Service UPI / Razorpay Wallet Recharge (Demo)
+router.post('/:id/wallet/topup-razorpay-demo', (req, res) => handleWalletTopup(req, res, {
+  defaultReferencePrefix: 'pay_RZP_DEMO_',
+  txType: 'Wallet Top-up (UPI / Razorpay)',
+  maxAmount: 100000,
+  isGatewayDemo: true
+}));
 
 // A deposit invoice paid from the wallet also has to show as paid on its lease.
 function recordDepositPayments(driver, depositInvoices) {
@@ -1113,9 +1187,32 @@ router.post('/', (req, res) => {
   }
 
   const data = readDriversData();
+  const phone10 = normalizePhone10(phone);
+  if (phone10.length < 10) {
+    return res.status(400).json({ success: false, message: 'Please enter a valid 10-digit mobile number.' });
+  }
   const phoneOwner = findPhoneOwner(data.drivers, phone);
   if (phoneOwner) {
-    return res.status(409).json({ success: false, message: `This mobile number already belongs to ${phoneOwner.name} (${phoneOwner.id}).` });
+    return res.status(409).json({
+      success: false,
+      message: `Driver already exists: ${phoneOwner.name} (${phoneOwner.id}) is already registered with mobile number ${phone.trim()}.`
+    });
+  }
+  if (altPhone && String(altPhone).trim()) {
+    const alt10 = normalizePhone10(altPhone);
+    if (alt10.length < 10) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid 10-digit alternate mobile number.' });
+    }
+    if (alt10 === phone10) {
+      return res.status(400).json({ success: false, message: 'Alternate mobile number cannot be the same as primary mobile number.' });
+    }
+    const altOwner = findPhoneOwner(data.drivers, altPhone);
+    if (altOwner) {
+      return res.status(409).json({
+        success: false,
+        message: `Driver already exists: ${altOwner.name} (${altOwner.id}) is already registered with alternate number ${altPhone.trim()}.`
+      });
+    }
   }
   const maxDriverNum = (data.drivers || []).reduce((max, d) => {
     const num = parseInt(String(d.id || '').replace(/[^0-9]/g, ''), 10);

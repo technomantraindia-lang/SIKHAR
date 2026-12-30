@@ -55,6 +55,7 @@ const DRIVER_ROUTES = [
     return Boolean(invoice && matchesDriver(driver, invoice));
   }],
   ['GET', /^\/api\/drivers\/([^/]+)\/documents\/?$/, (req, driver, match) => match[1] === driver.id],
+  ['POST', /^\/api\/drivers\/([^/]+)\/wallet\/topup-razorpay-demo\/?$/, (req, driver, match) => match[1] === driver.id],
   ['POST', /^\/api\/rentals\/leaves\/?$/, (req, driver) => {
     const { leaseId, leaseNumber } = req.body || {};
     if (leaseId || leaseNumber) {

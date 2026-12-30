@@ -5,7 +5,7 @@
     "atWorkshop": 2,
     "billsPending": 1,
     "paymentsDue": 17228,
-    "readyToDeploy": 2
+    "readyToDeploy": 3
   },
   "stages": [
     {
@@ -70,6 +70,60 @@
     }
   ],
   "jobCards": [
+    {
+      "id": "JC-2026-00131",
+      "vehicle": "MP07AD9239",
+      "vehicleModel": "WAGONR H3 CNG",
+      "driver": "Vikas Kumar",
+      "driverPhone": "8920241652",
+      "stageIndex": 10,
+      "stageKey": "ready",
+      "stageName": "Ready to Deploy",
+      "status": "Ready to Deploy",
+      "serviceType": "Minor Maintenance / Escalation",
+      "priority": "Normal",
+      "workshop": "Krishna Automobiles",
+      "odometer": "0 km",
+      "reportedDate": "30 Dec 2026",
+      "expectedCompletion": "1 day(s) (2026-12-31)",
+      "complaint": "VEHICLE GOT BREAKDOWN ON ROAD",
+      "escalationId": "ESC-1029",
+      "checklist": {
+        "keysReceived": true,
+        "odometerVerified": true,
+        "batteryLevel": "100%",
+        "testDriveDone": true,
+        "qcPassed": true,
+        "billVerified": true,
+        "paymentDone": true
+      },
+      "estimate": {
+        "labour": 200,
+        "parts": 1500,
+        "gst": 306,
+        "total": 2006,
+        "status": "Approved",
+        "approvedBy": "Operations Manager",
+        "note": "Approved for scheduled maintenance"
+      },
+      "bill": {
+        "invoiceNo": "ABC/INV/8821",
+        "invoiceDate": "30/12/2026",
+        "billedAmount": 2006,
+        "variance": 0,
+        "matched": true
+      },
+      "payment": {
+        "method": "Bank Transfer / NEFT",
+        "utr": "UTR-33627455",
+        "amount": 2006,
+        "date": "30 Dec 2026"
+      },
+      "nextService": "40,000 km / 16 Jan 2027",
+      "notes": "Sent to Minor maintenance from Escalation Master (ESC-1029). · QC & road test passed (All scheduled jobs verified; road test passed; battery SOH at 95%.). · Job Card closed and vehicle certified Ready to Deploy (Maintenance completed, bill paid, quality check verified and vehicle cleared for road deployment.). Driver assignment preserved.",
+      "technician": "Amit · Senior Lead Technician",
+      "completedOdo": "30,015 km"
+    },
     {
       "id": "JC-2026-00109",
       "vehicle": "DL52GD6233",

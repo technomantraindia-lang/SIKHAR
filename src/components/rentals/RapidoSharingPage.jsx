@@ -758,15 +758,30 @@ export default function RapidoSharingPage({ onNavigate }) {
                   <td style={{ padding: '11px 14px', textAlign: 'right', fontWeight: 700, color: '#0f172a' }}>
                     {formatInr(row.grossEarnings)}
                   </td>
-                  <td style={{ padding: '11px 14px', textAlign: 'right', color: '#16a34a', fontWeight: 750 }}>
-                    <div>{formatInr(row.driverShare)}</div>
-                    <div style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 600 }}>{row.driverSharePercent ?? 20}%</div>
+                  <td style={{ padding: '11px 14px', textAlign: 'right', color: row.billable ? '#16a34a' : '#94a3b8', fontWeight: 750 }}>
+                    {row.billable ? (
+                      <>
+                        <div>{formatInr(row.driverShare)}</div>
+                        <div style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 600 }}>{row.driverSharePercent ?? 20}%</div>
+                      </>
+                    ) : (
+                      <div style={{ fontSize: '11.5px', fontWeight: 600 }}>Not Billed</div>
+                    )}
                   </td>
-                  <td style={{ padding: '11px 14px', textAlign: 'right', color: '#7c3aed', fontWeight: 800 }}>
-                    <div>{formatInr(row.sikharShare)}</div>
-                    <div style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 600 }}>
-                      {row.sikharSharePercent ?? 80}%{row.appliedSlab?.label ? ` · ${row.appliedSlab.label}` : ''}
-                    </div>
+                  <td style={{ padding: '11px 14px', textAlign: 'right', color: row.billable ? '#7c3aed' : '#94a3b8', fontWeight: 800 }}>
+                    {row.billable ? (
+                      <>
+                        <div>{formatInr(row.sikharShare)}</div>
+                        <div style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 600 }}>
+                          {row.sikharSharePercent ?? 80}%{row.appliedSlab?.label ? ` · ${row.appliedSlab.label}` : ''}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div>₹0</div>
+                        <div style={{ fontSize: '10.5px', color: '#94a3b8', fontWeight: 600 }}>No Active Lease</div>
+                      </>
+                    )}
                   </td>
                   <td style={{ padding: '11px 14px' }}>
                     {hasInv ? (

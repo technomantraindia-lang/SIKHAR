@@ -10,11 +10,13 @@ import {
   Search,
   TrendingUp,
   ChevronRight,
-  Car
+  Car,
+  Plus
 } from '../common/Icons';
 import {
   fetchDriverInvoicesApi,
-  payInvoiceRazorpayDemoApi
+  payInvoiceRazorpayDemoApi,
+  topupDriverWalletRazorpayDemoApi
 } from '../../services/api';
 import {
   cleanText,
@@ -44,6 +46,57 @@ export default function DriverWalletView({ driverUser, onNavigate, onRefresh, re
   const [razorpayMode, setRazorpayMode] = useState('UPI');
   const [payingId, setPayingId] = useState(null);
   const [payNotice, setPayNotice] = useState(null);
+  const [topupOpen, setTopupOpen] = useState(false);
+  const [topupAmount, setTopupAmount] = useState('1000');
+  const [topupMode, setTopupMode] = useState('UPI');
+  const [topupUpiId, setTopupUpiId] = useState('');
+  const [topupBusy, setTopupBusy] = useState(false);
+  const [topupError, setTopupError] = useState('');
+
+  const openTopupModal = (suggested = 1000) => {
+    setTopupError('');
+    setTopupMode('UPI');
+    setTopupAmount(String(suggested > 0 ? suggested : 1000));
+    setTopupOpen(true);
+  };
+
+  const handleConfirmWalletTopupDemo = async (e) => {
+    if (e?.preventDefault) e.preventDefault();
+    if (!driver.id) {
+      setTopupError('Driver ID is missing. Please re-login and try again.');
+      return;
+    }
+    const numAmount = Math.round(Number(topupAmount) * 100) / 100;
+    if (!Number.isFinite(numAmount) || numAmount <= 0) {
+      setTopupError('Please enter a valid amount greater than ₹0.');
+      return;
+    }
+    if (numAmount > 100000) {
+      setTopupError('Single wallet recharge cannot exceed ₹1,00,000.');
+      return;
+    }
+    try {
+      setTopupBusy(true);
+      setTopupError('');
+      setPayNotice(null);
+      const res = await topupDriverWalletRazorpayDemoApi(driver.id, {
+        amount: numAmount,
+        paymentMode: topupMode,
+        upiId: topupMode === 'UPI' ? topupUpiId : ''
+      });
+      setTopupOpen(false);
+      setPayNotice({
+        type: 'success',
+        text: res?.message || `${formatInr(numAmount)} added to your wallet via ${topupMode} (Demo).`
+      });
+      await loadPendingInvoices();
+      if (onRefresh) await onRefresh();
+    } catch (err) {
+      setTopupError(err.message || 'Wallet top-up failed.');
+    } finally {
+      setTopupBusy(false);
+    }
+  };
 
   const loadPendingInvoices = useCallback(async () => {
     if (!driver.id && !driver.phone) return;
@@ -194,6 +247,15 @@ export default function DriverWalletView({ driverUser, onNavigate, onRefresh, re
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '9px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="dp-btn-primary"
+            style={{ background: 'linear-gradient(135deg, #059669, #10b981)', borderColor: '#059669' }}
+            onClick={() => openTopupModal(totalPendingToAdmin > 0 ? Math.ceil(totalPendingToAdmin) : 1000)}
+          >
+            <Plus size={14} />
+            <span>Add Money (UPI / Razorpay)</span>
+          </button>
           {onNavigate && (
             <button
               type="button"
@@ -612,12 +674,21 @@ export default function DriverWalletView({ driverUser, onNavigate, onRefresh, re
             }}
           >
             <div style={{ fontSize: '13.5px', fontWeight: 800, color: '#1e3a8a', marginBottom: '5px' }}>
-              Need to top-up or settle dues?
+              Add money or settle dues
             </div>
             <p style={{ margin: '0 0 12px', fontSize: '12px', color: '#334155', lineHeight: 1.5 }}>
-              Pay pending rental invoices directly via <strong>Razorpay</strong> on Rental Invoices, or reach Hub Dispatch for manual wallet top-ups.
+              Add money directly to your wallet via <strong>UPI / Razorpay (Demo)</strong>, pay pending invoices online, or contact Hub Dispatch for assistance.
             </p>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="dp-btn-primary"
+                onClick={() => openTopupModal(totalPendingToAdmin > 0 ? Math.ceil(totalPendingToAdmin) : 1000)}
+                style={{ flex: 1, justifyContent: 'center', background: '#059669', borderColor: '#059669' }}
+              >
+                <Plus size={14} />
+                <span>Add Money</span>
+              </button>
               {onNavigate && (
                 <button
                   type="button"
@@ -847,6 +918,231 @@ export default function DriverWalletView({ driverUser, onNavigate, onRefresh, re
                   : `Pay Now via Razorpay (${razorpayMode})`}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Wallet Top-Up via UPI / Razorpay (Demo) Modal */}
+      {topupOpen && (
+        <div style={{
+          position: 'fixed',
+          inset: 0,
+          background: 'rgba(15, 23, 42, 0.58)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 1200,
+          padding: '16px'
+        }}>
+          <div style={{
+            background: '#ffffff',
+            borderRadius: '14px',
+            maxWidth: '440px',
+            width: '100%',
+            overflow: 'hidden',
+            boxShadow: '0 24px 48px rgba(0, 0, 0, 0.35)',
+            border: '1px solid #cbd5e1'
+          }}>
+            <div style={{ background: '#072654', color: '#ffffff', padding: '18px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div>
+                <div style={{ fontSize: '10.5px', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#93c5fd' }}>
+                  UPI / Razorpay Secure Checkout (Demo)
+                </div>
+                <div style={{ fontSize: '17px', fontWeight: 850, marginTop: '2px' }}>
+                  Add Money to Wallet
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={topupBusy}
+                onClick={() => setTopupOpen(false)}
+                style={{ background: 'none', border: 'none', color: '#cbd5e1', fontSize: '18px', cursor: 'pointer' }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmWalletTopupDemo} style={{ padding: '18px 20px' }}>
+              <div style={{
+                background: '#fffbeb',
+                border: '1px solid #fde68a',
+                borderRadius: '10px',
+                padding: '10px 12px',
+                fontSize: '11.5px',
+                color: '#92400e',
+                lineHeight: 1.45,
+                marginBottom: '14px'
+              }}>
+                <strong>Demo Gateway:</strong> No real money is debited right now. Once the live gateway is linked, real UPI / Razorpay payments will work here seamlessly.
+              </div>
+
+              <div style={{
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                borderRadius: '10px',
+                padding: '10px 14px',
+                marginBottom: '14px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                fontSize: '12.5px'
+              }}>
+                <span style={{ color: '#64748b' }}>Current Wallet Balance</span>
+                <strong style={{ color: isNegative ? '#dc2626' : '#0f172a' }}>{formatInr(spendableBalance)}</strong>
+              </div>
+
+              <div style={{ fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '7px' }}>
+                Quick Amount Select
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '7px', marginBottom: '12px' }}>
+                {[500, 1000, 2000, 5000].map((preset) => {
+                  const selected = Number(topupAmount) === preset;
+                  return (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => { setTopupAmount(String(preset)); setTopupError(''); }}
+                      style={{
+                        padding: '6px 12px',
+                        borderRadius: '999px',
+                        fontSize: '12px',
+                        fontWeight: 750,
+                        cursor: 'pointer',
+                        border: selected ? '1.5px solid #2563eb' : '1px solid #cbd5e1',
+                        background: selected ? '#eff6ff' : '#ffffff',
+                        color: selected ? '#1d4ed8' : '#334155'
+                      }}
+                    >
+                      +{formatInr(preset, { maximumFractionDigits: 0 })}
+                    </button>
+                  );
+                })}
+                {totalPendingToAdmin > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => { setTopupAmount(String(Math.ceil(totalPendingToAdmin))); setTopupError(''); }}
+                    style={{
+                      padding: '6px 12px',
+                      borderRadius: '999px',
+                      fontSize: '12px',
+                      fontWeight: 750,
+                      cursor: 'pointer',
+                      border: Number(topupAmount) === Math.ceil(totalPendingToAdmin) ? '1.5px solid #dc2626' : '1px solid #fca5a5',
+                      background: '#fef2f2',
+                      color: '#b91c1c'
+                    }}
+                  >
+                    Clear Dues ({formatInr(Math.ceil(totalPendingToAdmin), { maximumFractionDigits: 0 })})
+                  </button>
+                )}
+              </div>
+
+              <div style={{ marginBottom: '12px' }}>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '5px' }}>
+                  Enter Amount (₹)
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  max="100000"
+                  step="any"
+                  value={topupAmount}
+                  onChange={(e) => { setTopupAmount(e.target.value); setTopupError(''); }}
+                  placeholder="1000"
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px',
+                    borderRadius: '8px',
+                    border: '1px solid #cbd5e1',
+                    fontSize: '15px',
+                    fontWeight: 700,
+                    boxSizing: 'border-box'
+                  }}
+                />
+              </div>
+
+              <div style={{ fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '7px' }}>
+                Select Payment Method
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px', marginBottom: '12px' }}>
+                {['UPI', 'Card', 'NetBanking'].map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => setTopupMode(mode)}
+                    style={{
+                      padding: '9px 6px',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      border: topupMode === mode ? '2px solid #2563eb' : '1px solid #cbd5e1',
+                      background: topupMode === mode ? '#eff6ff' : '#ffffff',
+                      color: topupMode === mode ? '#1d4ed8' : '#475569'
+                    }}
+                  >
+                    {mode}
+                  </button>
+                ))}
+              </div>
+
+              {topupMode === 'UPI' && (
+                <div style={{ marginBottom: '12px' }}>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '5px' }}>
+                    UPI ID (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={topupUpiId}
+                    onChange={(e) => setTopupUpiId(e.target.value)}
+                    placeholder="example@okaxis or mobile@paytm"
+                    style={{
+                      width: '100%',
+                      padding: '9px 12px',
+                      borderRadius: '8px',
+                      border: '1px solid #cbd5e1',
+                      fontSize: '13px',
+                      boxSizing: 'border-box'
+                    }}
+                  />
+                </div>
+              )}
+
+              {topupError && (
+                <div style={{
+                  background: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  color: '#b91c1c',
+                  borderRadius: '8px',
+                  padding: '8px 11px',
+                  fontSize: '12px',
+                  fontWeight: 600,
+                  marginBottom: '12px'
+                }}>
+                  {topupError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={topupBusy}
+                style={{
+                  width: '100%',
+                  padding: '11px',
+                  background: '#059669',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '8px',
+                  fontSize: '13.5px',
+                  fontWeight: 800,
+                  cursor: topupBusy ? 'wait' : 'pointer'
+                }}
+              >
+                {topupBusy
+                  ? 'Processing Wallet Top-Up...'
+                  : `Add ${Number(topupAmount) > 0 ? formatInr(Number(topupAmount)) : '₹0'} via ${topupMode} (Demo)`}
+              </button>
+            </form>
           </div>
         </div>
       )}

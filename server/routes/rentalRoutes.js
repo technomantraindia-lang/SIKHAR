@@ -5,7 +5,7 @@ import { nextSequence, uniqueSuffix } from '../utils/ids.js';
 import { readJsonCached, readJsonFile, writeJsonFile } from '../utils/jsonStore.js';
 import { getTodayDateOnly, toDateOnly } from '../utils/dates.js';
 import { matchesDriver as matchesDriverSafe, normalizePhone10 } from '../utils/driverMatch.js';
-import { invoiceDue, reduceWalletDues, roundMoney, summarizeInvoices } from '../utils/wallet.js';
+import { hasStartedCoveringLease, invoiceDue, reduceWalletDues, roundMoney, summarizeInvoices } from '../utils/wallet.js';
 import { isStoreWritable } from '../config/operationalStore.js';
 
 const router = express.Router();
@@ -536,6 +536,12 @@ function applyWalletSettlementForInvoice(driversData, invoice, { txType = 'Daily
   }
 
   const drv = driversData.drivers[drvIdx];
+  if (invoice.source !== 'manual' && invoice.source !== 'escrow-deposit' && !invoice.manualOverride) {
+    const allLeases = readJson(LEASES_FILE, { leases: [] }).leases || [];
+    if (!hasStartedCoveringLease(invoice, allLeases, drv)) {
+      return { settled: false, deductedAmount: 0, remainingDue: dueToCollect, driverModified: false };
+    }
+  }
   drv.wallet = drv.wallet || {
     spendableBalance: 0,
     postedBalance: 0,
@@ -1405,8 +1411,12 @@ router.post('/leases', (req, res) => {
       }
     }
 
-    // Automatic Wallet Cost Deduction for Fixed Lease
-    if (!isRevShare && numericRate > 0) {
+    const leaseHasStarted =
+      newLease.status === 'Active' &&
+      (!normalizedStartDate || normalizedStartDate <= getTodayDateOnly());
+
+    // Automatic Wallet Cost Deduction for Fixed Lease ONLY once lease is Active & started
+    if (!isRevShare && numericRate > 0 && leaseHasStarted) {
       if (!matchedDriver.wallet) {
         matchedDriver.wallet = {
           postedBalance: 0,
@@ -1527,8 +1537,8 @@ router.post('/leases', (req, res) => {
     }
   }
 
-  // Generate initial invoice synced with wallet deduction status
-  if (!isRevShare) {
+  // Generate initial invoice synced with wallet deduction status ONLY once Active & started
+  if (!isRevShare && newLease.status === 'Active' && (!normalizedStartDate || normalizedStartDate <= getTodayDateOnly())) {
     const invoicesData = readJson(INVOICES_FILE, { summary: {}, invoices: [] });
     const invId = `INV-26-${uniqueSuffix()}`;
     const gstPct = newLease.taxPercent !== undefined && newLease.taxPercent !== null
@@ -1699,6 +1709,13 @@ router.post('/leases', (req, res) => {
     writeJson(INVOICES_FILE, invoicesData);
     newLease.lastInvoiceId = newLease.lastInvoiceId || escrowInvId;
     writeJson(LEASES_FILE, data);
+
+    if (newLease.status === 'Active' && !isRevShare && numericRate > 0 && !newLease.walletChargeApplied && (!normalizedStartDate || normalizedStartDate <= getTodayDateOnly())) {
+      reconcileDailyLeaseInvoices();
+      const refreshedAfterEscrow = readJson(LEASES_FILE, { leases: [] });
+      const updated = (refreshedAfterEscrow.leases || []).find(l => l.id === newLease.id);
+      if (updated) Object.assign(newLease, updated);
+    }
   }
 
   if (newLease.status === 'Active' && getTodayDateOnly() > normalizedEndDate) {
@@ -2090,6 +2107,7 @@ router.post('/invoices', (req, res) => {
     status: 'Pending',
     paymentMethod: null,
     paidDate: null,
+    source: req.body?.source || (leaseId || leaseNumber ? 'rental' : 'manual'),
     createdAt: new Date().toISOString(),
     notes
   };
@@ -2552,9 +2570,13 @@ router.get('/rapido-sharing', (req, res) => {
       leaseNumber: lease?.leaseNumber || null,
       leaseStatus: lease?.status || 'No Lease',
       billable: Boolean(lease),
-      driverSharePercent: stats.driverSharePercent,
-      sikharSharePercent: stats.sikharSharePercent,
+      driverSharePercent: lease ? stats.driverSharePercent : 0,
+      sikharSharePercent: lease ? stats.sikharSharePercent : 0,
       ...stats,
+      driverShare: lease ? stats.driverShare : 0,
+      sikharShare: lease ? stats.sikharShare : 0,
+      estimatedDriverShare: stats.driverShare,
+      estimatedSikharShare: stats.sikharShare,
       ...loginStats,
       existingInvoice: existingInvoice
         ? {

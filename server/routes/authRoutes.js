@@ -13,7 +13,7 @@ import {
   verifySecret,
   withoutSecrets
 } from '../utils/sessions.js';
-import { totalOutstanding } from '../utils/wallet.js';
+import { hasStartedCoveringLease, totalOutstanding } from '../utils/wallet.js';
 
 const router = express.Router();
 const __filename = fileURLToPath(import.meta.url);
@@ -78,7 +78,8 @@ function getDriverLease(driver) {
 // Helper to look up live invoices for a driver from invoices.json
 function getDriverInvoices(driver) {
   const invoices = readJsonFile(path.join(__dirname, '../data/invoices.json'), { invoices: [] }).invoices || [];
-  return invoices.filter(i => matchesDriverRecord(driver, i));
+  const leases = readJsonFile(leasesDataPath, { leases: [] }).leases || [];
+  return invoices.filter(i => matchesDriverRecord(driver, i) && hasStartedCoveringLease(i, leases, driver));
 }
 
 // Build the driver-facing wallet ledger directly from persisted wallet transactions
