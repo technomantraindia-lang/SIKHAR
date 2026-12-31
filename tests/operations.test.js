@@ -104,7 +104,24 @@ test('a challan deduction takes the money once', async () => {
 });
 
 test('releasing a job card frees the vehicle', async () => {
-  const { jobCard } = (await admin.post('/api/maintenance/job-cards', { vehicle: 'DL01AA0004' })).body;
+  const { jobCard } = (await admin.post('/api/maintenance/job-cards', { vehicle: 'DL01AA0004', initialStageIndex: 3, estimateAmount: 1000 })).body;
+  assert.equal(jobCard.stageIndex, 3);
+  assert.equal(jobCard.estimate.total, 1000);
+  assert.equal(jobCard.estimate.gst, 0);
+  assert.equal(vehicle('DL01AA0004').status, 'At Workshop');
+  const edited = await admin.put(`/api/maintenance/${jobCard.id}`, {
+    workshop: 'Sikhar In-House Yard',
+    priority: 'High',
+    odometer: '42,100 km',
+    complaint: 'Updated brake & AC inspection'
+  });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.body.jobCard.workshop, 'Sikhar In-House Yard');
+  assert.equal(edited.body.jobCard.priority, 'High');
+  assert.equal(edited.body.jobCard.odometer, '42,100 km');
+  const moved = await admin.patch(`/api/maintenance/${jobCard.id}/advance-stage`, { targetStageIndex: 5 });
+  assert.equal(moved.status, 200);
+  assert.equal(moved.body.jobCard.stageName, 'Work In Progress');
   assert.equal((await admin.get('/api/maintenance')).body.kpis.paymentsDue, 0);
   assert.equal((await admin.post(`/api/maintenance/${jobCard.id}/release`, {})).status, 200);
   assert.equal(vehicle('DL01AA0004').status, 'Ready to Deploy');

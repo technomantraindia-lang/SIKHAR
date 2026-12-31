@@ -64,13 +64,18 @@
       "city": "",
       "photo": "",
       "mobileVerified": true,
-      "status": "Ready",
+      "status": "On Duty",
       "rating": 5,
       "shift": "",
       "shiftType": "",
       "coDriver": null,
       "location": "",
-      "vehicle": null,
+      "vehicle": {
+        "registration": "MP07AD9239",
+        "model": "WAGONR H3 CNG",
+        "type": "CNG",
+        "status": "Assigned 1:1"
+      },
       "todayGross": "₹0",
       "todayTrips": 0,
       "wallet": {
@@ -756,14 +761,36 @@
       "todayGross": "₹0",
       "todayTrips": 0,
       "wallet": {
-        "postedBalance": 2000,
+        "postedBalance": 4000,
         "activeHolds": 0,
-        "spendableBalance": 2000,
+        "spendableBalance": 4000,
         "outstandingDues": 0,
         "status": "Healthy",
         "autoTopup": false,
-        "lastTopup": "29 Dec 2026, 10:45 AM · ₹2,000",
+        "lastTopup": "30 Dec 2026, 09:15 PM · ₹1,000",
         "recentTransactions": [
+          {
+            "id": "WTX-MYAB3IXX",
+            "date": "30 Dec 2026, 09:15 PM",
+            "type": "Wallet Top-up (UPI / Razorpay)",
+            "amount": "+₹1,000",
+            "category": "credit",
+            "method": "Razorpay (UPI Demo) (pay_RZP_DEMO_MYAB3IXW)",
+            "status": "Success",
+            "forDate": "30 Dec 2026",
+            "balanceAfter": "+ ₹4,000.00"
+          },
+          {
+            "id": "WTX-MYA48SWH",
+            "date": "30 Dec 2026, 06:03 PM",
+            "type": "Wallet Top-up (UPI / Razorpay)",
+            "amount": "+₹1,000",
+            "category": "credit",
+            "method": "Razorpay (UPI Demo) · 12345 (pay_RZP_DEMO_MYA48SWG)",
+            "status": "Success",
+            "forDate": "30 Dec 2026",
+            "balanceAfter": "+ ₹3,000.00"
+          },
           {
             "id": "WTX-MY896GNP",
             "date": "29 Dec 2026, 10:45 AM",
@@ -853,9 +880,19 @@
       "password": "scrypt$482010f7dcd07255a3e36e03849c4dcf$bf0153bd92d9592e2102396adb375db362d57f131d7e7342cdbe8f2e95405fa6",
       "sessions": [
         {
-          "tokenHash": "f0e8f32871d12fb21f2d3301333a7e6f5a08a2bfa14b92034d6e1fbc958b7724",
-          "createdAt": "2026-12-30T12:23:35.446Z",
-          "expiresAt": "2027-01-29T12:23:35.446Z"
+          "tokenHash": "46da306188a0a48d68acc985dc74bf7cd56ed275ecf73e2198994c8100b800d3",
+          "createdAt": "2026-12-30T15:43:45.689Z",
+          "expiresAt": "2027-01-29T15:43:45.689Z"
+        },
+        {
+          "tokenHash": "e3cbf20295241714ce06286f120f9b9a4261cb92ac905383a01b160c717d5d50",
+          "createdAt": "2026-12-30T13:13:57.953Z",
+          "expiresAt": "2027-01-29T13:13:57.953Z"
+        },
+        {
+          "tokenHash": "97b79fc931121823cff424091de548affd1f600503b65571ad7853b1b73eb191",
+          "createdAt": "2026-12-30T12:56:34.026Z",
+          "expiresAt": "2027-01-29T12:56:34.026Z"
         },
         {
           "tokenHash": "48e05b8f7129607250b2006d73aad3da0e4c5cfcff29935d69a739ae454d7405",
@@ -875,7 +912,7 @@
       ],
       "isRegistered": true,
       "registeredAt": "2026-12-29T05:15:06.322Z",
-      "lastLogin": "30/12/2026, 5:53:35 pm"
+      "lastLogin": "30/12/2026, 9:13:45 pm"
     },
     {
       "id": "drv-52",
@@ -904,7 +941,7 @@
         "postedBalance": 0,
         "activeHolds": 0,
         "spendableBalance": 0,
-        "outstandingDues": 8923.2,
+        "outstandingDues": 9408.8,
         "status": "Pending Payment",
         "autoTopup": false,
         "lastTopup": "Awaiting First Recharge",
@@ -918,7 +955,7 @@
             "status": "Ready for Recharge"
           }
         ],
-        "pendingLeaseDues": 3923.2,
+        "pendingLeaseDues": 4408.8,
         "pendingLeases": [
           {
             "leaseId": "ORD-26-694325",
@@ -965,10 +1002,20 @@
             "leaseNumber": "LSE-2026-0021",
             "invoiceNumber": "INV-26-MY9L6YGP",
             "vehicleRegistration": "DL52GD6233",
-            "totalAmount": 435.2,
+            "totalAmount": 800.8,
             "paidAmount": 0,
-            "pendingAmount": 435.2,
+            "pendingAmount": 800.8,
             "date": "2026-12-30"
+          },
+          {
+            "leaseId": "ORD-26-694325",
+            "leaseNumber": "LSE-2026-0021",
+            "invoiceNumber": "INV-26-MYB9EBHF",
+            "vehicleRegistration": "DL52GD6233",
+            "totalAmount": 120,
+            "paidAmount": 0,
+            "pendingAmount": 120,
+            "date": "2026-12-31"
           }
         ]
       },
@@ -1436,7 +1483,7 @@
         "postedBalance": 0,
         "activeHolds": 0,
         "spendableBalance": 0,
-        "outstandingDues": 1300,
+        "outstandingDues": 2400,
         "status": "Pending Payment",
         "autoTopup": false,
         "lastTopup": "28 Dec 2026, 04:42 PM · +₹2,000 (INV-26-MY76FMCB: ₹1,100 cut (Paid))",
@@ -1482,7 +1529,7 @@
             "status": "Ready for Recharge"
           }
         ],
-        "pendingLeaseDues": 1300,
+        "pendingLeaseDues": 2400,
         "pendingLeases": [
           {
             "leaseId": "ORD-26-MY76FM95",
@@ -1503,6 +1550,16 @@
             "paidAmount": 0,
             "pendingAmount": 1100,
             "date": "2026-12-30"
+          },
+          {
+            "leaseId": "ORD-26-MY76FM95",
+            "leaseNumber": "LSE-2026-0022",
+            "invoiceNumber": "INV-26-MYAGZWTN",
+            "vehicleRegistration": "HR55BC6501",
+            "totalAmount": 1100,
+            "paidAmount": 0,
+            "pendingAmount": 1100,
+            "date": "2026-12-31"
           }
         ]
       },
@@ -1595,7 +1652,7 @@
         "postedBalance": 0,
         "activeHolds": 0,
         "spendableBalance": 0,
-        "outstandingDues": 14857.18,
+        "outstandingDues": 16000.04,
         "status": "Pending Payment",
         "autoTopup": false,
         "lastTopup": "Pending Lease: ₹1,142.86 Due (LSE-2026-0018)",
@@ -1609,7 +1666,7 @@
             "status": "Ready for Recharge"
           }
         ],
-        "pendingLeaseDues": 14857.18,
+        "pendingLeaseDues": 16000.04,
         "pendingLeases": [
           {
             "leaseId": "ORD-26-109018",
@@ -1737,6 +1794,16 @@
             "paidAmount": 0,
             "pendingAmount": 1142.86,
             "date": "2026-12-30"
+          },
+          {
+            "leaseId": "ORD-26-109018",
+            "leaseNumber": "LSE-2026-0018",
+            "invoiceNumber": "INV-26-MYAGZX5R",
+            "vehicleRegistration": "DL52GD6164",
+            "totalAmount": 1142.86,
+            "paidAmount": 0,
+            "pendingAmount": 1142.86,
+            "date": "2026-12-31"
           }
         ]
       },
@@ -3320,7 +3387,7 @@
         "postedBalance": 0,
         "activeHolds": 0,
         "spendableBalance": 0,
-        "outstandingDues": 8069.1,
+        "outstandingDues": 8839.45,
         "status": "Pending Payment",
         "autoTopup": false,
         "lastTopup": "Awaiting First Recharge",
@@ -3334,7 +3401,7 @@
             "status": "Ready for Recharge"
           }
         ],
-        "pendingLeaseDues": 8069.1,
+        "pendingLeaseDues": 8839.45,
         "pendingLeases": [
           {
             "leaseId": "ORD-26-245861",
@@ -3421,10 +3488,20 @@
             "leaseNumber": "LSE-2026-0020",
             "invoiceNumber": "INV-26-MY94KYRZ",
             "vehicleRegistration": "HR55AZ5858",
-            "totalAmount": 1476.8,
+            "totalAmount": 1968.75,
             "paidAmount": 0,
-            "pendingAmount": 1476.8,
+            "pendingAmount": 1968.75,
             "date": "2026-12-30"
+          },
+          {
+            "leaseId": "ORD-26-245861",
+            "leaseNumber": "LSE-2026-0020",
+            "invoiceNumber": "INV-26-MYAK7O1G",
+            "vehicleRegistration": "HR55AZ5858",
+            "totalAmount": 278.4,
+            "paidAmount": 0,
+            "pendingAmount": 278.4,
+            "date": "2026-12-31"
           }
         ]
       },
@@ -3968,11 +4045,19 @@
         "postedBalance": 0,
         "activeHolds": 0,
         "spendableBalance": 0,
-        "outstandingDues": 10869.39,
+        "outstandingDues": 10470.25,
         "status": "Pending Payment",
         "autoTopup": false,
         "lastTopup": "Awaiting First Recharge",
         "recentTransactions": [
+          {
+            "id": "pay_RZP_DEMO_MYA5YRPY",
+            "date": "30 Dec 2026, 06:51 PM",
+            "type": "Razorpay Invoice Paid (INV-26-MY9LQ901)",
+            "amount": "₹2,371.68",
+            "method": "UPI · Cleared Pending Due",
+            "status": "Paid via Razorpay"
+          },
           {
             "id": "WTX-3739",
             "date": "14 Dec 2026, 10:00 AM",
@@ -3982,7 +4067,7 @@
             "status": "Ready for Recharge"
           }
         ],
-        "pendingLeaseDues": 10869.39,
+        "pendingLeaseDues": 10470.25,
         "pendingLeases": [
           {
             "leaseId": "ORD-26-851565",
@@ -4133,10 +4218,20 @@
             "leaseNumber": "LSE-2026-0014",
             "invoiceNumber": "INV-26-MY9LQ901",
             "vehicleRegistration": "HR55AZ5576",
-            "totalAmount": 2234.16,
-            "paidAmount": 0,
-            "pendingAmount": 2234.16,
+            "totalAmount": 2461.9,
+            "paidAmount": 2371.68,
+            "pendingAmount": 90.22,
             "date": "2026-12-30"
+          },
+          {
+            "leaseId": "ORD-26-851565",
+            "leaseNumber": "LSE-2026-0014",
+            "invoiceNumber": "INV-26-MYB0ADUI",
+            "vehicleRegistration": "HR55AZ5576",
+            "totalAmount": 1744.8,
+            "paidAmount": 0,
+            "pendingAmount": 1744.8,
+            "date": "2026-12-31"
           }
         ]
       },
@@ -4332,7 +4427,18 @@
         "presentDays": 1,
         "leaveDays": 0,
         "punctuality": "100%"
-      }
+      },
+      "password": "scrypt$8ba4bd49783bf5345adbaaab00323f38$54ca89b75f958f8930532396655b6ca825bb7a56fd6f46f3d5b2c0f33e7724d3",
+      "sessions": [
+        {
+          "tokenHash": "c0441bd76c27406e98fe576abb0d69800d1d7f547cb13a8572116906968ed562",
+          "createdAt": "2026-12-30T13:21:08.133Z",
+          "expiresAt": "2027-01-29T13:21:08.133Z"
+        }
+      ],
+      "isRegistered": true,
+      "registeredAt": "2026-12-30T13:21:08.133Z",
+      "lastLogin": "30/12/2026, 6:51:08 pm"
     },
     {
       "id": "drv-19",

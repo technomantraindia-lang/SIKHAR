@@ -4,7 +4,6 @@ import {
   Search,
   Plus,
   CheckCircle2,
-  Users,
   X,
   ChevronRight,
   Receipt,
@@ -17,6 +16,8 @@ import DocumentOcrScannerModal from '../common/DocumentOcrScannerModal';
 import {
   fetchMaintenanceApi,
   createJobCardApi,
+  updateJobCardApi,
+  advanceMaintenanceStageApi,
   approveEstimateApi,
   submitQcApi,
   verifyMaintenanceBillApi,
@@ -25,6 +26,41 @@ import {
   fetchFleetTowerApi
 } from '../../services/api';
 import AdminOptionSelect from '../common/AdminOptionSelect';
+
+const PIPELINE_STAGES = [
+  { index: 1, key: 'service-due', name: 'Service Due', label: '1 · Service Due' },
+  { index: 2, key: 'job-card', name: 'Job Card Created', label: '2 · Job Card' },
+  { index: 3, key: 'workshop', name: 'At Workshop', label: '3 · At Workshop' },
+  { index: 4, key: 'estimate', name: 'Estimate Approval', label: '4 · Estimate Approval' },
+  { index: 5, key: 'work', name: 'Work In Progress', label: '5 · Work In Progress' },
+  { index: 6, key: 'qc', name: 'QC & Completion', label: '6 · QC & Completion' },
+  { index: 7, key: 'bill', name: 'Final Bill Verification', label: '7 · Bill Verification' },
+  { index: 8, key: 'payment', name: 'Vendor Payment', label: '8 · Vendor Payment' },
+  { index: 9, key: 'closure', name: 'Job Card Closure', label: '9 · Job Card Closure' },
+  { index: 10, key: 'ready', name: 'Ready to Deploy', label: '10 · Ready to Deploy' }
+];
+
+const INITIAL_CREATE_FORM = {
+  vehicle: '',
+  vehicleModel: '',
+  driver: '',
+  driverPhone: '',
+  serviceType: 'Periodic Scheduled Maintenance',
+  priority: 'Normal',
+  workshop: '',
+  odometer: '',
+  expectedCompletion: 'Within 48 Hours',
+  estimateAmount: '',
+  initialStageIndex: 2,
+  complaint: ''
+};
+
+const WORKSHOP_SUGGESTIONS = [
+  'ABC Motors · Okhla Authorized Hub',
+  'Sai Motors · Gurgaon Central',
+  'Tata Authorized Service · Sector 34',
+  'Sikhar In-House Yard Maintenance'
+];
 
 export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackToDashboard }) {
   const [loading, setLoading] = useState(true);
@@ -50,20 +86,17 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [isReleaseModalOpen, setIsReleaseModalOpen] = useState(false);
   const [activeActionTarget, setActiveActionTarget] = useState(null);
+  const [updatingStageId, setUpdatingStageId] = useState(null);
+
+  // Step-by-step Create / Edit Job Card Wizard state
+  const [editingJobId, setEditingJobId] = useState(null);
+  const [createStep, setCreateStep] = useState(1);
+  const [createError, setCreateError] = useState('');
+  const [vehiclePickerSearch, setVehiclePickerSearch] = useState('');
+  const [creatingJob, setCreatingJob] = useState(false);
 
   // Forms
-  const [createForm, setCreateForm] = useState({
-    vehicle: '',
-    vehicleModel: 'TATA TIGOR EV XPRESS T',
-    driver: '',
-    driverPhone: '',
-    serviceType: 'Periodic 20,000 km Maintenance',
-    priority: 'Normal',
-    workshop: '',
-    odometer: '30,000 km',
-    batteryLevel: '80%',
-    complaint: 'Periodic maintenance, brake inspection, suspension check and diagnostic scan.'
-  });
+  const [createForm, setCreateForm] = useState(INITIAL_CREATE_FORM);
 
   const [estimateForm, setEstimateForm] = useState({
     labour: 1800,
@@ -121,6 +154,56 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
   const showToast = (msg) => {
     setToastMessage(msg);
     setTimeout(() => setToastMessage(null), 3800);
+  };
+
+  const openCreateWizard = () => {
+    setEditingJobId(null);
+    setCreateForm(INITIAL_CREATE_FORM);
+    setCreateStep(1);
+    setCreateError('');
+    setVehiclePickerSearch('');
+    setIsCreateModalOpen(true);
+  };
+
+  const openEditWizard = (job) => {
+    if (!job) return;
+    setEditingJobId(job.id);
+    setCreateForm({
+      vehicle: job.vehicle || '',
+      vehicleModel: job.vehicleModel || '',
+      driver: job.driver && job.driver !== 'Unassigned' ? job.driver : '',
+      driverPhone: job.driverPhone || '',
+      serviceType: job.serviceType || 'Periodic Scheduled Maintenance',
+      priority: job.priority || 'Normal',
+      workshop: job.workshop || '',
+      odometer: job.odometer || '',
+      expectedCompletion: job.expectedCompletion || 'Within 48 Hours',
+      estimateAmount: job.estimate ? String(job.estimate.total ?? ((Number(job.estimate.labour) || 0) + (Number(job.estimate.parts) || 0))) : '',
+      initialStageIndex: Number(job.stageIndex) || 2,
+      complaint: job.complaint || ''
+    });
+    setCreateStep(1);
+    setCreateError('');
+    setVehiclePickerSearch(job.vehicle || '');
+    setIsCreateModalOpen(true);
+  };
+
+  const handleStageChange = async (job, nextStageIndex) => {
+    const targetIdx = Number(nextStageIndex);
+    if (!job || !targetIdx || targetIdx === job.stageIndex) return;
+    try {
+      setUpdatingStageId(job.id);
+      const res = await advanceMaintenanceStageApi(job.id, { targetStageIndex: targetIdx });
+      showToast(res.message || `Updated ${job.id} status to ${res.jobCard?.stageName || `Stage ${targetIdx}`}.`);
+      if (selectedJobCard?.id === job.id && res.jobCard) {
+        setSelectedJobCard(res.jobCard);
+      }
+      await loadMaintenance();
+    } catch (err) {
+      alert(`Failed to update status: ${err.message}`);
+    } finally {
+      setUpdatingStageId(null);
+    }
   };
 
   // Load All Maintenance Records
@@ -255,27 +338,71 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
   };
 
   // Actions
+  const handleWizardNext = () => {
+    setCreateError('');
+    if (createStep === 1) {
+      if (!String(createForm.vehicle || '').trim()) {
+        setCreateError('Please select or enter a Vehicle Registration to continue.');
+        return;
+      }
+      setCreateStep(2);
+      return;
+    }
+    if (createStep === 2) {
+      if (!String(createForm.serviceType || '').trim()) {
+        setCreateError('Please choose a Service Type to continue.');
+        return;
+      }
+      setCreateStep(3);
+      return;
+    }
+    if (createStep === 3) {
+      if (!String(createForm.workshop || '').trim()) {
+        setCreateError('Please enter or pick a Workshop / Service Centre.');
+        return;
+      }
+      if (!String(createForm.complaint || '').trim()) {
+        setCreateError('Please enter the issue / repair scope details.');
+        return;
+      }
+      setCreateStep(4);
+    }
+  };
+
   const handleCreateSubmit = async (e) => {
     e.preventDefault();
+    if (createStep < 4) {
+      handleWizardNext();
+      return;
+    }
     try {
-      const res = await createJobCardApi(createForm);
-      showToast(res.message || 'Job Card created successfully!');
+      setCreatingJob(true);
+      setCreateError('');
+      const payload = {
+        ...createForm,
+        vehicle: String(createForm.vehicle || '').toUpperCase().trim(),
+        vehicleModel: createForm.vehicleModel || 'Fleet Vehicle',
+        driver: createForm.driver || 'Unassigned',
+        odometer: createForm.odometer || '0 km',
+        estimateAmount: createForm.estimateAmount ? Number(createForm.estimateAmount) : undefined,
+        initialStageIndex: Number(createForm.initialStageIndex) || 2
+      };
+      const res = editingJobId
+        ? await updateJobCardApi(editingJobId, { ...payload, stageIndex: payload.initialStageIndex })
+        : await createJobCardApi(payload);
+      showToast(res.message || (editingJobId ? 'Job Card updated successfully!' : 'Job Card created successfully!'));
+      if (editingJobId && selectedJobCard?.id === editingJobId && res.jobCard) {
+        setSelectedJobCard(res.jobCard);
+      }
       setIsCreateModalOpen(false);
-      setCreateForm({
-        vehicle: '',
-        vehicleModel: 'TATA TIGOR EV XPRESS T',
-        driver: '',
-        driverPhone: '',
-        serviceType: 'Periodic 20,000 km Maintenance',
-        priority: 'Normal',
-        workshop: '',
-        odometer: '30,000 km',
-        batteryLevel: '80%',
-        complaint: 'Periodic maintenance, brake inspection, suspension check and diagnostic scan.'
-      });
+      setEditingJobId(null);
+      setCreateForm(INITIAL_CREATE_FORM);
+      setCreateStep(1);
       loadMaintenance();
     } catch (err) {
-      alert(`Error creating job card: ${err.message}`);
+      setCreateError(err.message || (editingJobId ? 'Error updating job card.' : 'Error creating job card.'));
+    } finally {
+      setCreatingJob(false);
     }
   };
 
@@ -406,7 +533,7 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
           <button
             type="button"
             className="btn primary"
-            onClick={() => setIsCreateModalOpen(true)}
+            onClick={openCreateWizard}
           >
             <Plus size={15} />
             <span>+ Create Job Card</span>
@@ -547,7 +674,6 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
                 {filteredJobs.map(job => {
                   const isReady = job.stageIndex === 10 || job.status === 'Ready to Deploy';
                   const isDue = job.stageIndex === 1;
-                  const statusTheme = isReady ? 'green' : isDue ? 'amber' : 'cyan';
 
                   return (
                     <tr
@@ -614,24 +740,55 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
                         ) : job.estimate ? (
                           <div>
                             <strong style={{ color: '#0f172a' }}>₹{job.estimate.total}</strong>
-                            <div style={{ fontSize: '10px', color: '#1769ff' }}>Approved Est.</div>
+                            <div style={{ fontSize: '10px', color: job.estimate.status === 'Pending Approval' ? '#b45309' : '#1769ff' }}>
+                              {job.estimate.status === 'Pending Approval' ? 'Est. Pending' : 'Approved Est.'}
+                            </div>
                           </div>
                         ) : (
                           <span style={{ fontSize: '11px', color: '#94a3b8' }}>Pending</span>
                         )}
                       </td>
 
-                      {/* Status */}
-                      <td>
-                        <span className={`cvc-status-pill ${statusTheme}`}>
-                          <span className={`pulse-dot ${statusTheme}`} />
-                          {job.stageName}
-                        </span>
+                      {/* Status (Inline Status Changer) */}
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <select
+                          aria-label={`Change stage status for ${job.id}`}
+                          value={job.stageIndex || 2}
+                          disabled={updatingStageId === job.id}
+                          onChange={(e) => handleStageChange(job, e.target.value)}
+                          style={{
+                            padding: '5px 8px',
+                            borderRadius: '999px',
+                            fontSize: '11px',
+                            fontWeight: 750,
+                            cursor: updatingStageId === job.id ? 'wait' : 'pointer',
+                            border: isReady ? '1px solid #86efac' : isDue ? '1px solid #fcd34d' : '1px solid #bae6fd',
+                            background: isReady ? '#f0fdf4' : isDue ? '#fffbeb' : '#eff6ff',
+                            color: isReady ? '#15803d' : isDue ? '#b45309' : '#1d4ed8',
+                            maxWidth: '170px'
+                          }}
+                        >
+                          {PIPELINE_STAGES.map(st => (
+                            <option key={st.index} value={st.index}>
+                              {st.label}
+                            </option>
+                          ))}
+                        </select>
                       </td>
 
                       {/* Actions */}
                       <td style={{ textAlign: 'right' }}>
                         <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
+                          <button
+                            type="button"
+                            className="btn small secondary"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openEditWizard(job);
+                            }}
+                          >
+                            Edit
+                          </button>
                           <button
                             type="button"
                             className="btn small secondary"
@@ -657,26 +814,57 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
           6. 360° JOB CARD DETAIL MODAL
           ======================================================== */}
       {selectedJobCard && (
-        <div className="modalback" onClick={() => setSelectedJobCard(null)}>
+        <div
+          className="modalback"
+          style={{ background: 'rgba(15, 23, 42, 0.72)', zIndex: 3000, backdropFilter: 'blur(4px)' }}
+          onClick={() => setSelectedJobCard(null)}
+        >
           <div
             className="modal"
-            style={{ width: 'min(820px, 94vw)', borderRadius: '14px', padding: '24px' }}
+            style={{ width: 'min(840px, 94vw)', borderRadius: '16px', padding: '24px', background: '#ffffff', opacity: 1, animation: 'none', boxShadow: '0 24px 64px rgba(15, 23, 42, 0.35)' }}
             onClick={(e) => e.stopPropagation()}
           >
             <button className="close" onClick={() => setSelectedJobCard(null)}>×</button>
 
             {/* Modal Title */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '4px' }}>
-              <div className="cvc-plate-pill">
-                <span className="cvc-plate-ind">IND</span>
-                <span className="cvc-plate-num">{selectedJobCard.vehicle}</span>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px', marginBottom: '6px', paddingRight: '28px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <div className="cvc-plate-pill">
+                  <span className="cvc-plate-ind">IND</span>
+                  <span className="cvc-plate-num">{selectedJobCard.vehicle}</span>
+                </div>
+                <h2 style={{ margin: 0, fontSize: '18.5px', fontWeight: 850, color: '#0f172a' }}>
+                  {selectedJobCard.id} · {selectedJobCard.stageName}
+                </h2>
               </div>
-              <h2 style={{ margin: 0, fontSize: '19px', fontWeight: 850 }}>
-                {selectedJobCard.id} · Stage {selectedJobCard.stageIndex}/10: {selectedJobCard.stageName}
-              </h2>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <label style={{ fontSize: '11px', fontWeight: 800, color: '#475569', textTransform: 'uppercase' }}>
+                  Change Status:
+                </label>
+                <select
+                  value={selectedJobCard.stageIndex || 2}
+                  disabled={updatingStageId === selectedJobCard.id}
+                  onChange={(e) => handleStageChange(selectedJobCard, e.target.value)}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: '8px',
+                    border: '1.5px solid #cbd5e1',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    background: '#f8fafc',
+                    color: '#0f172a',
+                    cursor: 'pointer'
+                  }}
+                >
+                  {PIPELINE_STAGES.map(st => (
+                    <option key={st.index} value={st.index}>{st.label}</option>
+                  ))}
+                </select>
+              </div>
             </div>
             <div className="sub" style={{ marginBottom: '16px' }}>
-              Assigned Driver: <strong>{selectedJobCard.driver}</strong> ({selectedJobCard.driverPhone}) · Workshop: {selectedJobCard.workshop}
+              Assigned Driver: <strong>{selectedJobCard.driver}</strong> ({selectedJobCard.driverPhone || 'No phone'}) · Workshop: {selectedJobCard.workshop}
             </div>
 
             {/* Top 3 Summary Cards */}
@@ -702,9 +890,12 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
               </div>
             </div>
 
-            {/* 10-Stage Visual Timeline in Detail */}
+            {/* 10-Stage Visual Timeline in Detail (Click any stage to switch status) */}
             <div className="panel" style={{ padding: '16px', marginBottom: '14px' }}>
-              <h3 style={{ fontSize: '12px', fontWeight: 800, marginBottom: '10px' }}>10-STAGE PIPELINE AUDIT TRAIL</h3>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                <h3 style={{ fontSize: '12px', fontWeight: 800, margin: 0 }}>10-STAGE PIPELINE AUDIT TRAIL</h3>
+                <span style={{ fontSize: '11px', color: '#64748b' }}>Click any stage tile to update status</span>
+              </div>
               <div style={{ display: 'flex', gap: '4px', overflowX: 'auto', paddingBottom: '6px' }}>
                 {(stages.length > 0 ? stages : [
                   { index: 1, name: 'Service Due' },
@@ -722,15 +913,19 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
                   const isCurr = stg.index === selectedJobCard.stageIndex;
 
                   return (
-                    <div
+                    <button
                       key={stg.index}
+                      type="button"
+                      disabled={updatingStageId === selectedJobCard.id}
+                      onClick={() => handleStageChange(selectedJobCard, stg.index)}
                       style={{
                         flex: '1 0 70px',
                         textAlign: 'center',
                         padding: '8px 4px',
                         borderRadius: '6px',
+                        cursor: 'pointer',
                         background: isCurr ? '#eff6ff' : isDone ? '#f0fdf4' : '#f8fafc',
-                        border: isCurr ? '1px solid #1769ff' : isDone ? '1px solid #bbf7d0' : '1px solid #e2e8f0'
+                        border: isCurr ? '1.5px solid #1769ff' : isDone ? '1px solid #bbf7d0' : '1px solid #e2e8f0'
                       }}
                     >
                       <div style={{ fontSize: '10px', fontWeight: 800, color: isCurr ? '#1769ff' : isDone ? '#16a34a' : '#94a3b8' }}>
@@ -739,7 +934,7 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
                       <div style={{ fontSize: '10px', fontWeight: 700, color: isCurr ? '#0f172a' : '#475569', marginTop: '2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {stg.name}
                       </div>
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -770,8 +965,12 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
                 <h3 style={{ fontSize: '12px', fontWeight: 800, marginBottom: '10px' }}>APPROVALS &amp; RELEASE GATES</h3>
                 <div className="row">
                   <span>Estimate Approval</span>
-                  <strong className={selectedJobCard.estimate ? 'good' : 'warn'}>
-                    {selectedJobCard.estimate ? `Approved (₹${selectedJobCard.estimate.total}) ✓` : 'Pending'}
+                  <strong className={selectedJobCard.estimate && selectedJobCard.estimate.status !== 'Pending Approval' ? 'good' : 'warn'}>
+                    {selectedJobCard.estimate
+                      ? selectedJobCard.estimate.status === 'Pending Approval'
+                        ? `Pending (₹${selectedJobCard.estimate.total})`
+                        : `Approved (₹${selectedJobCard.estimate.total}) ✓`
+                      : 'Pending'}
                   </strong>
                 </div>
                 <div className="row">
@@ -801,11 +1000,40 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
 
             {/* Modal Actions Footer */}
             <div className="modal-foot" style={{ marginTop: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <button type="button" className="btn secondary" onClick={() => setSelectedJobCard(null)}>
-                Close
-              </button>
-
               <div style={{ display: 'flex', gap: '8px' }}>
+                <button type="button" className="btn secondary" onClick={() => setSelectedJobCard(null)}>
+                  Close
+                </button>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  onClick={() => openEditWizard(selectedJobCard)}
+                >
+                  Edit Job Card
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {selectedJobCard.stageIndex === 1 && (
+                  <button
+                    type="button"
+                    className="btn primary"
+                    onClick={() => handleStageChange(selectedJobCard, 2)}
+                  >
+                    Open Job Card (Stage 2) →
+                  </button>
+                )}
+
+                {selectedJobCard.stageIndex === 2 && (
+                  <button
+                    type="button"
+                    className="btn primary"
+                    onClick={() => handleStageChange(selectedJobCard, 3)}
+                  >
+                    Check-In At Workshop (Stage 3) →
+                  </button>
+                )}
+
                 {selectedJobCard.stageIndex === 3 && (
                   <button
                     type="button"
@@ -829,6 +1057,16 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
                     }}
                   >
                     Submit QC &amp; Test Drive →
+                  </button>
+                )}
+
+                {selectedJobCard.stageIndex === 6 && (
+                  <button
+                    type="button"
+                    className="btn primary"
+                    onClick={() => handleStageChange(selectedJobCard, 7)}
+                  >
+                    Advance to Final Bill (Stage 7) →
                   </button>
                 )}
 
@@ -887,156 +1125,482 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
       )}
 
       {/* ========================================================
-          7. CREATE JOB CARD MODAL
+          7. CREATE JOB CARD WIZARD MODAL (STEP-BY-STEP ONE BY ONE)
           ======================================================== */}
       {isCreateModalOpen && (
-        <div className="modalback" onClick={() => setIsCreateModalOpen(false)}>
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.72)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 3000,
+            padding: '20px'
+          }}
+          onClick={() => setIsCreateModalOpen(false)}
+        >
           <div
-            className="modal"
-            style={{ width: 'min(720px, 92vw)', borderRadius: '14px', padding: '24px' }}
+            style={{
+              width: 'min(580px, 95vw)',
+              maxHeight: '92vh',
+              overflowY: 'auto',
+              background: '#ffffff',
+              borderRadius: '16px',
+              boxShadow: '0 25px 65px rgba(15, 23, 42, 0.35)',
+              border: '1px solid #e2e8f0',
+              padding: '24px',
+              position: 'relative',
+              opacity: 1
+            }}
             onClick={(e) => e.stopPropagation()}
           >
-            <button className="close" onClick={() => setIsCreateModalOpen(false)}>×</button>
+            {/* Header + Step Indicator */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', marginBottom: '16px' }}>
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <span style={{
+                    width: '32px',
+                    height: '32px',
+                    borderRadius: '8px',
+                    background: '#eff6ff',
+                    color: '#1769ff',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center'
+                  }}>
+                    <Wrench size={17} />
+                  </span>
+                  <div>
+                    <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 850, color: '#0f172a' }}>
+                      {editingJobId ? `Edit Job Card · ${editingJobId}` : 'Create Maintenance Job Card'}
+                    </h2>
+                    <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
+                      Step {createStep} of 4 · {
+                        createStep === 1 ? 'Select Vehicle & Driver' :
+                        createStep === 2 ? 'Service Type & Priority' :
+                        createStep === 3 ? 'Workshop & Issue Details' :
+                        'Status & Review'
+                      }
+                    </div>
+                  </div>
+                </div>
+              </div>
 
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-              <span style={{ color: '#1769ff', display: 'flex' }}><Wrench size={20} /></span>
-              <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 850 }}>
-                Create Maintenance Job Card
-              </h2>
+              <button
+                type="button"
+                onClick={() => setIsCreateModalOpen(false)}
+                style={{
+                  border: 'none',
+                  background: '#f1f5f9',
+                  color: '#475569',
+                  width: '30px',
+                  height: '30px',
+                  borderRadius: '8px',
+                  fontSize: '18px',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                ×
+              </button>
             </div>
-            <div className="sub" style={{ marginBottom: '16px' }}>
-              Initialize formal service scope, workshop check-in and estimate tracking.
+
+            {/* Clean Progress Bar */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px', marginBottom: '20px' }}>
+              {[
+                { step: 1, title: '1. Vehicle' },
+                { step: 2, title: '2. Service' },
+                { step: 3, title: '3. Workshop' },
+                { step: 4, title: '4. Confirm' }
+              ].map((s) => {
+                const done = !editingJobId && s.step < createStep;
+                const active = s.step === createStep;
+                const clickable = Boolean(editingJobId) || s.step < createStep;
+                return (
+                  <button
+                    key={s.step}
+                    type="button"
+                    disabled={!clickable}
+                    onClick={() => { if (clickable) { setCreateError(''); setCreateStep(s.step); } }}
+                    style={{
+                      textAlign: 'left',
+                      padding: '8px 10px',
+                      borderRadius: '8px',
+                      border: active ? '1.5px solid #1769ff' : done ? '1px solid #86efac' : '1px solid #e2e8f0',
+                      background: active ? '#eff6ff' : done ? '#f0fdf4' : '#f8fafc',
+                      color: active ? '#1d4ed8' : done ? '#15803d' : editingJobId ? '#334155' : '#94a3b8',
+                      fontSize: '11.5px',
+                      fontWeight: 750,
+                      cursor: clickable ? 'pointer' : 'default'
+                    }}
+                  >
+                    {done ? `✓ ${s.title.slice(3)}` : s.title}
+                  </button>
+                );
+              })}
             </div>
 
             <form onSubmit={handleCreateSubmit}>
-              <div className="grid2">
-                <div className="field">
-                  <label>Vehicle Registration *</label>
-                  <input
-                    type="text"
-                    required
-                    list="fleet-reg-list"
-                    placeholder="e.g. DL52GD6605, HR38AK1234..."
-                    value={createForm.vehicle}
-                    onChange={(e) => handleVehicleSelect(e.target.value)}
-                    style={{ textTransform: 'uppercase', fontWeight: 700 }}
-                  />
-                  <datalist id="fleet-reg-list">
-                    {fleetVehicles.map(v => (
-                      <option key={v.registration || v.id} value={v.registration}>
-                        {v.registration} · {v.model} ({v.driver || 'No Driver'})
-                      </option>
-                    ))}
-                  </datalist>
+              {/* STEP 1: VEHICLE SELECTION */}
+              {createStep === 1 && (
+                <div>
+                  <div className="field" style={{ marginTop: 0 }}>
+                    <label>Which vehicle needs maintenance? *</label>
+                    <input
+                      type="text"
+                      autoFocus
+                      placeholder="Type vehicle number (e.g. DL52GD6605)..."
+                      value={createForm.vehicle}
+                      onChange={(e) => {
+                        handleVehicleSelect(e.target.value);
+                        setVehiclePickerSearch(e.target.value);
+                        setCreateError('');
+                      }}
+                      style={{ textTransform: 'uppercase', fontWeight: 800, fontSize: '14px' }}
+                    />
+                  </div>
+
+                  {/* Quick Click Fleet Vehicle Suggestions */}
+                  {fleetVehicles.length > 0 && (
+                    <div style={{ marginTop: '10px', marginBottom: '12px' }}>
+                      <div style={{ fontSize: '11px', fontWeight: 750, color: '#64748b', textTransform: 'uppercase', marginBottom: '6px' }}>
+                        Pick from Fleet ({fleetVehicles.length} vehicles)
+                      </div>
+                      <div style={{ maxHeight: '170px', overflowY: 'auto', border: '1px solid #e2e8f0', borderRadius: '10px', background: '#f8fafc', padding: '6px', display: 'grid', gap: '5px' }}>
+                        {fleetVehicles
+                          .filter(v => {
+                            const q = (vehiclePickerSearch || createForm.vehicle || '').trim().toLowerCase();
+                            if (!q) return true;
+                            return (
+                              String(v.registration || '').toLowerCase().includes(q) ||
+                              String(v.model || '').toLowerCase().includes(q) ||
+                              String(v.driver || '').toLowerCase().includes(q)
+                            );
+                          })
+                          .slice(0, 12)
+                          .map((v) => {
+                            const isPicked = String(createForm.vehicle || '').toUpperCase() === String(v.registration || '').toUpperCase();
+                            return (
+                              <button
+                                key={v.registration || v.id}
+                                type="button"
+                                onClick={() => { handleVehicleSelect(v.registration); setCreateError(''); }}
+                                style={{
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'center',
+                                  padding: '8px 10px',
+                                  borderRadius: '8px',
+                                  border: isPicked ? '1.5px solid #1769ff' : '1px solid #e2e8f0',
+                                  background: isPicked ? '#eff6ff' : '#ffffff',
+                                  cursor: 'pointer',
+                                  textAlign: 'left'
+                                }}
+                              >
+                                <div>
+                                  <span style={{ fontWeight: 800, color: '#0f172a', fontSize: '13px' }}>{v.registration}</span>
+                                  <span style={{ fontSize: '11.5px', color: '#64748b', marginLeft: '8px' }}>{v.model}</span>
+                                </div>
+                                <span style={{ fontSize: '11px', fontWeight: 700, color: '#475569' }}>
+                                  {v.driver && v.driver !== 'Unassigned' ? v.driver : 'Unassigned'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Auto-filled Vehicle & Driver Summary */}
+                  {createForm.vehicle.trim() && (
+                    <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px', padding: '12px' }}>
+                      <div style={{ fontSize: '11px', fontWeight: 800, color: '#475569', textTransform: 'uppercase', marginBottom: '8px' }}>
+                        Vehicle &amp; Driver Details (Optional Edit)
+                      </div>
+                      <div className="grid2">
+                        <div className="field" style={{ margin: '4px 0' }}>
+                          <label>Model</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. TATA TIGOR EV"
+                            value={createForm.vehicleModel}
+                            onChange={(e) => setCreateForm({ ...createForm, vehicleModel: e.target.value })}
+                          />
+                        </div>
+                        <div className="field" style={{ margin: '4px 0' }}>
+                          <label>Driver Name</label>
+                          <input
+                            type="text"
+                            placeholder="Unassigned"
+                            value={createForm.driver}
+                            onChange={(e) => setCreateForm({ ...createForm, driver: e.target.value })}
+                          />
+                        </div>
+                      </div>
+                      <div className="field" style={{ margin: '4px 0 0' }}>
+                        <label>Driver Phone</label>
+                        <input
+                          type="text"
+                          placeholder="Driver phone number"
+                          value={createForm.driverPhone}
+                          onChange={(e) => setCreateForm({ ...createForm, driverPhone: e.target.value })}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
+              )}
 
-                <div className="field">
-                  <label>Vehicle Model / Powertrain</label>
-                  <input
-                    type="text"
-                    value={createForm.vehicleModel}
-                    onChange={(e) => setCreateForm({ ...createForm, vehicleModel: e.target.value })}
-                  />
+              {/* STEP 2: SERVICE TYPE, PRIORITY & ODOMETER */}
+              {createStep === 2 && (
+                <div>
+                  <div className="field" style={{ marginTop: 0 }}>
+                    <label>What kind of service is required? *</label>
+                    <AdminOptionSelect
+                      group="maintenance_service_type"
+                      value={createForm.serviceType}
+                      onChange={(e) => { setCreateForm({ ...createForm, serviceType: e.target.value }); setCreateError(''); }}
+                    >
+                      <option value="Periodic Scheduled Maintenance">Periodic Scheduled Maintenance</option>
+                      <option value="Preventive Maintenance & Inspection">Preventive Maintenance &amp; Inspection</option>
+                      <option value="Breakdown Repair & Recovery">Breakdown Repair &amp; Recovery</option>
+                      <option value="Battery / Electrical Inspection">Battery / Electrical Inspection</option>
+                      <option value="Tyres / Wheel Alignment">Tyres / Wheel Alignment</option>
+                      <option value="Bodywork & Accidental Repair">Bodywork &amp; Accidental Repair</option>
+                    </AdminOptionSelect>
+                  </div>
+
+                  <div className="field">
+                    <label>Priority Level *</label>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+                      {[
+                        { val: 'Normal', title: 'Normal', desc: 'Standard Service', tone: '#1d4ed8', bg: '#eff6ff', border: '#93c5fd' },
+                        { val: 'High', title: 'High', desc: 'Same-Day / Urgent', tone: '#b45309', bg: '#fffbeb', border: '#fcd34d' },
+                        { val: 'Critical', title: 'Critical', desc: 'Breakdown / Off-Road', tone: '#b91c1c', bg: '#fef2f2', border: '#fca5a5' }
+                      ].map(p => {
+                        const selected = createForm.priority === p.val;
+                        return (
+                          <button
+                            key={p.val}
+                            type="button"
+                            onClick={() => setCreateForm({ ...createForm, priority: p.val })}
+                            style={{
+                              padding: '10px',
+                              borderRadius: '10px',
+                              textAlign: 'left',
+                              cursor: 'pointer',
+                              border: selected ? `2px solid ${p.tone}` : '1px solid #cbd5e1',
+                              background: selected ? p.bg : '#ffffff'
+                            }}
+                          >
+                            <div style={{ fontWeight: 800, fontSize: '13px', color: selected ? p.tone : '#0f172a' }}>{p.title}</div>
+                            <div style={{ fontSize: '11px', color: '#64748b', marginTop: '2px' }}>{p.desc}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="grid2">
+                    <div className="field">
+                      <label>Current Odometer (km)</label>
+                      <input
+                        type="text"
+                        placeholder="e.g. 32,450 km"
+                        value={createForm.odometer}
+                        onChange={(e) => setCreateForm({ ...createForm, odometer: e.target.value })}
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Expected Turnaround</label>
+                      <select
+                        value={createForm.expectedCompletion}
+                        onChange={(e) => setCreateForm({ ...createForm, expectedCompletion: e.target.value })}
+                      >
+                        <option value="Within 24 Hours">Within 24 Hours</option>
+                        <option value="Within 48 Hours">Within 48 Hours</option>
+                        <option value="2–3 Days">2–3 Days</option>
+                        <option value="5+ Days (Major Repair)">5+ Days (Major Repair)</option>
+                      </select>
+                    </div>
+                  </div>
                 </div>
-              </div>
+              )}
 
-              <div className="grid2">
-                <div className="field">
-                  <label>Assigned Driver Name</label>
-                  <input
-                    type="text"
-                    value={createForm.driver}
-                    onChange={(e) => setCreateForm({ ...createForm, driver: e.target.value })}
-                  />
+              {/* STEP 3: WORKSHOP & ISSUE DETAILS */}
+              {createStep === 3 && (
+                <div>
+                  <div className="field" style={{ marginTop: 0 }}>
+                    <label>Which Workshop / Service Centre? *</label>
+                    <input
+                      type="text"
+                      autoFocus
+                      placeholder="Enter or pick a workshop name..."
+                      value={createForm.workshop}
+                      onChange={(e) => { setCreateForm({ ...createForm, workshop: e.target.value }); setCreateError(''); }}
+                    />
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '8px' }}>
+                      {WORKSHOP_SUGGESTIONS.map((ws) => (
+                        <button
+                          key={ws}
+                          type="button"
+                          onClick={() => { setCreateForm({ ...createForm, workshop: ws }); setCreateError(''); }}
+                          style={{
+                            padding: '5px 10px',
+                            borderRadius: '999px',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            border: createForm.workshop === ws ? '1.5px solid #1769ff' : '1px solid #cbd5e1',
+                            background: createForm.workshop === ws ? '#eff6ff' : '#f8fafc',
+                            color: createForm.workshop === ws ? '#1d4ed8' : '#334155'
+                          }}
+                        >
+                          {ws}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="field">
+                    <label>Problem / Complaint &amp; Work Scope *</label>
+                    <textarea
+                      style={{ width: '100%', minHeight: '90px', padding: '10px 12px', borderRadius: '8px', border: '1px solid #cbd5e1', font: 'inherit', fontSize: '13px', background: '#ffffff', color: '#0f172a' }}
+                      placeholder="Describe the issue, parts to inspect, or work requested..."
+                      value={createForm.complaint}
+                      onChange={(e) => { setCreateForm({ ...createForm, complaint: e.target.value }); setCreateError(''); }}
+                    />
+                  </div>
+
+                  <div className="field">
+                    <label>Initial Estimate Amount (₹) (Optional)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder="Leave blank if workshop will share estimate later"
+                      value={createForm.estimateAmount}
+                      onChange={(e) => setCreateForm({ ...createForm, estimateAmount: e.target.value })}
+                    />
+                  </div>
                 </div>
+              )}
 
-                <div className="field">
-                  <label>Driver Contact Number</label>
-                  <input
-                    type="text"
-                    value={createForm.driverPhone}
-                    onChange={(e) => setCreateForm({ ...createForm, driverPhone: e.target.value })}
-                  />
+              {/* STEP 4: INITIAL STATUS & REVIEW */}
+              {createStep === 4 && (
+                <div>
+                  <div className="field" style={{ marginTop: 0 }}>
+                    <label>{editingJobId ? 'Job Card Status *' : 'Initial Maintenance Status *'}</label>
+                    <select
+                      value={createForm.initialStageIndex}
+                      onChange={(e) => setCreateForm({ ...createForm, initialStageIndex: Number(e.target.value) })}
+                    >
+                      {editingJobId ? (
+                        PIPELINE_STAGES.map(st => (
+                          <option key={st.index} value={st.index}>{st.label}</option>
+                        ))
+                      ) : (
+                        <>
+                          <option value={1}>1 · Service Due (Scheduled, not in workshop yet)</option>
+                          <option value={2}>2 · Job Card Created (Ready for check-in)</option>
+                          <option value={3}>3 · At Workshop (Marks vehicle At Workshop immediately)</option>
+                        </>
+                      )}
+                    </select>
+                  </div>
+
+                  <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '14px', display: 'grid', gap: '8px', fontSize: '12.5px' }}>
+                    <div style={{ fontSize: '11px', fontWeight: 800, color: '#475569', textTransform: 'uppercase' }}>
+                      Review Job Card Summary
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span style={{ color: '#64748b' }}>Vehicle</span>
+                      <strong style={{ color: '#0f172a' }}>{createForm.vehicle.toUpperCase()} · {createForm.vehicleModel || 'Fleet Vehicle'}</strong>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span style={{ color: '#64748b' }}>Assigned Driver</span>
+                      <strong style={{ color: '#0f172a' }}>{createForm.driver || 'Unassigned'}{createForm.driverPhone ? ` (${createForm.driverPhone})` : ''}</strong>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span style={{ color: '#64748b' }}>Service &amp; Priority</span>
+                      <strong style={{ color: '#0f172a' }}>{createForm.serviceType} · {createForm.priority}</strong>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span style={{ color: '#64748b' }}>Odometer &amp; ETA</span>
+                      <strong style={{ color: '#0f172a' }}>{createForm.odometer || '0 km'} · {createForm.expectedCompletion}</strong>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span style={{ color: '#64748b' }}>Workshop</span>
+                      <strong style={{ color: '#0f172a' }}>{createForm.workshop}</strong>
+                    </div>
+                    {createForm.estimateAmount && (
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span style={{ color: '#64748b' }}>Estimated Cost</span>
+                        <strong style={{ color: '#1769ff' }}>₹{Number(createForm.estimateAmount).toLocaleString('en-IN')}</strong>
+                      </div>
+                    )}
+                    <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '8px', marginTop: '2px' }}>
+                      <div style={{ color: '#64748b', marginBottom: '2px' }}>Complaint / Scope</div>
+                      <div style={{ color: '#0f172a', fontWeight: 600 }}>{createForm.complaint}</div>
+                    </div>
+                  </div>
                 </div>
-              </div>
+              )}
 
-              <div className="grid2">
-                <div className="field">
-                  <label>Service Type *</label>
-                  <AdminOptionSelect
-                    group="maintenance_service_type"
-                    value={createForm.serviceType}
-                    onChange={(e) => setCreateForm({ ...createForm, serviceType: e.target.value })}
-                  >
-                    <option value="Periodic Scheduled Maintenance">Periodic Scheduled Maintenance</option>
-                    <option value="Preventive Maintenance & Inspection">Preventive Maintenance &amp; Inspection</option>
-                    <option value="Breakdown Repair & Recovery">Breakdown Repair &amp; Recovery</option>
-                    <option value="Battery / Electrical Inspection">Battery / Electrical Inspection</option>
-                    <option value="Tyres / Wheel Alignment">Tyres / Wheel Alignment</option>
-                    <option value="Bodywork & Accidental Repair">Bodywork &amp; Accidental Repair</option>
-                  </AdminOptionSelect>
+              {createError && (
+                <div style={{
+                  marginTop: '12px',
+                  padding: '9px 12px',
+                  borderRadius: '8px',
+                  background: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  color: '#b91c1c',
+                  fontSize: '12px',
+                  fontWeight: 700
+                }}>
+                  {createError}
                 </div>
+              )}
 
-                <div className="field">
-                  <label>Priority Level *</label>
-                  <AdminOptionSelect
-                    group="maintenance_priority"
-                    value={createForm.priority}
-                    onChange={(e) => setCreateForm({ ...createForm, priority: e.target.value })}
-                  >
-                    <option value="Normal">Normal (Standard Service)</option>
-                    <option value="High">High (Immediate Turnaround)</option>
-                    <option value="Critical">Critical (Breakdown / Off-Road)</option>
-                  </AdminOptionSelect>
-                </div>
-              </div>
-
-              <div className="grid2">
-                <div className="field">
-                  <label>Workshop / Service Centre *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Enter workshop or service centre name..."
-                    value={createForm.workshop}
-                    onChange={(e) => setCreateForm({ ...createForm, workshop: e.target.value })}
-                    list="workshop-suggestions"
-                  />
-                  <datalist id="workshop-suggestions">
-                    <option value="ABC Motors · Okhla Authorized Hub" />
-                    <option value="Sai Motors · Gurgaon Central" />
-                    <option value="Tata Authorized Service · Sector 34" />
-                    <option value="Sikhar In-House Yard Maintenance" />
-                  </datalist>
-                </div>
-
-                <div className="field">
-                  <label>Current Odometer</label>
-                  <input
-                    type="text"
-                    value={createForm.odometer}
-                    onChange={(e) => setCreateForm({ ...createForm, odometer: e.target.value })}
-                  />
-                </div>
-              </div>
-
-              <div className="field">
-                <label>Complaint &amp; Scope Details *</label>
-                <textarea
-                  required
-                  style={{ width: '100%', minHeight: '80px', padding: '10px', borderRadius: '8px', border: '1px solid #cbd5e1', font: 'inherit', fontSize: '12px' }}
-                  value={createForm.complaint}
-                  onChange={(e) => setCreateForm({ ...createForm, complaint: e.target.value })}
-                />
-              </div>
-
-              <div className="modal-foot" style={{ marginTop: '18px' }}>
-                <button type="button" className="btn secondary" onClick={() => setIsCreateModalOpen(false)}>
-                  Cancel
+              <div className="modal-foot" style={{ marginTop: '20px', justifyContent: 'space-between' }}>
+                <button
+                  type="button"
+                  className="btn secondary"
+                  onClick={() => {
+                    if (createStep > 1) {
+                      setCreateError('');
+                      setCreateStep(createStep - 1);
+                    } else {
+                      setIsCreateModalOpen(false);
+                    }
+                  }}
+                >
+                  {createStep > 1 ? '← Back' : 'Cancel'}
                 </button>
-                <button type="submit" className="btn primary">
-                  Create Job Card &amp; Assign Workshop
-                </button>
+
+                {createStep < 4 ? (
+                  <button
+                    type="button"
+                    className="btn primary"
+                    onClick={handleWizardNext}
+                  >
+                    Next Step →
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    className="btn primary"
+                    disabled={creatingJob}
+                  >
+                    {creatingJob
+                      ? (editingJobId ? 'Saving Changes...' : 'Creating Job Card...')
+                      : (editingJobId ? 'Save Job Card Changes ✓' : 'Create Maintenance Job Card ✓')}
+                  </button>
+                )}
               </div>
             </form>
           </div>
@@ -1047,10 +1611,10 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
           8. ESTIMATE APPROVAL MODAL
           ======================================================== */}
       {isEstimateModalOpen && activeActionTarget && (
-        <div className="modalback" onClick={() => setIsEstimateModalOpen(false)}>
+        <div className="modalback" style={{ background: 'rgba(15, 23, 42, 0.72)', zIndex: 3100 }} onClick={() => setIsEstimateModalOpen(false)}>
           <div
             className="modal"
-            style={{ width: 'min(640px, 92vw)', borderRadius: '14px', padding: '24px' }}
+            style={{ width: 'min(640px, 92vw)', borderRadius: '14px', padding: '24px', background: '#ffffff', opacity: 1, animation: 'none' }}
             onClick={(e) => e.stopPropagation()}
           >
             <button className="close" onClick={() => setIsEstimateModalOpen(false)}>×</button>
@@ -1145,10 +1709,10 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
           9. QC & TEST DRIVE MODAL
           ======================================================== */}
       {isQcModalOpen && activeActionTarget && (
-        <div className="modalback" onClick={() => setIsQcModalOpen(false)}>
+        <div className="modalback" style={{ background: 'rgba(15, 23, 42, 0.72)', zIndex: 3100 }} onClick={() => setIsQcModalOpen(false)}>
           <div
             className="modal"
-            style={{ width: 'min(640px, 92vw)', borderRadius: '14px', padding: '24px' }}
+            style={{ width: 'min(640px, 92vw)', borderRadius: '14px', padding: '24px', background: '#ffffff', opacity: 1, animation: 'none' }}
             onClick={(e) => e.stopPropagation()}
           >
             <button className="close" onClick={() => setIsQcModalOpen(false)}>×</button>
@@ -1232,10 +1796,10 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
           10. FINAL BILL 3-WAY MATCH MODAL
           ======================================================== */}
       {isBillModalOpen && activeActionTarget && (
-        <div className="modalback" onClick={() => setIsBillModalOpen(false)}>
+        <div className="modalback" style={{ background: 'rgba(15, 23, 42, 0.72)', zIndex: 3100 }} onClick={() => setIsBillModalOpen(false)}>
           <div
             className="modal"
-            style={{ width: 'min(640px, 92vw)', borderRadius: '14px', padding: '24px' }}
+            style={{ width: 'min(640px, 92vw)', borderRadius: '14px', padding: '24px', background: '#ffffff', opacity: 1, animation: 'none' }}
             onClick={(e) => e.stopPropagation()}
           >
             <button className="close" onClick={() => setIsBillModalOpen(false)}>×</button>
@@ -1330,10 +1894,10 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
           11. VENDOR PAYMENT MODAL
           ======================================================== */}
       {isPaymentModalOpen && activeActionTarget && (
-        <div className="modalback" onClick={() => setIsPaymentModalOpen(false)}>
+        <div className="modalback" style={{ background: 'rgba(15, 23, 42, 0.72)', zIndex: 3100 }} onClick={() => setIsPaymentModalOpen(false)}>
           <div
             className="modal"
-            style={{ width: 'min(640px, 92vw)', borderRadius: '14px', padding: '24px' }}
+            style={{ width: 'min(640px, 92vw)', borderRadius: '14px', padding: '24px', background: '#ffffff', opacity: 1, animation: 'none' }}
             onClick={(e) => e.stopPropagation()}
           >
             <button className="close" onClick={() => setIsPaymentModalOpen(false)}>×</button>
@@ -1402,10 +1966,10 @@ export default function MaintenanceMasterPage({ onNavigate: _onNavigate, onBackT
           12. CLOSURE & VEHICLE RELEASE MODAL
           ======================================================== */}
       {isReleaseModalOpen && activeActionTarget && (
-        <div className="modalback" onClick={() => setIsReleaseModalOpen(false)}>
+        <div className="modalback" style={{ background: 'rgba(15, 23, 42, 0.72)', zIndex: 3100 }} onClick={() => setIsReleaseModalOpen(false)}>
           <div
             className="modal"
-            style={{ width: 'min(640px, 92vw)', borderRadius: '14px', padding: '24px' }}
+            style={{ width: 'min(640px, 92vw)', borderRadius: '14px', padding: '24px', background: '#ffffff', opacity: 1, animation: 'none' }}
             onClick={(e) => e.stopPropagation()}
           >
             <button className="close" onClick={() => setIsReleaseModalOpen(false)}>×</button>

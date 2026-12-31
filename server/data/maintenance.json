@@ -1,11 +1,11 @@
 {
   "kpis": {
     "serviceDue": 2,
-    "openJobCards": 3,
-    "atWorkshop": 2,
-    "billsPending": 1,
+    "openJobCards": 2,
+    "atWorkshop": 1,
+    "billsPending": 2,
     "paymentsDue": 17228,
-    "readyToDeploy": 3
+    "readyToDeploy": 6
   },
   "stages": [
     {
@@ -71,6 +71,84 @@
   ],
   "jobCards": [
     {
+      "id": "JC-2026-00133",
+      "vehicle": "DL52GD6233",
+      "vehicleModel": "TATA TIGOR EV XPRESS T",
+      "driver": "NAVDEEP",
+      "driverPhone": "9817100717",
+      "stageIndex": 10,
+      "stageKey": "ready",
+      "stageName": "Ready to Deploy",
+      "status": "Ready to Deploy",
+      "serviceType": "Periodic Scheduled Maintenance",
+      "priority": "Normal",
+      "workshop": "ABC Motors · Okhla Authorized Hub",
+      "odometer": "120 km",
+      "reportedDate": "31 Dec 2026",
+      "expectedCompletion": "Within 48 Hours",
+      "complaint": "testing ",
+      "checklist": {
+        "keysReceived": false,
+        "odometerVerified": false,
+        "batteryLevel": "100%",
+        "testDriveDone": false,
+        "qcPassed": false,
+        "billVerified": false,
+        "paymentDone": false
+      },
+      "estimate": {
+        "labour": 400,
+        "parts": 600,
+        "gst": 0,
+        "total": 1000,
+        "status": "Pending Approval",
+        "approvedBy": "Operations Manager"
+      },
+      "bill": null,
+      "payment": null,
+      "nextService": "40,000 km / 16 Jan 2027",
+      "notes": "Job card initialized from maintenance terminal. · Job Card closed and vehicle certified Ready to Deploy (Maintenance completed, bill paid, quality check verified and vehicle cleared for road deployment.). Driver assignment preserved."
+    },
+    {
+      "id": "JC-2026-00132",
+      "vehicle": "DL52GD6164",
+      "vehicleModel": "TATA TIGOR EV XPRESS T",
+      "driver": "Rohit S/O Narender",
+      "driverPhone": "9138413900",
+      "stageIndex": 10,
+      "stageKey": "ready",
+      "stageName": "Ready to Deploy",
+      "status": "Ready to Deploy",
+      "serviceType": "Tyres / Wheel Alignment",
+      "priority": "Normal",
+      "workshop": "sikhar hub",
+      "odometer": "100km",
+      "reportedDate": "31 Dec 2026",
+      "expectedCompletion": "Within 48 Hours",
+      "complaint": "testing the problem",
+      "checklist": {
+        "keysReceived": false,
+        "odometerVerified": false,
+        "batteryLevel": "80%",
+        "testDriveDone": false,
+        "qcPassed": false,
+        "billVerified": false,
+        "paymentDone": false
+      },
+      "estimate": {
+        "labour": 400,
+        "parts": 600,
+        "gst": 180,
+        "total": 1180,
+        "status": "Pending Approval",
+        "approvedBy": "Operations Manager"
+      },
+      "bill": null,
+      "payment": null,
+      "nextService": "TBD on closure",
+      "notes": "Job card initialized from maintenance terminal."
+    },
+    {
       "id": "JC-2026-00131",
       "vehicle": "MP07AD9239",
       "vehicleModel": "WAGONR H3 CNG",
@@ -98,29 +176,29 @@
         "paymentDone": true
       },
       "estimate": {
-        "labour": 200,
-        "parts": 1500,
-        "gst": 306,
-        "total": 2006,
+        "labour": 1800,
+        "parts": 3500,
+        "gst": 954,
+        "total": 6254,
         "status": "Approved",
         "approvedBy": "Operations Manager",
         "note": "Approved for scheduled maintenance"
       },
       "bill": {
-        "invoiceNo": "ABC/INV/8821",
+        "invoiceNo": "ABC/INV/9138",
         "invoiceDate": "30/12/2026",
-        "billedAmount": 2006,
+        "billedAmount": 6254,
         "variance": 0,
         "matched": true
       },
       "payment": {
         "method": "Bank Transfer / NEFT",
-        "utr": "UTR-33627455",
-        "amount": 2006,
+        "utr": "UTR-33741519",
+        "amount": 6254,
         "date": "30 Dec 2026"
       },
       "nextService": "40,000 km / 16 Jan 2027",
-      "notes": "Sent to Minor maintenance from Escalation Master (ESC-1029). · QC & road test passed (All scheduled jobs verified; road test passed; battery SOH at 95%.). · Job Card closed and vehicle certified Ready to Deploy (Maintenance completed, bill paid, quality check verified and vehicle cleared for road deployment.). Driver assignment preserved.",
+      "notes": "Released when Escalation ESC-1029 was resolved.",
       "technician": "Amit · Senior Lead Technician",
       "completedOdo": "30,015 km"
     },
@@ -215,10 +293,10 @@
       "vehicleModel": "TATA TIGOR EV XPRESS T",
       "driver": "Raj Kumar",
       "driverPhone": "+91 98101 23456",
-      "stageIndex": 3,
-      "stageKey": "workshop",
-      "stageName": "Workshop Check-in",
-      "status": "At Workshop",
+      "stageIndex": 10,
+      "stageKey": "ready",
+      "stageName": "Ready to Deploy",
+      "status": "Ready to Deploy",
       "serviceType": "Periodic Service & Brake Inspection",
       "priority": "High",
       "workshop": "ABC Motors · Okhla Authorized Hub",
@@ -230,23 +308,37 @@
         "keysReceived": true,
         "odometerVerified": true,
         "batteryLevel": "72%",
-        "testDriveDone": false,
-        "qcPassed": false,
-        "billVerified": false,
-        "paymentDone": false
+        "testDriveDone": true,
+        "qcPassed": true,
+        "billVerified": true,
+        "paymentDone": true
       },
       "estimate": {
         "labour": 1800,
-        "parts": 3750,
-        "gst": 999,
-        "total": 6549,
-        "status": "Pending Approval",
-        "approvedBy": "Operations Manager"
+        "parts": 3500,
+        "gst": 954,
+        "total": 6254,
+        "status": "Approved",
+        "approvedBy": "Operations Manager",
+        "note": "Approved for scheduled maintenance"
       },
-      "bill": null,
-      "payment": null,
-      "nextService": "52,800 km / Jan 2027",
-      "notes": "Vehicle checked in at ABC Motors. Estimate submitted and awaiting sign-off."
+      "bill": {
+        "invoiceNo": "ABC/INV/2602",
+        "invoiceDate": "30/12/2026",
+        "billedAmount": 6254,
+        "variance": 0,
+        "matched": true
+      },
+      "payment": {
+        "method": "Bank Transfer / NEFT",
+        "utr": "UTR-34134353",
+        "amount": 6254,
+        "date": "30 Dec 2026"
+      },
+      "nextService": "40,000 km / 16 Jan 2027",
+      "notes": "Vehicle checked in at ABC Motors. Estimate submitted and awaiting sign-off. · QC & road test passed (All scheduled jobs verified; road test passed; battery SOH at 95%.). · Job Card closed and vehicle certified Ready to Deploy (Maintenance completed, bill paid, quality check verified and vehicle cleared for road deployment.). Driver assignment preserved.",
+      "technician": "Amit · Senior Lead Technician",
+      "completedOdo": "30,015 km"
     },
     {
       "id": "JC-2026-00123",
@@ -254,10 +346,10 @@
       "vehicleModel": "TATA TIGOR EV XPRESS T",
       "driver": "Sandeep Kumar",
       "driverPhone": "+91 98104 56789",
-      "stageIndex": 7,
-      "stageKey": "bill",
-      "stageName": "Final Bill Verification",
-      "status": "Bill Verification",
+      "stageIndex": 8,
+      "stageKey": "payment",
+      "stageName": "Vendor Payment",
+      "status": "Payment Due",
       "serviceType": "Breakdown & Inverter DC-DC Converter Repair",
       "priority": "Critical",
       "workshop": "Sai Motors · Gurgaon Central",
@@ -271,7 +363,7 @@
         "batteryLevel": "88%",
         "testDriveDone": true,
         "qcPassed": true,
-        "billVerified": false,
+        "billVerified": true,
         "paymentDone": false
       },
       "estimate": {
@@ -283,8 +375,8 @@
         "approvedBy": "Founder / Admin"
       },
       "bill": {
-        "invoiceNo": "SAI/INV/2026/4102",
-        "invoiceDate": "16 Oct 2026",
+        "invoiceNo": "ABC/INV/7721",
+        "invoiceDate": "30/12/2026",
         "billedAmount": 17228,
         "variance": 0,
         "matched": true

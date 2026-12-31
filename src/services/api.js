@@ -1707,6 +1707,24 @@ export async function createJobCardApi(cardData) {
   }
 }
 
+export async function updateJobCardApi(id, cardData) {
+  try {
+    const response = await apiFetch(`${API_BASE}/maintenance/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(cardData)
+    });
+    const data = await response.json();
+    if (!response.ok) {
+      throw new Error(data.message || `Failed to update job card ${id}.`);
+    }
+    return data;
+  } catch (err) {
+    console.error('Update job card error:', err);
+    throw err;
+  }
+}
+
 export async function advanceMaintenanceStageApi(id, stageData) {
   try {
     const response = await apiFetch(`${API_BASE}/maintenance/${encodeURIComponent(id)}/advance-stage`, {

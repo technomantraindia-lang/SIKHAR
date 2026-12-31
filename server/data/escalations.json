@@ -1,9 +1,9 @@
 {
   "kpis": {
-    "openTickets": 1,
-    "p1Critical": 1,
+    "openTickets": 0,
+    "p1Critical": 0,
     "slaBreached": 0,
-    "resolvedToday": 0,
+    "resolvedToday": 2,
     "avgResolution": "2h 18m"
   },
   "categories": [
@@ -82,6 +82,101 @@
   ],
   "tickets": [
     {
+      "id": "ESC-1030",
+      "driver": "Chandan Mishra",
+      "driverId": "drv-20",
+      "driverPhone": "7269000192",
+      "vehicle": "HR55AZ5576",
+      "vehicleModel": "Maruti Suzuki CNG",
+      "category": "Wallet Deduction Query",
+      "priority": "P2",
+      "status": "Resolved",
+      "owner": "Rahul",
+      "team": "Driver Support",
+      "createdAt": "2026-12-30T13:23:08.768Z",
+      "location": "Gurgaon Hub #1",
+      "problem": "Mere wallet me deduction nahi hua hai",
+      "impact": "Operations support requested from Driver Console.",
+      "source": "Driver App SOS",
+      "maintenanceType": null,
+      "evidence": [],
+      "messages": [
+        {
+          "id": "msg-init-ESC-1030",
+          "sender": "driver",
+          "senderName": "Driver: Chandan Mishra",
+          "type": "text",
+          "text": "[Vehicle: HR55AZ5576] Mere wallet me deduction nahi hua hai",
+          "timestamp": "06:53 PM",
+          "fullTime": "30 Dec, 06:53 PM",
+          "status": "delivered"
+        }
+      ],
+      "journey": [
+        {
+          "step": 1,
+          "title": "Raise and triage",
+          "desc": "Ticket raised from Driver App SOS. Triaged to P2 (Driver Support).",
+          "status": "completed",
+          "timestamp": "30 Dec, 06:53 PM",
+          "actor": "Chandan Mishra"
+        },
+        {
+          "step": 2,
+          "title": "Assign and respond",
+          "desc": "Routed to Driver Support; assigned to Rahul. SLA timer started.",
+          "status": "completed",
+          "timestamp": "30 Dec, 06:53 PM",
+          "actor": "Rahul"
+        },
+        {
+          "step": 3,
+          "title": "Investigate and act",
+          "desc": "Investigation and operational resolution pending.",
+          "status": "completed",
+          "timestamp": "In Progress",
+          "actor": "Rahul"
+        },
+        {
+          "step": 4,
+          "title": "Resolve, confirm and close",
+          "desc": "Resolution recorded: humne payment add kardiya hai apke wallet me. Driver confirmation: Verified ✓.",
+          "status": "completed",
+          "timestamp": "30 Dec, 06:54 PM",
+          "actor": "Rahul"
+        }
+      ],
+      "linkedRecords": {
+        "vehicle": "HR55AZ5576"
+      },
+      "timeline": [
+        {
+          "time": "30 Dec, 06:54 PM",
+          "user": "Admin",
+          "text": "Ticket marked as Resolved: \"humne payment add kardiya hai apke wallet me\". Driver confirmed: Yes."
+        },
+        {
+          "time": "30 Dec, 06:53 PM",
+          "user": "Admin",
+          "text": "Status updated from \"Open\" to \"In Review\"."
+        },
+        {
+          "time": "30 Dec, 06:53 PM",
+          "user": "Chandan Mishra (Driver App)",
+          "text": "Ticket ESC-1030 created for Chandan Mishra (HR55AZ5576) under category \"Wallet Deduction Query\"."
+        }
+      ],
+      "slaBreached": false,
+      "sla": "Resolved (Closed)",
+      "resolvedOn": "2026-12-30",
+      "resolution": {
+        "note": "humne payment add kardiya hai apke wallet me",
+        "resolvedAt": "30 Dec, 06:54 PM",
+        "driverConfirmed": true,
+        "releasedActions": []
+      }
+    },
+    {
       "id": "ESC-1029",
       "driver": "Vikas Kumar",
       "driverId": "drv-61",
@@ -90,7 +185,7 @@
       "vehicleModel": "Fleet Vehicle",
       "category": "Vehicle Breakdown",
       "priority": "P1",
-      "status": "In Review",
+      "status": "Resolved",
       "owner": "Mohit",
       "team": "Fleet Operations",
       "createdAt": "2026-12-30T12:25:20.174Z",
@@ -120,6 +215,16 @@
           "timestamp": "05:56 PM",
           "fullTime": "30 Dec, 05:56 PM",
           "status": "delivered"
+        },
+        {
+          "id": "msg-maint-MYA41VYL",
+          "sender": "admin",
+          "senderName": "Admin (Mohit)",
+          "type": "text",
+          "text": "Update: Vehicle MP07AD9239 has been checked into Krishna Automobiles for Minor Maintenance (estimated 1 day, expected till 2026-12-31).",
+          "timestamp": "05:57 PM",
+          "fullTime": "30 Dec, 05:57 PM",
+          "status": "delivered"
         }
       ],
       "journey": [
@@ -143,16 +248,16 @@
           "step": 3,
           "title": "Investigate and act",
           "desc": "Investigation and operational resolution pending.",
-          "status": "in_progress",
+          "status": "completed",
           "timestamp": "In Progress",
           "actor": "Mohit"
         },
         {
           "step": 4,
           "title": "Resolve, confirm and close",
-          "desc": "Awaiting resolution actions and driver confirmation.",
-          "status": "pending",
-          "timestamp": "Pending",
+          "desc": "Resolution recorded: Issue addressed, operational verify completed.. Driver confirmation: Verified ✓.",
+          "status": "completed",
+          "timestamp": "30 Dec, 06:09 PM",
           "actor": "Mohit"
         }
       ],
@@ -161,6 +266,21 @@
         "maintenanceJobId": "JC-2026-00131"
       },
       "timeline": [
+        {
+          "time": "30 Dec, 06:09 PM",
+          "user": "Admin",
+          "text": "Ticket marked as Resolved: \"Issue addressed, operational verify completed.\". [MP07AD9239 reassigned to Vikas Kumar] Driver confirmed: Yes."
+        },
+        {
+          "time": "30 Dec, 06:08 PM",
+          "user": "Admin",
+          "text": "Ticket marked as Resolved: \"Issue addressed, operational verify completed.\". Driver confirmed: Yes."
+        },
+        {
+          "time": "30 Dec, 05:57 PM",
+          "user": "Admin",
+          "text": "Vehicle MP07AD9239 sent to Minor Maintenance (Krishna Automobiles) for est. 1 day(s) until 2026-12-31. Job Card: JC-2026-00131. Locked in maintenance until Admin resolves ticket."
+        },
         {
           "time": "30 Dec, 05:56 PM",
           "user": "Admin",
@@ -173,12 +293,12 @@
         }
       ],
       "slaBreached": false,
-      "sla": "1h 00m remaining",
+      "sla": "Resolved (Closed)",
       "maintenanceState": {
-        "active": true,
+        "active": false,
         "severity": "Minor",
         "estimatedDays": 1,
-        "sentAt": "2026-12-30T12:26:00.980Z",
+        "sentAt": "2026-12-30T12:27:57.836Z",
         "sentDate": "2026-12-30",
         "expectedReturnDate": "2026-12-31",
         "workshop": "Krishna Automobiles",
@@ -188,7 +308,17 @@
         "previousStatus": "On Road",
         "previousDriver": "Unassigned",
         "previousDriverPhone": "",
-        "lockedUntilAdminResolves": true
+        "lockedUntilAdminResolves": true,
+        "releasedAt": "2026-12-30T12:39:04.388Z"
+      },
+      "resolvedOn": "2026-12-30",
+      "resolution": {
+        "note": "Issue addressed, operational verify completed.",
+        "resolvedAt": "30 Dec, 06:09 PM",
+        "driverConfirmed": true,
+        "releasedActions": [
+          "MP07AD9239 reassigned to Vikas Kumar"
+        ]
       }
     },
     {

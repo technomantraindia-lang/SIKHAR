@@ -15,9 +15,29 @@
       "ASSIGNMENT_LOCK",
       "ESTIMATE_APPROVAL"
     ],
-    "lastLogin": "30/12/2026, 1:44:16 pm"
+    "lastLogin": "31/12/2026, 2:37:36 pm"
   },
   "sessions": [
+    {
+      "tokenHash": "29737dba28888bfe1c49616b586f541f0c4e4a38a23f8b60408bb9b15dad354e",
+      "createdAt": "2026-12-31T09:07:36.126Z",
+      "expiresAt": "2027-01-30T09:07:36.126Z"
+    },
+    {
+      "tokenHash": "408efd5afe524af6244d59ada93c449a17fd4f4d3deefa2a2f2f03392814204c",
+      "createdAt": "2026-12-31T08:46:18.505Z",
+      "expiresAt": "2027-01-30T08:46:18.505Z"
+    },
+    {
+      "tokenHash": "6414d9ee17565ffcac70c48816711e13b995322c961d59d9bb9280c3009f8447",
+      "createdAt": "2026-12-30T15:32:33.498Z",
+      "expiresAt": "2027-01-29T15:32:33.498Z"
+    },
+    {
+      "tokenHash": "7e974a9fdf35f7116c9717901bcabbc1af62ff1b39f3d9ba0c0343a3bff92402",
+      "createdAt": "2026-12-30T12:38:01.931Z",
+      "expiresAt": "2027-01-29T12:38:01.931Z"
+    },
     {
       "tokenHash": "1775a8f7f5d8979ab29b5002a72a1d05a866f4395f24cc0131177d7e13114f4e",
       "createdAt": "2026-12-30T08:14:16.768Z",
@@ -47,26 +67,6 @@
       "tokenHash": "2a72ce052b66d9d0c0b62f908824cef40f47bb3a7d603d67ba9a945a8f748902",
       "createdAt": "2026-12-29T05:12:52.979Z",
       "expiresAt": "2027-01-28T05:12:52.979Z"
-    },
-    {
-      "tokenHash": "ad6da037e1d4f8b55219f273b82b2e8bbdba0fa08955b59aa26a0b66c118442b",
-      "createdAt": "2026-12-29T04:19:04.577Z",
-      "expiresAt": "2027-01-28T04:19:04.577Z"
-    },
-    {
-      "tokenHash": "7917e3c7367b267535a696c96141a25f2d29754ada66f3e36b786e58a7a74608",
-      "createdAt": "2026-12-28T16:34:57.439Z",
-      "expiresAt": "2027-01-27T16:34:57.439Z"
-    },
-    {
-      "tokenHash": "537a3e109e9b82abd2fb95f07696d8496ddcc919b8278798244ff0358aab5a35",
-      "createdAt": "2026-12-28T11:06:01.795Z",
-      "expiresAt": "2027-01-27T11:06:01.795Z"
-    },
-    {
-      "tokenHash": "05d340b84979d48b0d280d99c6218420d71db522be39509dd9eac6844fa6dd8e",
-      "createdAt": "2026-12-28T10:25:25.316Z",
-      "expiresAt": "2027-01-27T10:25:25.316Z"
     }
   ]
 }

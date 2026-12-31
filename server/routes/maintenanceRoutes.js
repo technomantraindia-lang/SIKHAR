@@ -32,6 +32,34 @@ function returnVehicleToService(job) {
   writeJsonFile(fleetDataPath, fleetData);
 }
 
+// Marks a vehicle At Workshop in fleet registry when a job card enters active workshop stages.
+function markVehicleAtWorkshop(job) {
+  const plate = normalizePlate(job.vehicle);
+  const fleetData = readJsonFile(fleetDataPath, { vehicles: [] });
+  const vehicle = findVehicle(fleetData.vehicles, plate);
+  if (!vehicle) return;
+  if (vehicle.status !== 'At Workshop') {
+    vehicle.status = 'At Workshop';
+    vehicle.nextAction = `In Workshop (${job.id})`;
+    vehicle.actionType = 'MAINTENANCE';
+    vehicle.since = `Job Card ${job.id}`;
+    writeJsonFile(fleetDataPath, fleetData);
+  }
+}
+
+const STAGE_STATUS_MAP = {
+  1: { key: 'service-due', name: 'Service Due', status: 'Service Due' },
+  2: { key: 'job-card', name: 'Job Card', status: 'Job Card Created' },
+  3: { key: 'workshop', name: 'Workshop Check-In', status: 'At Workshop' },
+  4: { key: 'estimate', name: 'Estimate Approval', status: 'Estimate Approval' },
+  5: { key: 'work', name: 'Work In Progress', status: 'At Workshop' },
+  6: { key: 'qc', name: 'QC & Completion', status: 'QC & Completion' },
+  7: { key: 'bill', name: 'Final Bill Verification', status: 'Bill Verification' },
+  8: { key: 'payment', name: 'Vendor Payment', status: 'Payment Due' },
+  9: { key: 'closure', name: 'Job Card Closure', status: 'Closure Pending' },
+  10: { key: 'ready', name: 'Ready to Deploy', status: 'Ready to Deploy' }
+};
+
 // Helper to read data safely
 function getMaintenanceData() {
   return readJsonFile(maintDataPath);
@@ -144,6 +172,10 @@ router.post('/job-cards', (req, res) => {
       return res.status(400).json({ success: false, message: 'Vehicle registration is required' });
     }
 
+    const requestedStage = Number(body.initialStageIndex);
+    const startStageIdx = Number.isInteger(requestedStage) && requestedStage >= 1 && requestedStage <= 10 ? requestedStage : 2;
+    const startStageInfo = STAGE_STATUS_MAP[startStageIdx] || STAGE_STATUS_MAP[2];
+
     const nextId = `JC-${new Date().getFullYear()}-${String(nextSequence(data.jobCards.map(c => c.id), /^JC-\d{4}-(\d+)$/, 100)).padStart(5, '0')}`;
     const newJob = {
       id: nextId,
@@ -151,10 +183,10 @@ router.post('/job-cards', (req, res) => {
       vehicleModel: body.vehicleModel || 'TATA TIGOR EV XPRESS T',
       driver: body.driver || 'Unassigned',
       driverPhone: body.driverPhone || '',
-      stageIndex: 2,
-      stageKey: 'job-card',
-      stageName: 'Job Card',
-      status: 'Job Card Created',
+      stageIndex: startStageIdx,
+      stageKey: startStageInfo.key,
+      stageName: startStageInfo.name,
+      status: body.status || startStageInfo.status,
       serviceType: body.serviceType || 'Periodic Scheduled Maintenance',
       priority: body.priority || 'Normal',
       workshop: body.workshop || 'ABC Motors · Okhla Authorized Hub',
@@ -171,14 +203,18 @@ router.post('/job-cards', (req, res) => {
         billVerified: false,
         paymentDone: false
       },
-      estimate: body.estimateAmount ? {
-        labour: Math.round(body.estimateAmount * 0.4),
-        parts: Math.round(body.estimateAmount * 0.6),
-        gst: Math.round(body.estimateAmount * 0.18),
-        total: Math.round(body.estimateAmount * 1.18),
-        status: 'Pending Approval',
-        approvedBy: 'Operations Manager'
-      } : null,
+      estimate: body.estimateAmount ? (() => {
+        const estVal = Math.round(Number(body.estimateAmount) * 100) / 100;
+        const labour = Math.round(estVal * 0.4);
+        return {
+          labour,
+          parts: Math.round((estVal - labour) * 100) / 100,
+          gst: 0,
+          total: estVal,
+          status: 'Pending Approval',
+          approvedBy: 'Operations Manager'
+        };
+      })() : null,
       bill: null,
       payment: null,
       nextService: body.nextService || 'TBD on closure',
@@ -188,6 +224,7 @@ router.post('/job-cards', (req, res) => {
     data.jobCards.unshift(newJob);
     updateMaintKpis(data);
     saveMaintenanceData(data);
+    if (startStageIdx >= 3 && startStageIdx <= 9) markVehicleAtWorkshop(newJob);
 
     res.status(201).json({
       success: true,
@@ -197,6 +234,81 @@ router.post('/job-cards', (req, res) => {
     });
   } catch (err) {
     console.error('Error creating job card:', err);
+    res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// PUT /api/maintenance/:id - Edit existing Maintenance Job Card details & optional stage
+router.put('/:id', (req, res) => {
+  try {
+    const data = getMaintenanceData();
+    const job = data.jobCards.find(c => c.id === req.params.id);
+    if (!job) {
+      return res.status(404).json({ success: false, message: 'Maintenance job card not found' });
+    }
+
+    const body = req.body || {};
+    if (body.vehicle !== undefined) {
+      const nextVehicle = String(body.vehicle || '').toUpperCase().trim();
+      if (!nextVehicle) {
+        return res.status(400).json({ success: false, message: 'Vehicle registration cannot be empty.' });
+      }
+      job.vehicle = nextVehicle;
+    }
+    if (body.vehicleModel !== undefined) job.vehicleModel = String(body.vehicleModel || '').trim() || job.vehicleModel;
+    if (body.driver !== undefined) job.driver = String(body.driver || '').trim() || 'Unassigned';
+    if (body.driverPhone !== undefined) job.driverPhone = String(body.driverPhone || '').trim();
+    if (body.serviceType !== undefined) job.serviceType = String(body.serviceType || '').trim() || job.serviceType;
+    if (body.priority !== undefined) job.priority = String(body.priority || '').trim() || job.priority;
+    if (body.workshop !== undefined) job.workshop = String(body.workshop || '').trim() || job.workshop;
+    if (body.odometer !== undefined) job.odometer = String(body.odometer || '').trim() || job.odometer;
+    if (body.expectedCompletion !== undefined) job.expectedCompletion = String(body.expectedCompletion || '').trim() || job.expectedCompletion;
+    if (body.complaint !== undefined) job.complaint = String(body.complaint || '').trim() || job.complaint;
+    if (body.nextService !== undefined) job.nextService = String(body.nextService || '').trim() || job.nextService;
+    if (body.notes !== undefined) job.notes = String(body.notes || '').trim();
+
+    if (body.estimateAmount !== undefined && body.estimateAmount !== '' && body.estimateAmount !== null) {
+      const estBase = Math.round(Number(body.estimateAmount) * 100) / 100;
+      if (Number.isFinite(estBase) && estBase > 0) {
+        const labour = Math.round(estBase * 0.4);
+        job.estimate = {
+          ...(job.estimate || {}),
+          labour,
+          parts: Math.round((estBase - labour) * 100) / 100,
+          gst: 0,
+          total: estBase,
+          status: job.estimate?.status || 'Pending Approval',
+          approvedBy: job.estimate?.approvedBy || 'Operations Manager'
+        };
+      }
+    }
+
+    const requestedStage = Number(body.stageIndex ?? body.initialStageIndex);
+    if (Number.isInteger(requestedStage) && requestedStage >= 1 && requestedStage <= 10) {
+      const mapped = STAGE_STATUS_MAP[requestedStage];
+      const stageObj = (data.stages || []).find(s => s.index === requestedStage) || mapped;
+      job.stageIndex = requestedStage;
+      job.stageKey = stageObj.key;
+      job.stageName = stageObj.name;
+      job.status = body.status || mapped?.status || stageObj.name;
+    } else if (body.status) {
+      job.status = String(body.status).trim();
+    }
+
+    updateMaintKpis(data);
+    saveMaintenanceData(data);
+
+    if (job.stageIndex === 10) returnVehicleToService(job);
+    else if (job.stageIndex >= 3 && job.stageIndex <= 9) markVehicleAtWorkshop(job);
+
+    res.json({
+      success: true,
+      message: `Job Card ${job.id} updated successfully`,
+      jobCard: job,
+      kpis: data.kpis
+    });
+  } catch (err) {
+    console.error('Error updating job card:', err);
     res.status(500).json({ success: false, message: err.message });
   }
 });
@@ -211,32 +323,22 @@ router.patch('/:id/advance-stage', (req, res) => {
       return res.status(404).json({ success: false, message: 'Job card not found' });
     }
 
-    const { targetStageIndex, notes, checklistUpdates } = req.body;
+    const { targetStageIndex, status: customStatus, notes, checklistUpdates } = req.body;
     const stageIdx = Number(targetStageIndex) || Math.min(10, job.stageIndex + 1);
     if (!Number.isInteger(stageIdx) || stageIdx < 1 || stageIdx > 10) {
       return res.status(400).json({ success: false, message: 'Stage must be between 1 and 10.' });
     }
 
-    const stageObj = data.stages.find(s => s.index === stageIdx) || {
-      name: `Stage ${stageIdx}`,
-      key: `stage-${stageIdx}`
+    const mapped = STAGE_STATUS_MAP[stageIdx];
+    const stageObj = (data.stages || []).find(s => s.index === stageIdx) || {
+      name: mapped?.name || `Stage ${stageIdx}`,
+      key: mapped?.key || `stage-${stageIdx}`
     };
 
     job.stageIndex = stageIdx;
     job.stageKey = stageObj.key;
     job.stageName = stageObj.name;
-
-    // Status label mapping
-    if (stageIdx === 1) job.status = 'Service Due';
-    else if (stageIdx === 2) job.status = 'Job Card Created';
-    else if (stageIdx === 3) job.status = 'At Workshop';
-    else if (stageIdx === 4) job.status = 'Estimate Approval';
-    else if (stageIdx === 5) job.status = 'At Workshop';
-    else if (stageIdx === 6) job.status = 'QC & Completion';
-    else if (stageIdx === 7) job.status = 'Bill Verification';
-    else if (stageIdx === 8) job.status = 'Payment Due';
-    else if (stageIdx === 9) job.status = 'Closure Pending';
-    else if (stageIdx === 10) job.status = 'Ready to Deploy';
+    job.status = customStatus || mapped?.status || stageObj.name;
 
     if (checklistUpdates) {
       job.checklist = { ...job.checklist, ...checklistUpdates };
@@ -249,6 +351,7 @@ router.patch('/:id/advance-stage', (req, res) => {
     updateMaintKpis(data);
     saveMaintenanceData(data);
     if (stageIdx === 10) returnVehicleToService(job);
+    else if (stageIdx >= 3 && stageIdx <= 9) markVehicleAtWorkshop(job);
 
     res.json({
       success: true,
